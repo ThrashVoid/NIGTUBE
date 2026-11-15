@@ -1,0 +1,50 @@
+use crate::model::Track;
+use serde::{Deserialize, Serialize};
+#[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Repeat { #[default] Off, All, One }
+impl Repeat { pub fn next(self)->Self { match self {Self::Off=>Self::All,Self::All=>Self::One,Self::One=>Self::Off} } pub fn label(self)->&'static str {match self{Self::Off=>"Repeat off",Self::All=>"Repeat queue",Self::One=>"Repeat song"}} }
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Queue { pub tracks: Vec<Track>, pub cursor: Option<usize>, pub shuffle: bool, pub repeat: Repeat, history: Vec<usize>, bag: Vec<usize>, #[serde(default)] play_next: bool, #[serde(default)] shuffle_started: bool }
+impl Queue {
+ pub fn seed(&mut self, tracks: Vec<Track>, selected: &Track) {
+  let mut ids=std::collections::HashSet::new();
+  self.tracks=tracks.into_iter().filter(|t|!t.id.starts_with("browse:")&&ids.insert(t.id.clone())).collect();
+  if !self.tracks.iter().any(|t|t.id==selected.id){self.tracks.push(selected.clone());}
+  self.play_next=false;self.shuffle_started=false;self.cursor=self.tracks.iter().position(|t|t.id==selected.id);self.history.clear();self.bag.clear();
+ }
+ pub fn select(&mut self,index:usize)->Option<Track> { if index>=self.tracks.len(){return None;} if let Some(old)=self.cursor{if old!=index{self.history.push(old);}}self.cursor=Some(index);self.bag.retain(|i|*i!=index);Some(self.tracks[index].clone()) }
+ pub fn advance(&mut self, backwards:bool, automatic:bool)->Option<Track>{
+  let n=self.tracks.len(); if n==0{return None;}
+  if automatic&&self.repeat==Repeat::One{return self.cursor.map(|i|self.tracks[i].clone());}
+  if backwards {if let Some(i)=self.history.pop(){self.cursor=Some(i);return self.tracks.get(i).cloned();}return self.select(self.cursor.unwrap_or(0).saturating_sub(1));}
+  if self.play_next{self.play_next=false;let at=self.cursor.map(|i|i+1).unwrap_or(0);if at<n{return self.select(at);}}
+  if self.shuffle&&n>1 {
+   if self.bag.is_empty(){if self.shuffle_started&&self.repeat==Repeat::Off{return None;}self.fill_bag();}
+   let next=self.bag.pop()?;return self.select(next);
+  }
+  let next=self.cursor.map(|i|i+1).unwrap_or(0);
+  if next<n{return self.select(next);}if self.repeat==Repeat::All{self.select(0)}else{None}
+ }
+ pub fn add(&mut self,track:Track,next:bool){let at=if next{self.cursor.map(|i|i+1).unwrap_or(0)}else{self.tracks.len()};self.tracks.insert(at,track);if next{self.play_next=true;}self.bag.clear();self.history.clear();self.shuffle_started=false;}
+ pub fn remove(&mut self,index:usize){if index>=self.tracks.len(){return;}self.tracks.remove(index);self.play_next=false;self.shuffle_started=false;self.cursor=match self.cursor{Some(c) if c==index=>index.checked_sub(1),Some(c) if c>index=>Some(c-1),c=>c};self.bag.clear();self.history.clear();self.shuffle_started=false;}
+ pub fn reorder(&mut self,from:usize,to:usize){if from>=self.tracks.len()||to>=self.tracks.len()||from==to{return;}self.play_next=false;let cursor=self.cursor;let track=self.tracks.remove(from);self.tracks.insert(to,track);self.cursor=cursor.map(|c|if c==from{to}else if from<c&&c<=to{c-1}else if to<=c&&c<from{c+1}else{c});self.bag.clear();self.history.clear();self.shuffle_started=false;}
+ fn fill_bag(&mut self){self.shuffle_started=true;self.bag=(0..self.tracks.len()).filter(|i|Some(*i)!=self.cursor).collect();#[cfg(feature="desktop")]for i in (1..self.bag.len()).rev(){let j=rand::random::<u32>() as usize%(i+1);self.bag.swap(i,j);}}
+ pub fn toggle_shuffle(&mut self){self.shuffle=!self.shuffle;self.bag.clear();self.history.clear();self.shuffle_started=false;}
+ pub fn upcoming(&mut self)->Vec<Track>{
+  if self.repeat==Repeat::One{return self.cursor.and_then(|i|self.tracks.get(i)).cloned().into_iter().collect();}
+  if self.play_next{return self.tracks.iter().skip(self.cursor.map(|i|i+1).unwrap_or(0)).take(2).cloned().collect();}
+  if self.shuffle {if self.bag.is_empty(){if self.shuffle_started&&self.repeat==Repeat::Off{return Vec::new();}self.fill_bag();}return self.bag.iter().rev().take(2).filter_map(|i|self.tracks.get(*i).cloned()).collect();}
+  let mut upcoming:Vec<_>=self.tracks.iter().skip(self.cursor.map(|i|i+1).unwrap_or(0)).take(2).cloned().collect();
+  if upcoming.is_empty()&&self.repeat==Repeat::All{upcoming=self.tracks.iter().take(2).cloned().collect();}upcoming
+ }
+}
+#[cfg(test)] mod tests{
+ use super::*;fn t(n:usize)->Track{Track{id:n.to_string(),..Default::default()}}fn q()->Queue{let mut q=Queue::default();q.seed((0..4).map(t).collect(),&t(0));q}
+ #[test]fn ordered_auto_end_and_repeat(){let mut q=q();for i in 1..4{assert_eq!(q.advance(false,true).unwrap().id,i.to_string());}assert!(q.advance(false,true).is_none());q.repeat=Repeat::All;assert_eq!(q.advance(false,true).unwrap().id,"0");q.repeat=Repeat::One;assert_eq!(q.advance(false,true).unwrap().id,"0");assert_eq!(q.advance(false,false).unwrap().id,"1");}
+ #[test]fn reorder_tracks_current_and_preserves_order(){let mut q=q();q.reorder(0,3);assert_eq!(q.cursor,Some(3));assert_eq!(q.tracks[3].id,"0");q.reorder(1,0);assert_eq!(q.cursor,Some(3));q.remove(0);assert_eq!(q.cursor,Some(2));}
+ #[test]fn preloading_cannot_restart_an_exhausted_shuffle(){let mut q=q();q.shuffle=true;let mut ids=std::collections::HashSet::from(["0".to_string()]);loop{q.upcoming();let Some(t)=q.advance(false,true)else{break;};assert!(ids.insert(t.id));}assert_eq!(ids.len(),4);}
+ #[test]fn warmed_shuffle_track_is_the_one_that_plays(){let mut q=q();q.shuffle=true;let next=q.upcoming()[0].id.clone();assert_eq!(q.advance(false,false).unwrap().id,next);}
+ #[test]fn play_next_overrides_shuffle(){let mut q=q();q.shuffle=true;q.add(t(9),true);assert_eq!(q.advance(false,false).unwrap().id,"9");}
+ #[test]fn play_next_and_back(){let mut q=q();q.add(t(9),true);assert_eq!(q.advance(false,false).unwrap().id,"9");assert_eq!(q.advance(true,false).unwrap().id,"0");}
+ #[test]fn shuffle_visits_every_track_once(){let mut q=q();q.shuffle=true;let mut ids=std::collections::HashSet::from(["0".to_string()]);while let Some(t)=q.advance(false,true){assert!(ids.insert(t.id));}assert_eq!(ids.len(),4);}
+}

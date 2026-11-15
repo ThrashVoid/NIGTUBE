@@ -1,0 +1,6 @@
+[application]
+name = "NIGTUBE"
+default_platform = "desktop"
+[web.app]
+title = "NIGTUBE — Music, your way"
+

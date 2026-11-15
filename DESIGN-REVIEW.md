@@ -1,0 +1,25 @@
+# NIGTUBE visual refinement
+
+## References reviewed
+
+- Griffin Wooldridge's first-hand Fable 5.2 UI examples: https://griffinwooldridge.com/blog/claude-fable-5-2-ui-design
+  Studied the dashboard image and its hierarchy, restrained accent, light separators and consistent alignment. These are useful principles for a music library with dense metadata.
+- Matt Shumer's first-hand review and linked demos: https://somethingbig.ai/fable-5-2-review
+  The review also describes the importance of removing unnecessary labels and maintaining a clear visual direction.
+- Public creator-attributed work catalogue: https://github.com/liang8989/awesome-fable5-2-videos
+
+## Direction
+
+A quiet charcoal canvas lets album artwork carry the colour. The artwork palette still feeds ambient light in the upper canvas and the liquid lenses. The reflective rim is thinner, while floating controls retain their refraction and soft shadow.
+
+Home preserves the account's shelf and song ordering. Each shelf has a responsive row of covers and a View all action for the complete list. The featured album is shown as an uncropped square. The right rail prioritizes the current/next song, with local listening history beneath it.
+
+Search is in the global toolbar, with Ctrl+K focus. Sidebar and player controls use a consistent native vector icon set. The transport and seek bar share one centred column; current-track information and secondary controls occupy fixed side columns.
+
+Artist names and durations are parsed for presentation, leaving the service records and lyric matching input intact. View counts and release labels no longer compete with artist credits. Unknown durations remain unknown.
+
+## Verification
+
+The app can export its own OpenGL-rendered frame using `--render-preview <absolute-png-path> --preview-size 1460x960`. `--preview-full` renders the immersive layout. This reads the app's own framebuffer, does not use Windows screen capture, and does not access other windows. Preview mode suppresses song preloading and autoplay. The native window stays hidden.
+
+Reviewed Home at desktop and compact widths, plus the immersive player. Unit checks cover metadata separation, shelf ordering, palette extraction and the existing audio/lyrics routines. The wasm build is also checked. These render checks are visual/layout checks, not a new live playback benchmark.

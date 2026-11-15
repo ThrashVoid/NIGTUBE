@@ -1,0 +1,572 @@
+//! Read-only YouTube Music browse integration. This is an unofficial endpoint,
+//! separate from the YouTube Data API; see ytmusicapi's get_home implementation.
+use crate::model::{HomeFeed, HomeShelf, Track};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+fn text(v: &Value) -> String {
+    v["simpleText"]
+        .as_str()
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            v["runs"]
+                .as_array()
+                .map(|r| r.iter().filter_map(|v| v["text"].as_str()).collect())
+                .unwrap_or_default()
+        })
+}
+fn find<'a>(v: &'a Value, key: &str) -> Option<&'a Value> {
+    match v {
+        Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|v| find(v, key))),
+        Value::Array(a) => a.iter().find_map(|v| find(v, key)),
+        _ => None,
+    }
+}
+fn renderers<'a>(v: &'a Value, keys: &[&str], out: &mut Vec<&'a Value>) {
+    match v {
+        Value::Object(m) => {
+            for key in keys {
+                if let Some(r) = m.get(*key) {
+                    out.push(r);
+                    return;
+                }
+            }
+            for child in m.values() {
+                renderers(child, keys, out);
+            }
+        }
+        Value::Array(a) => {
+            for child in a {
+                renderers(child, keys, out);
+            }
+        }
+        _ => (),
+    }
+}
+fn track(v: &Value) -> Option<Track> {
+    let title = if !v["title"].is_null() {
+        text(&v["title"])
+    } else {
+        text(&v["flexColumns"][0]["musicResponsiveListItemFlexColumnRenderer"]["text"])
+    };
+    if title.is_empty() {
+        return None;
+    }
+    // Do not pick navigation endpoints from overflow menus (e.g. artist links).
+    let navigation = &v["navigationEndpoint"];
+    let video = navigation["watchEndpoint"]["videoId"]
+        .as_str()
+        .or(v["playlistItemData"]["videoId"].as_str());
+    let browse = navigation["browseEndpoint"]["browseId"].as_str();
+    let id = if let Some(id) = video {
+        id.to_owned()
+    } else if let Some(id) =
+        browse.filter(|id| id.starts_with("VL") || id.starts_with("MPRE") || id.starts_with("MPLY") || id.starts_with("UC"))
+    {
+        format!("browse:{id}")
+    } else if let Some(id) = find(&v["overlay"], "videoId").and_then(Value::as_str) {
+        id.to_owned()
+    } else if let Some(id) = navigation["watchPlaylistEndpoint"]["playlistId"].as_str() {
+        format!("browse:VL{id}")
+    } else {
+        return None;
+    };
+    let artist = if !v["subtitle"].is_null() {
+        text(&v["subtitle"])
+    } else {
+        text(&v["flexColumns"][1]["musicResponsiveListItemFlexColumnRenderer"]["text"])
+    };
+    let image = find(&v["thumbnailRenderer"], "thumbnails")
+        .or_else(|| find(&v["thumbnail"], "thumbnails"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.last())
+        .and_then(|v| v["url"].as_str())
+        .unwrap_or("")
+        .to_owned();
+    Some(Track {
+        id,
+        title,
+        artist,
+        image,
+    })
+}
+pub fn parse_tracks(v: &Value) -> Vec<Track> {
+    let mut nodes = Vec::new();
+    renderers(
+        v,
+        &["musicTwoRowItemRenderer", "musicResponsiveListItemRenderer"],
+        &mut nodes,
+    );
+    let mut seen = HashSet::new();
+    nodes
+        .into_iter()
+        .filter_map(track)
+        .filter(|t| seen.insert(t.id.clone()))
+        .collect()
+}
+fn home_continuation(value:&Value)->Option<String>{
+    let section=value.pointer("/continuationContents/sectionListContinuation").or_else(||find(value,"sectionListRenderer"))?;
+    section["continuations"].as_array()?.iter().find_map(|v|v.pointer("/nextContinuationData/continuation").and_then(Value::as_str).map(str::to_owned))
+}
+pub fn parse_home(v: &Value) -> Vec<HomeShelf> {
+    let mut nodes = Vec::new();
+    renderers(
+        v,
+        &[
+            "musicCarouselShelfRenderer",
+            "musicShelfRenderer",
+            "musicImmersiveCarouselShelfRenderer",
+        ],
+        &mut nodes,
+    );
+    nodes
+        .into_iter()
+        .filter_map(|s| {
+            let title = if !s["title"].is_null() {
+                text(&s["title"])
+            } else {
+                text(&s["header"]["musicCarouselShelfBasicHeaderRenderer"]["title"])
+            };
+            let tracks = parse_tracks(&s["contents"]);
+            if tracks.is_empty() {
+                None
+            } else {
+                Some(HomeShelf { title, tracks })
+            }
+        })
+        .collect()
+}
+#[cfg(feature = "desktop")]
+mod session {
+    use super::*;
+    #[derive(Clone, serde::Serialize, serde::Deserialize)]
+    pub(super) struct Browser {
+        pub cookie: String,
+        pub auth_user: String,
+        pub page_id: String,
+    }
+    fn entry(name: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new("NIGTUBE-Rust", name).map_err(|e| e.to_string())
+    }
+    pub(super) fn parse(raw: &str) -> Result<Browser, String> {
+        let mut headers = std::collections::HashMap::new();
+        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) {
+            for (key, v) in map {
+                if let Some(v) = v.as_str() {
+                    headers.insert(key.to_ascii_lowercase(), v.to_owned());
+                }
+            }
+        } else if raw.trim_start().starts_with("curl ") {
+            // Parse the browser's copied command as data. Never run a shell.
+            let args = shlex::split(raw)
+                .ok_or("Could not read the copied request. Use Copy as cURL (bash).")?;
+            let source = args
+                .iter()
+                .skip(1)
+                .filter_map(|s| url::Url::parse(s).ok())
+                .find(|u| u.scheme() == "https" || u.scheme() == "http")
+                .ok_or("The copied request has no Music URL.")?;
+            if source.scheme() != "https" || source.host_str() != Some("music.youtube.com") {
+                return Err("Copy a request from music.youtube.com only.".into());
+            }
+            for pair in args.windows(2) {
+                if pair[0] == "-b" || pair[0] == "--cookie" {
+                    headers.insert("cookie".into(), pair[1].clone());
+                } else if pair[0] == "-H" || pair[0] == "--header" {
+                    if let Some((k, v)) = pair[1].split_once(':') {
+                        headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+                    }
+                }
+            }
+        } else {
+            for line in raw.lines() {
+                if let Some((k, v)) = line.split_once(':') {
+                    headers.insert(k.trim().to_ascii_lowercase(), v.trim().to_owned());
+                }
+            }
+        }
+        let cookie = headers.remove("cookie").ok_or(
+            "Paste request headers copied from music.youtube.com, including the Cookie header.",
+        )?;
+        if !cookie.is_ascii() || cookie.len() > 30000 || cookie.contains(['\r', '\n']) {
+            return Err("The browser Cookie header is invalid or too long.".into());
+        }
+        let has_id = cookie
+            .split(';')
+            .filter_map(|p| p.trim().split_once('='))
+            .any(|(name, v)| (name == "SAPISID" || name == "__Secure-3PAPISID") && !v.is_empty());
+        if !has_id {
+            return Err("These headers do not contain a signed-in YouTube Music session. Sign in to music.youtube.com first.".into());
+        }
+        let auth_user = headers
+            .remove("x-goog-authuser")
+            .unwrap_or_else(|| "0".into());
+        if auth_user.len() > 3 || !auth_user.bytes().all(|c| c.is_ascii_digit()) {
+            return Err("Invalid account index.".into());
+        }
+        let page_id = headers.remove("x-goog-pageid").unwrap_or_default();
+        if page_id.len() > 64 || !page_id.bytes().all(|c| c.is_ascii_digit()) {
+            return Err("Invalid channel profile ID.".into());
+        }
+        Ok(Browser {
+            cookie,
+            auth_user,
+            page_id,
+        })
+    }
+    fn metadata() -> Option<Value> {
+        serde_json::from_str(&entry("music-browser-session").ok()?.get_password().ok()?).ok()
+    }
+    fn erase(meta: &Value) {
+        if let (Some(id), Some(count)) = (meta["id"].as_str(), meta["chunks"].as_u64()) {
+            for i in 0..count.min(100) {
+                if let Ok(e) = entry(&format!("music-browser-{id}-{i}")) {
+                    let _ = e.delete_credential();
+                }
+            }
+        }
+    }
+    pub(super) fn load() -> Option<Browser> {
+        let meta = metadata()?;
+        let id = meta["id"].as_str()?;
+        let count = meta["chunks"].as_u64()?.min(100);
+        let mut data = String::new();
+        for i in 0..count {
+            data.push_str(
+                &entry(&format!("music-browser-{id}-{i}"))
+                    .ok()?
+                    .get_password()
+                    .ok()?,
+            );
+        }
+        serde_json::from_str(&data).ok()
+    }
+    pub(super) fn save(value: &Browser) -> Result<(), String> {
+        let data = serde_json::to_string(value).map_err(|_| "Could not encode the session.")?;
+        let id = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            .to_string();
+        let parts: Vec<_> = data.as_bytes().chunks(900).collect();
+        let new = json!({"id":id,"chunks":parts.len()});
+        for (i, part) in parts.iter().enumerate() {
+            if entry(&format!("music-browser-{id}-{i}"))?
+                .set_password(std::str::from_utf8(part).map_err(|_| "Invalid session text")?)
+                .is_err()
+            {
+                erase(&new);
+                return Err("Windows Credential Manager could not save this session.".into());
+            }
+        }
+        let old = metadata();
+        if entry("music-browser-session")?
+            .set_password(&new.to_string())
+            .is_err()
+        {
+            erase(&new);
+            return Err("Could not save the browser connection.".into());
+        }
+        if let Some(old) = old {
+            erase(&old);
+        }
+        Ok(())
+    }
+    pub(super) fn clear() {
+        if let Some(old) = metadata() {
+            erase(&old);
+        }
+        if let Ok(e) = entry("music-browser-session") {
+            let _ = e.delete_credential();
+        }
+    }
+    pub(super) fn authorization(s: &Browser) -> Result<String, String> {
+        use sha1::{Digest, Sha1};
+        let id = s
+            .cookie
+            .split(';')
+            .filter_map(|p| p.trim().split_once('='))
+            .find(|(name, _)| *name == "SAPISID")
+            .or_else(|| {
+                s.cookie
+                    .split(';')
+                    .filter_map(|p| p.trim().split_once('='))
+                    .find(|(name, _)| *name == "__Secure-3PAPISID")
+            })
+            .map(|(_, v)| v)
+            .ok_or("Missing Music session identity")?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let digest = Sha1::digest(format!("{now} {id} https://music.youtube.com").as_bytes());
+        Ok(format!("SAPISIDHASH {now}_{digest:x}"))
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn accepts_copied_curl_as_data_and_rejects_other_hosts() {
+            let value=parse("curl -X POST 'https://music.youtube.com/youtubei/v1/next' -b 'SAPISID=fake$(no-execution); other=value' -H 'x-goog-authuser: 1' --data-raw '{}'").unwrap();
+            assert_eq!(value.auth_user, "1");
+            assert!(value.cookie.contains("$(no-execution)"));
+            assert!(parse("curl 'https://example.com/' -b 'SAPISID=fake'").is_err());
+        }
+        #[test]
+        fn validates_only_expected_session_fields() {
+            let s = parse(
+                "cookie: SAPISID=fake; other=value\nx-goog-authuser: 1\nauthorization: ignored",
+            )
+            .unwrap();
+            assert_eq!(s.auth_user, "1");
+            assert_eq!(s.cookie, "SAPISID=fake; other=value");
+            assert!(parse("cookie: other=value").is_err());
+            assert!(parse("cookie: SAPISID=fake\nx-goog-authuser: invalid").is_err());
+        }
+    }
+}
+#[cfg(feature = "desktop")]
+pub fn has_browser_session() -> bool {
+    session::load().is_some()
+}
+#[cfg(feature = "desktop")]
+pub fn clear_browser_session() {
+    session::clear();
+}
+#[cfg(feature = "desktop")]
+pub fn connect_browser(raw: &str) -> Result<(), String> {
+    let session = session::parse(raw)?;
+    profile_with(Some(&session))?;
+    let response = request_with("browse", json!({"browseId":"FEmusic_home"}), Some(&session))?;
+    if parse_home(&response).is_empty() {
+        return Err("This session returned no Music Home shelves. Keep your current connection and try headers from a fresh Music Home request.".into());
+    }
+    session::save(&session)
+}
+#[cfg(feature = "desktop")]
+fn request(browse_id: &str) -> Result<Value, String> {
+    request_with("browse", json!({"browseId":browse_id}), None)
+}
+#[cfg(feature = "desktop")]
+fn request_with(
+    route: &str,
+    mut body: Value,
+    override_session: Option<&session::Browser>,
+) -> Result<Value, String> {
+    let saved = session::load();
+    let browser = override_session.or(saved.as_ref());
+    let token = if browser.is_none() {
+        Some(crate::native::access_token()?)
+    } else {
+        None
+    };
+    let http=reqwest::blocking::Client::builder().user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36").redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(if route=="music/get_search_suggestions"{5}else{25})).build().map_err(|e|e.to_string())?;
+    static CLIENT_CONFIG:std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant,String,Value)>>>=std::sync::OnceLock::new();
+    let config_cache=CLIENT_CONFIG.get_or_init(||std::sync::Mutex::new(None));
+    let identity=if let Some(s)=browser {use sha2::Digest;format!("{:x}",sha2::Sha256::digest(format!("{}|{}|{}",s.auth_user,s.page_id,s.cookie)))}else{"oauth".into()};
+    let cached=config_cache.lock().unwrap().as_ref().filter(|(t,k,_)|k==&identity&&t.elapsed()<std::time::Duration::from_secs(600)).map(|(_,_,v)|v.clone());
+    let config=if let Some(value)=cached{value}else{
+    let mut page_request=http.get("https://music.youtube.com/");
+    if let Some(s)=browser {page_request=page_request.header("Cookie",&s.cookie).header("X-Goog-AuthUser",&s.auth_user);}
+    let page = page_request
+        .send()
+        .map_err(|e| e.to_string())?
+        .text()
+        .map_err(|e| e.to_string())?;
+    let value = page
+        .split("ytcfg.set(")
+        .skip(1)
+        .find_map(|tail| {
+            serde_json::Deserializer::from_str(tail)
+                .into_iter::<Value>()
+                .next()
+                .and_then(Result::ok)
+                .filter(|v| {
+                    v.get("INNERTUBE_CLIENT_VERSION").is_some()
+                        || v.pointer("/INNERTUBE_CONTEXT/client/clientVersion")
+                            .is_some()
+                })
+        })
+        .ok_or("YouTube Music client configuration is unavailable. Try refreshing Home.")?;
+        *config_cache.lock().unwrap()=Some((std::time::Instant::now(),identity,value.clone()));value
+    };
+    let version = config["INNERTUBE_CLIENT_VERSION"]
+        .as_str()
+        .or(config["INNERTUBE_CONTEXT"]["client"]["clientVersion"].as_str())
+        .ok_or("YouTube Music did not return a client version.")?;
+    body["context"] = config.get("INNERTUBE_CONTEXT").filter(|v|v.is_object()).cloned().unwrap_or_else(||json!({"client":{"clientName":"WEB_REMIX","clientVersion":version},"user":{}}));
+    body["context"]["client"]["clientName"]=json!("WEB_REMIX");
+    body["context"]["client"]["clientVersion"]=json!(version);
+    if body["context"]["user"].is_null(){body["context"]["user"]=json!({});}
+    let endpoint = format!("https://music.youtube.com/youtubei/v1/{route}");
+    let mut req = http
+        .post(&endpoint)
+        .query(&[("alt", "json")])
+        .header("Origin", "https://music.youtube.com");
+    if let Some(s) = browser {
+        req = req
+            .header("Cookie", &s.cookie)
+            .header("Authorization", session::authorization(s)?)
+            .header("X-Goog-AuthUser", &s.auth_user);
+        if !s.page_id.is_empty() {
+            body["context"]["user"]["onBehalfOfUser"] = json!(&s.page_id);
+            req=req.header("X-Goog-PageId",&s.page_id);
+        }
+        if let Some(key) = config["INNERTUBE_API_KEY"].as_str() {
+            req = req.query(&[("key", key)]);
+        }
+    } else if let Some(token) = token.as_ref() {
+        req = req.bearer_auth(token);
+    }
+    if let Some(visitor) = config["VISITOR_DATA"].as_str().or(config["INNERTUBE_CONTEXT"]["client"]["visitorData"].as_str()) {
+        req = req.header("X-Goog-Visitor-Id", visitor);
+    }
+    let response = req.json(&body).send().map_err(|_| {
+        "Could not reach YouTube Music. Check your connection and retry.".to_string()
+    })?;
+    let status = response.status();
+    if !status.is_success() {
+        if status.as_u16()==400{*config_cache.lock().unwrap()=None;}
+        if browser.is_some() {
+            return Err(format!("YouTube Music rejected the browser session (HTTP {}). Reconnect with a fresh signed-in session.",status.as_u16()));
+        }
+        return Err(if status.as_u16() == 400 {
+            "Google OAuth signed in successfully, but YouTube Music rejects OAuth Home requests. Connect a Music browser session to load your account recommendations.".into()
+        } else {
+            format!("Music Home is unavailable through this Google connection (HTTP {}). Connect a Music browser session.",status.as_u16())
+        });
+    }
+    let value: Value = response
+        .json()
+        .map_err(|_| "YouTube Music returned an unreadable response.")?;
+    if value
+        .pointer("/responseContext/mainAppWebResponseContext/loggedOut")
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return Err("YouTube Music did not recognise this account session. Reconnect your Music browser session; public recommendations have not been substituted.".into());
+    }
+    Ok(value)
+}
+pub fn parse_suggestions(value:&Value)->Vec<String>{
+    let mut found=Vec::new();renderers(value,&["searchSuggestionRenderer","historySuggestionRenderer"],&mut found);
+    let mut seen=HashSet::new();found.into_iter().filter_map(|v|{
+        let query=v.pointer("/navigationEndpoint/searchEndpoint/query").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(||text(&v["suggestion"]));
+        let query=query.trim().to_owned();if query.is_empty()||!seen.insert(query.to_lowercase()){None}else{Some(query)}
+    }).take(8).collect()
+}
+#[cfg(feature="desktop")]
+pub fn suggestions(query:&str)->Result<Vec<String>,String>{
+    if query.trim().chars().count()<2{return Ok(Vec::new());}
+    request_with("music/get_search_suggestions",json!({"input":query.trim()}),None).map(|v|parse_suggestions(&v))
+}
+#[cfg(test)]mod suggestion_tests{use super::*;
+ #[test]fn parses_runs_endpoints_history_and_deduplicates(){let value=json!({"contents":[{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"shape"},{"text":" of you"}]}}},{"historySuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"Shape of You"}}}},{"searchSuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"shape of you remix"}}}},{"searchSuggestionRenderer":{"suggestion":{"runs":[]}}}]});assert_eq!(parse_suggestions(&value),vec!["shape of you","shape of you remix"]);}
+ #[test]#[ignore="uses the connected music account"]fn live_suggestions(){let result=suggestions("shape of").expect("suggestion request");assert!(!result.is_empty());println!("Loaded {} music suggestions",result.len());}
+}
+#[cfg(feature = "desktop")]
+pub fn search(query: &str, playlist: bool) -> Result<Vec<Track>, String> {
+    let response = if playlist {
+        request("FEmusic_liked_playlists")?
+    } else {
+        request_with(
+            "search",
+            json!({"query":query,"params":"EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"}),
+            None,
+        )?
+    };
+    Ok(parse_tracks(&response))
+}
+#[cfg(feature="desktop")]
+fn profile_with(browser:Option<&session::Browser>)->Result<String,String>{
+    if browser.is_none()&&!has_browser_session(){return Err("Connect your signed-in YouTube Music browser session to load personal recommendations. Google OAuth alone does not provide Music Home.".into());}
+    let response=request_with("account/account_menu",json!({}),browser)?;
+    parse_profile(&response)
+}
+fn parse_profile(response:&Value)->Result<String,String>{
+    let header=find(&response,"activeAccountHeaderRenderer").ok_or("Your saved YouTube Music session is signed out or expired. Reconnect your Music session; public recommendations will not be shown.")?;
+    let name=text(&header["accountName"]);let email=text(&header["email"]);
+    if name.is_empty()&&email.is_empty(){return Err("YouTube Music did not confirm the connected profile. Reconnect your Music session.".into());}
+    Ok(if email.is_empty()||email==name{name}else if name.is_empty(){email}else{format!("{name} · {email}")})
+}
+#[cfg(feature = "desktop")]
+pub fn home() -> Result<HomeFeed, String> {
+    let profile=profile_with(None)?;
+    let mut value = request("FEmusic_home")?;
+    let mut shelves = parse_home(&value);
+    let mut seen=HashSet::new();
+    // Home arrives in small batches. Only follow section-level continuations,
+    // never the independent continuation belonging to a single carousel.
+    for _ in 0..5 {
+        let Some(token)=home_continuation(&value) else {break};
+        if !seen.insert(token.clone()){break;}
+        value=request_with("browse",json!({"continuation":token}),None)?;
+        shelves.extend(parse_home(&value));
+        if shelves.len()>=18{break;}
+    }
+    if shelves.is_empty() {
+        Err("YouTube Music returned no playable home shelves for this account. Try refreshing or switching accounts.".into())
+    } else {
+        Ok(HomeFeed{profile,shelves})
+    }
+}
+#[cfg(feature = "desktop")]
+pub fn browse(id: &str) -> Result<Vec<Track>, String> {
+    let tracks = parse_tracks(&request(id)?);
+    if tracks.is_empty() {
+        Err("This YouTube Music collection contains no playable tracks.".into())
+    } else {
+        Ok(tracks)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn song(id: &str, title: &str) -> Value {
+        json!({"musicTwoRowItemRenderer":{"title":{"runs":[{"text":title}]},"subtitle":{"runs":[{"text":"Artist"}]},"navigationEndpoint":{"watchEndpoint":{"videoId":id}},"thumbnailRenderer":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"https://example.com/cover.jpg"}]}}}}})
+    }
+    #[test]
+    fn public_feed_is_not_a_verified_music_profile(){
+        assert!(parse_profile(&json!({"actions":[{"buttonRenderer":{"text":{"runs":[{"text":"Sign in"}]}}}]})).is_err());
+        assert!(parse_profile(&json!({"activeAccountHeaderRenderer":{}})).is_err());
+        let signed=json!({"header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"My Music"}]},"email":{"simpleText":"me@example.com"}}}});
+        assert_eq!(parse_profile(&signed).unwrap(),"My Music · me@example.com");
+    }
+    #[test]
+    fn home_pagination_uses_only_section_tokens(){
+        let page=json!({"sectionListRenderer":{"contents":[{"musicCarouselShelfRenderer":{"continuations":[{"nextContinuationData":{"continuation":"carousel"}}]}}],"continuations":[{"nextContinuationData":{"continuation":"home-page-2"}}]}});
+        assert_eq!(home_continuation(&page).as_deref(),Some("home-page-2"));
+        let next=json!({"continuationContents":{"sectionListContinuation":{"contents":[],"continuations":[{"nextContinuationData":{"continuation":"home-page-3"}}]}}});
+        assert_eq!(home_continuation(&next).as_deref(),Some("home-page-3"));
+        assert_eq!(home_continuation(&json!({"musicCarouselShelfRenderer":{"continuations":[{"nextContinuationData":{"continuation":"carousel-only"}}]}})),None);
+    }
+    #[test]
+    fn preserves_shelf_order_and_tracks() {
+        let v = json!({"contents":[{"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Your picks"}]}}},"contents":[song("abcdefghijk","First"),song("12345678901","Second"),song("abcdefghijk","Duplicate")]}}]});
+        let shelves = parse_home(&v);
+        assert_eq!(shelves.len(), 1);
+        assert_eq!(shelves[0].title, "Your picks");
+        assert_eq!(shelves[0].tracks.len(), 2);
+        assert_eq!(shelves[0].tracks[1].title, "Second");
+    }
+    #[test]
+    fn keeps_collection_and_artist_recommendations() {
+        let make = |id| json!({"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Collection"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":id}}}});
+        let tracks = parse_tracks(&json!([make("VLPL123"), make("UC123"), make("MPRE123")]));
+        assert_eq!(
+            tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
+            vec!["browse:VLPL123", "browse:UC123", "browse:MPRE123"]
+        );
+    }
+    #[test]
+    #[ignore = "requires the user's existing Google sign-in and network"]
+    fn authenticated_home() {
+        let feed=home().expect("authenticated YouTube Music Home requires a live Music session");
+        assert!(!feed.profile.is_empty());assert!(!feed.shelves.is_empty());
+        println!("Verified signed-in profile and {} Home shelves",feed.shelves.len());
+        if let Ok(path)=std::env::var("NIGTUBE_HOME_REPORT"){
+            std::fs::write(path,json!({"page":"home","snapshot":{"connected":true,"volume":0.37},"home":feed.shelves,"home_profile":feed.profile}).to_string()).unwrap();
+        }
+    }
+}
+

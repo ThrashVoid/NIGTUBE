@@ -1,0 +1,22 @@
+{
+  "description": "Connect your signed-in YouTube Music tab to the NIGTUBE desktop app.",
+  "host_permissions": [
+    "https://music.youtube.com/*"
+  ],
+  "version": "0.1.0",
+  "manifest_version": 3,
+  "name": "NIGTUBE Music Bridge",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxG9DdMzP/v2OJo0uLN1a3bd7yViTxvX78oHI5aeQSX7YV0f11CtpdjMHX4CzZ2yBfEGB/wx4hz4OZ2wuEH+5BwJfVivqzcrr1v/t1gQsXNiJs+0zC/lMefF1wQPR+1pFCgMY7hskGrkdL6S1GVRQhUS+H7AAQ7QCJFJUsk2tR3jNDWCI3m8T4XbCaPr25xLYt2cgo0pHyphIGQM25Wu686Zrncxrdf+tYE2XoZZZFtqot/di/ZTPZHgt3OJmzQNNaIKKoaQ5XlAZMsqZ8xHwp6HTowi5vH2p5tYMd0aLEGmgBqn6zTUK07nv9fM/4blEyH7PDRMVePKXMvwPrhM85QIDAQAB",
+  "permissions": [
+    "nativeMessaging",
+    "scripting",
+    "alarms"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Connect NIGTUBE"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

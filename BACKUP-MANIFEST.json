@@ -1,0 +1,838 @@
+{
+  "original_workspace": "C:\\Users\\hanif\\Documents\\Codex\\2026-11-08\\fi",
+  "files": [
+    {
+      "path": "nigtube-public-site/dist/index.html",
+      "bytes": 3388,
+      "sha256": "d7385245d2d54a64ef174f982fa1243ee73ccee4c195dc4b7de53393d092fae8"
+    },
+    {
+      "path": "nigtube-public-site/dist/privacy.html",
+      "bytes": 3782,
+      "sha256": "9c1b268a07faa5b109d12b61d7df092ddcd1897b0d8ffb2caa5cee301a38e360"
+    },
+    {
+      "path": "nigtube-public-site/dist/style.css",
+      "bytes": 3096,
+      "sha256": "95233472661c58c52a8dc3ce268a888722f1cdde53be97125370838fc0d8e53a"
+    },
+    {
+      "path": "nigtube-public-site/dist/terms.html",
+      "bytes": 2073,
+      "sha256": "331e50b55413357ae58a186ceb6cec2ef8d13446046abdf445e514cff703c3fd"
+    },
+    {
+      "path": "nigtube-rust/.gitignore",
+      "bytes": 41,
+      "sha256": "b83d64cb9248f6a317bf3da899bf91436f205e769f8f9a56b007ca0115b55e6f"
+    },
+    {
+      "path": "nigtube-rust/build.rs",
+      "bytes": 919,
+      "sha256": "d82024853d53f5931cb7f33e4b5377a1b41e7d81ebb748c3e02f1bf0556cbb61"
+    },
+    {
+      "path": "nigtube-rust/Cargo.lock",
+      "bytes": 149575,
+      "sha256": "2381b39ed518465b968c0f2418284a1624d88c1e59c9c318b1df834c8ea3abd3"
+    },
+    {
+      "path": "nigtube-rust/Cargo.toml",
+      "bytes": 2472,
+      "sha256": "2ae68d6aa2ef139851c6ddee77dedc8ba8ae63b3714b0f78c5ba63ce747ab66c"
+    },
+    {
+      "path": "nigtube-rust/DESIGN-REVIEW.md",
+      "bytes": 2357,
+      "sha256": "80b996b0dcf0f06b8f0a90e62e52826fba028cc92c6223e406739a4bbb7d6a6b"
+    },
+    {
+      "path": "nigtube-rust/Dioxus.toml",
+      "bytes": 109,
+      "sha256": "cd4ff1b1838c0cdcc436bc050590c232415d6b1eefcbb5b0e82cb0b1f6f1faa0"
+    },
+    {
+      "path": "nigtube-rust/README.md",
+      "bytes": 17433,
+      "sha256": "c9f4ecfe18eb3b235345d5444a63fc58d315c37c7f006d999ff4cea4b5066a66"
+    },
+    {
+      "path": "nigtube-rust/assets/nigtube-logo.png",
+      "bytes": 1814,
+      "sha256": "3eb374560421662320c0d7073be7fdbdcce0f3a757fc5516a16866ee8c47f31e"
+    },
+    {
+      "path": "nigtube-rust/assets/nigtube-logo.svg",
+      "bytes": 395,
+      "sha256": "722c50e0cbe92459b54cf6d0745df14fcf9f9dc8cc9a2f757c4004500f7406ca"
+    },
+    {
+      "path": "nigtube-rust/assets/nigtube.ico",
+      "bytes": 372526,
+      "sha256": "ea3c93bc7495e63aff4748ecc004b224d4e5cb758d602308d5080d1d8c68f923"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/background.js",
+      "bytes": 5283,
+      "sha256": "879a708ba8c03f62fe3d420749e9228016b7ffc3b2824f9105e3e0f10c4172aa"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/endpoint-cache.js",
+      "bytes": 807,
+      "sha256": "98a814378a26300e145005f094933a3cdc02e4ae89021399df7fc3e7784a5fa3"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/manifest.json",
+      "bytes": 894,
+      "sha256": "d48d62f0d1b9a873c436fcb60777e0537e44ee43bfd179dae74e773f7eab45b8"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/page.js",
+      "bytes": 5281,
+      "sha256": "831701c4371c3e84e8d0cb4c0e550739a3b65a43eb9052b9ac6386c0b432c6e5"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/page.test.cjs",
+      "bytes": 3010,
+      "sha256": "9fd54e4dab5887360bb3fcf599e5c817e226c37b1dbb6a33ae8e8a5288f4711f"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/popup.html",
+      "bytes": 623,
+      "sha256": "983494f8d9ee6869afb35f99939fc26a386c26fd4b7eb64d2f781140bcc3de96"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/popup.js",
+      "bytes": 421,
+      "sha256": "52ef08eb4881a1bdaf7764761d482e7698cc0a821cb65c0d2aaec70ba25ae3e6"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/README.md",
+      "bytes": 1919,
+      "sha256": "6c891b6aa700bb57b597137da52b77c1caab2283c076a7a83475b43a69160000"
+    },
+    {
+      "path": "nigtube-rust/browser-bridge/Register-Bridge.ps1",
+      "bytes": 1118,
+      "sha256": "7b9c89b9c41d4e08c92f73bcdafb4fadc780d747f33b1567cc6fb966ff548e2d"
+    },
+    {
+      "path": "nigtube-rust/outputs/browser-bridge-direct-check.json",
+      "bytes": 160,
+      "sha256": "d667f64c72ba20fd5170e9ff3e67b5acd7892267fedc5b62f55e3540c0b9be56"
+    },
+    {
+      "path": "nigtube-rust/outputs/browser-bridge-home-check.json",
+      "bytes": 76,
+      "sha256": "1fae43caf608c93efdd70d48b5f314d90f799cd84c9ee35cef8a1c0b1d14506c"
+    },
+    {
+      "path": "nigtube-rust/outputs/browser-bridge-live-check.json",
+      "bytes": 114,
+      "sha256": "18a3d2677db5245b41d49cc97d8dcc468e9ddb479d1862732ab7d0d0d0cb8acc"
+    },
+    {
+      "path": "nigtube-rust/outputs/browser-bridge-switch-check-v2.json",
+      "bytes": 159,
+      "sha256": "207717a2d8260baa3a732a6de6c57b882f7cc72ba02515ccdc36833aa7b8b4d8"
+    },
+    {
+      "path": "nigtube-rust/outputs/browser-bridge-switch-check.json",
+      "bytes": 54,
+      "sha256": "77eff9b9a1ddc79166035197126a0f33f228679125b1c39a1cf98196678afd4c"
+    },
+    {
+      "path": "nigtube-rust/outputs/complete-downloads.png",
+      "bytes": 1447168,
+      "sha256": "22038c8eab72e6bd36d769c196042dbcf9a5235639e2b2bc16d5bf2f19c7a4a5"
+    },
+    {
+      "path": "nigtube-rust/outputs/complete-lyrics.png",
+      "bytes": 1378124,
+      "sha256": "032e9de95112494505a30fef6348dabc72517f50514d19d8f284b448973a6282"
+    },
+    {
+      "path": "nigtube-rust/outputs/complete-queue.png",
+      "bytes": 1214411,
+      "sha256": "184b94a3b6fac6ed79f7faae2ee07a34b157b47ed1d768b9fd8f22f8c086b169"
+    },
+    {
+      "path": "nigtube-rust/outputs/fallback-music-check.json",
+      "bytes": 66,
+      "sha256": "a7d6fd87a988a75058f8d1d52222cf22a6ce186bc8f32ff7c20b58cbf014a8e2"
+    },
+    {
+      "path": "nigtube-rust/outputs/fixture-account-home.json",
+      "bytes": 21601,
+      "sha256": "b7b554d2713b3884311add385bb49a3b0e7c18a454333cdc782ca6b7ce759152"
+    },
+    {
+      "path": "nigtube-rust/outputs/fixture-downloads.json",
+      "bytes": 3535,
+      "sha256": "a77ac2d095abeae71381315c85d943f9bdc079f5d8c57135e9e94682dd75d4a5"
+    },
+    {
+      "path": "nigtube-rust/outputs/fixture-lyrics.json",
+      "bytes": 3948,
+      "sha256": "c68381d3ad0eb9e11f54810b52ca8396c63fd7dba0bbfc4dcb3f495e548eb9a9"
+    },
+    {
+      "path": "nigtube-rust/outputs/fixture-suggestions.json",
+      "bytes": 4085,
+      "sha256": "c7bf07a478db8c53ef37950f311b029b420fb253f35155c2ce5aa35cdf526a0d"
+    },
+    {
+      "path": "nigtube-rust/outputs/fixture-toast.json",
+      "bytes": 3984,
+      "sha256": "4841999e076eb78bbcf07c77c4a31a39753c0a71887d47e9cdd1323a379361ee"
+    },
+    {
+      "path": "nigtube-rust/outputs/header-1040x760.png",
+      "bytes": 893261,
+      "sha256": "48e2d96bc22ec88595ef830226032513ead41e167a823fa6636163b74a34437d"
+    },
+    {
+      "path": "nigtube-rust/outputs/header-1460x960.png",
+      "bytes": 1558195,
+      "sha256": "319f7255cab4165d878d0702ef0bbb419b784780bffb5ea38458244ad9abecb2"
+    },
+    {
+      "path": "nigtube-rust/outputs/header-1920x1080.png",
+      "bytes": 2243264,
+      "sha256": "3c2ab7ed60610ad9890177ef581d9a623ccbaa500040fbf1c7389eeeec42ef76"
+    },
+    {
+      "path": "nigtube-rust/outputs/header-font-fixed.png",
+      "bytes": 897527,
+      "sha256": "f52a3ebc6261756905e3dc0a7c7939e44252237bff47bd18c8d04918477dba49"
+    },
+    {
+      "path": "nigtube-rust/outputs/home-account-fixed.png",
+      "bytes": 1613990,
+      "sha256": "625074ef316846b50560ddcd89251cfb1a850a38e58710f324ee0654393aa337"
+    },
+    {
+      "path": "nigtube-rust/outputs/installed-embed-check.json",
+      "bytes": 140,
+      "sha256": "e4a0e6e1df0bf1ffbdf63d7fec3db1f2ae4b42f1dbd2b36a19401a2297ac0b2b"
+    },
+    {
+      "path": "nigtube-rust/outputs/installed-fallback-fixed.json",
+      "bytes": 144,
+      "sha256": "9707c2e50c129ecc5d5f8609951dacb0cf7d9feda11a0ff1e3b6e0e7441c3a6e"
+    },
+    {
+      "path": "nigtube-rust/outputs/nigtube-branding.png",
+      "bytes": 916155,
+      "sha256": "c42745747e049080dee8a3dbcb3dc17c4c4c915a117b5e4c85d72d5cf4eb1f17"
+    },
+    {
+      "path": "nigtube-rust/outputs/nigtube-buttons-fixed.png",
+      "bytes": 1561275,
+      "sha256": "29feb1aec219d7f1a24105f17d034ff3bd495ec29aa0dd6e1e9a7f7358889ea5"
+    },
+    {
+      "path": "nigtube-rust/outputs/nigtube-home-compact.png",
+      "bytes": 904085,
+      "sha256": "7e75863b094c7780ad5cab7227b0f41b8398829a86770b36dd3d7a22e6f21791"
+    },
+    {
+      "path": "nigtube-rust/outputs/nigtube-home-wide.png",
+      "bytes": 2255911,
+      "sha256": "17966031d0c6cc82f7f46e4f14ff2185cc11b0c965a47b13028a17dc6869ac6f"
+    },
+    {
+      "path": "nigtube-rust/outputs/nigtube-player-refined.png",
+      "bytes": 2186384,
+      "sha256": "7bedccb82157021446c975f31d4ed7b68e6793908fdc52ad6d46425bccfe72d0"
+    },
+    {
+      "path": "nigtube-rust/outputs/nigtube-redesign-1460.png",
+      "bytes": 1524497,
+      "sha256": "4cebdb0b298ed3bd0dd11a1bfaeb1c026df453bc4c5345d558219f695f5a1fbe"
+    },
+    {
+      "path": "nigtube-rust/outputs/online-controls-check.json",
+      "bytes": 140,
+      "sha256": "94de1e640d8bb6c49effd9d5c0ed2a5d1d9e18e32f8b86988adbf26ea95e0255"
+    },
+    {
+      "path": "nigtube-rust/outputs/online-music-final-check.json",
+      "bytes": 121,
+      "sha256": "03e7f25b99d2cfd1ca2515c2476b02bb7c1c3da04f40558a64e0d46f5d80e696"
+    },
+    {
+      "path": "nigtube-rust/outputs/online-music-retry-check.json",
+      "bytes": 133,
+      "sha256": "a4b311124154240f153956076901890ecaf7051b5c2ba8ecdda124454c22813b"
+    },
+    {
+      "path": "nigtube-rust/outputs/online-music-second-check.json",
+      "bytes": 133,
+      "sha256": "a273e9fef91de01d3b68ad669f01e89cb66ced2c6537de1fac6652ac5c3232d6"
+    },
+    {
+      "path": "nigtube-rust/outputs/online-ncs-check.json",
+      "bytes": 139,
+      "sha256": "e9489f5299890acf863e2280f1f66a449b2fa19d4f5d10c4a316c11d4c5b4aa9"
+    },
+    {
+      "path": "nigtube-rust/outputs/online-player-check.json",
+      "bytes": 93,
+      "sha256": "d36dd71191809fcb877eaf539e42b4eed67c2a53c3b97c3377fa9c9e19c6745c"
+    },
+    {
+      "path": "nigtube-rust/outputs/parallel-playback-check.json",
+      "bytes": 66,
+      "sha256": "4d3dc99dd1aa449981ea95da7923570cc7c4af19b3c8e79361303111be1c5f37"
+    },
+    {
+      "path": "nigtube-rust/outputs/player-final-compact.png",
+      "bytes": 938031,
+      "sha256": "969bcf2c344be1859b541b54c191a2796372d310f111303b92131621b05e97e4"
+    },
+    {
+      "path": "nigtube-rust/outputs/player-final-lyrics.png",
+      "bytes": 761583,
+      "sha256": "d6eb6e01f28853051f96237c3ba4f59578423437a5e9cba2c9e35d8267d8bb5a"
+    },
+    {
+      "path": "nigtube-rust/outputs/player-layout-compact.png",
+      "bytes": 900401,
+      "sha256": "6f3f661cc55d67de70eadb8d3c325d53cd2287097ce1b447b7dc529639abb778"
+    },
+    {
+      "path": "nigtube-rust/outputs/player-layout-lyrics.png",
+      "bytes": 1376119,
+      "sha256": "336e812f698def5b7695d4dcdb641de3c3506e8ea691d848abf311ee8c5bf7d6"
+    },
+    {
+      "path": "nigtube-rust/outputs/player-layout-wide.png",
+      "bytes": 2239930,
+      "sha256": "5d30bb21f95d7f7ec9ff72b72b3f73b491d0e5a0dfe6d81ee23fcb8a2fef3ccb"
+    },
+    {
+      "path": "nigtube-rust/outputs/queue-final-compact.png",
+      "bytes": 657009,
+      "sha256": "2702f33f679148b88033a4c632a977fe2497163b6715731479c1a9c6a141b626"
+    },
+    {
+      "path": "nigtube-rust/outputs/suggestions-1040x760.png",
+      "bytes": 661501,
+      "sha256": "8b9f58a4bee7d303ed2faf00f609d932c6ee0be015bfbf207dab4b3f766915bc"
+    },
+    {
+      "path": "nigtube-rust/outputs/suggestions-final.png",
+      "bytes": 649755,
+      "sha256": "a9fe6ccf7c2e80fd1ca699b44ee17e4af0bfa2ca09f062a6810a40fc8ce0094a"
+    },
+    {
+      "path": "nigtube-rust/outputs/toast-final.png",
+      "bytes": 719712,
+      "sha256": "d8c74f30affc6f2288e664f8ed7883f45a8d980f3dd524456e1c44828683b88b"
+    },
+    {
+      "path": "nigtube-rust/outputs/volume-final.png",
+      "bytes": 728991,
+      "sha256": "34a259bc428936edcdb2cf49e06ff521b4d096fad77f0eca3b28dbbf2f9be1b7"
+    },
+    {
+      "path": "nigtube-rust/outputs/windows-final-integration.json",
+      "bytes": 46,
+      "sha256": "c21ddc0dc87c2dbcc563e0f3022763b5dfc9ac51c6f931f6f44ca0222cf6fbcd"
+    },
+    {
+      "path": "nigtube-rust/outputs/windows-integration.json",
+      "bytes": 46,
+      "sha256": "c21ddc0dc87c2dbcc563e0f3022763b5dfc9ac51c6f931f6f44ca0222cf6fbcd"
+    },
+    {
+      "path": "nigtube-rust/outputs/references/fable-dashboard.webp",
+      "bytes": 87100,
+      "sha256": "2323a94fb4bd33739ecb82b7fdc8ab520f6665de03c1c954780eae3159f8a0c8"
+    },
+    {
+      "path": "nigtube-rust/outputs/references/fable-ledger.webp",
+      "bytes": 100558,
+      "sha256": "1fc00e80309759cac8f39a5b4ca878cc642d2ea7867bc3c0608a7147079ec133"
+    },
+    {
+      "path": "nigtube-rust/src/audio.rs",
+      "bytes": 19106,
+      "sha256": "3b6cdc09d356f18846a499aba84bc84f4d84b3b3d01df22526b2e1ea13ed0d61"
+    },
+    {
+      "path": "nigtube-rust/src/brand.rs",
+      "bytes": 2845,
+      "sha256": "852bfe44af13f04e2a63ea600f9073cf0b100dfd4d82742dae780fb07f8ea096"
+    },
+    {
+      "path": "nigtube-rust/src/brand_pixels.rs",
+      "bytes": 2647,
+      "sha256": "fbd2a434afeeee7f36fba9d398d37b356c05707a4b3fde4fe90170475ff1107a"
+    },
+    {
+      "path": "nigtube-rust/src/browser_bridge.rs",
+      "bytes": 14464,
+      "sha256": "8bb91b84698c2472ef4bbdc2fa0ff3b8fff9392f88b306613c8702688d174fd2"
+    },
+    {
+      "path": "nigtube-rust/src/buttons.rs",
+      "bytes": 5109,
+      "sha256": "3ff843aa6f638f6d359d660194174bca3db1582cf0415edcd71abbe56a27b015"
+    },
+    {
+      "path": "nigtube-rust/src/desktop.rs",
+      "bytes": 7356,
+      "sha256": "56959d4b414ef62c674ec7df873efd1e71fe379af7b7df8211634c7c5432a408"
+    },
+    {
+      "path": "nigtube-rust/src/embedded.html",
+      "bytes": 2208,
+      "sha256": "50ed57a1549301ba3ea2a193f51f84e0dfa7a1b164acac3cad6771dcba8f1594"
+    },
+    {
+      "path": "nigtube-rust/src/embedded.rs",
+      "bytes": 7832,
+      "sha256": "fb63cf41d60064344439b5db48f1405911dde7047d75d2111f91e64653f8b15c"
+    },
+    {
+      "path": "nigtube-rust/src/glass.rs",
+      "bytes": 3833,
+      "sha256": "34b9126ed70fa706dc647477717bf0f6e7a3a26fbb5e06b5468a268edc55647b"
+    },
+    {
+      "path": "nigtube-rust/src/icons.rs",
+      "bytes": 4061,
+      "sha256": "fa16de6937214a989a31063ce2747bb436ace76446bc1796d9bc73de8112fcf6"
+    },
+    {
+      "path": "nigtube-rust/src/liquid.frag",
+      "bytes": 4437,
+      "sha256": "901b07c9ac8b1767e326f1f67ece43e031bfe22847d74325b8038bbc81dac000"
+    },
+    {
+      "path": "nigtube-rust/src/lyrics.rs",
+      "bytes": 8241,
+      "sha256": "c79afee1323a73e717dc2b2b3ebcd01c3055e3696f553750b839a7e54a808bd0"
+    },
+    {
+      "path": "nigtube-rust/src/main.rs",
+      "bytes": 125168,
+      "sha256": "475485117a2471c245d95433a49b3c1017ef460b9e8d8e8be9dda451c2402959"
+    },
+    {
+      "path": "nigtube-rust/src/model.rs",
+      "bytes": 1864,
+      "sha256": "c1001c60ba546e095bdf8db306f3c915295702823431016dadfb03ec7d31f3e8"
+    },
+    {
+      "path": "nigtube-rust/src/music.rs",
+      "bytes": 26528,
+      "sha256": "f93fb128ab14247686cd2c4fc3494bd5431829b080bfa18d1d3f4e19bc314cec"
+    },
+    {
+      "path": "nigtube-rust/src/native.rs",
+      "bytes": 78833,
+      "sha256": "16b7a8aec8750dda7e7bec205f34089a0cb513a5ac76fe2ba89dc43baba4f67d"
+    },
+    {
+      "path": "nigtube-rust/src/palette.rs",
+      "bytes": 3777,
+      "sha256": "8c43433053cdbfbe65e97dab8c0e9873ff972a3b3978bb28dd93a0b613c30b2a"
+    },
+    {
+      "path": "nigtube-rust/src/presentation.rs",
+      "bytes": 1276,
+      "sha256": "3b5a13d639c605738c53bffd7d5080d4c1d6af53198d9f084f78e830212ccbe2"
+    },
+    {
+      "path": "nigtube-rust/src/queue.rs",
+      "bytes": 6154,
+      "sha256": "28c52d29f3afa1b6d74c77afc5858cf6840aeb83da0402867fdb400aa076a6ea"
+    },
+    {
+      "path": "nigtube-rust/src/stream_audio.rs",
+      "bytes": 6312,
+      "sha256": "ec3be8c63e554e42cd3d7fbadf022a794630e760c8e05b97965622f19964aa19"
+    },
+    {
+      "path": "nigtube-rust/src/style.css",
+      "bytes": 64491,
+      "sha256": "4f2cae76a59a38dcef27a40ae82a3534f30faf3f256e76635c6f03275b237e68"
+    },
+    {
+      "path": "nigtube-rust/src/suggestions.rs",
+      "bytes": 4693,
+      "sha256": "f0cbc5adcd30e6a619b3b2e577bec447bf0ccea546d9abe74baac31682414be6"
+    },
+    {
+      "path": "nigtube-rust/tests/fixtures/startup-tone.m4a",
+      "bytes": 244691,
+      "sha256": "45b827f17f0f031178448703042c53eff7a90d70cdf7c03011688ed399b30d3e"
+    },
+    {
+      "path": "nigtube-rust/tools/yt-dlp.exe",
+      "bytes": 23575744,
+      "sha256": "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d"
+    },
+    {
+      "path": "outputs/google-test-user-settings.png",
+      "bytes": 30540,
+      "sha256": "9296c7bd9b92f9ce1b77936bc02e13c8f1702d827d8a371f5512a0ebe1c2655b"
+    },
+    {
+      "path": "outputs/NIGTUBE-3.0.0.exe",
+      "bytes": 977617264,
+      "sha256": "18d5d3107f7896c5b5b10135298607d93b2c1f86974d712221c4e536ca51741b"
+    },
+    {
+      "path": "outputs/nigtube-artwork-ui.png",
+      "bytes": 136278,
+      "sha256": "fa4583bc0c9cf5550422da0c86395f8040bbaf7a06250b01144adcd1d7dbc591"
+    },
+    {
+      "path": "outputs/nigtube-audio-effects.png",
+      "bytes": 228220,
+      "sha256": "2ff80bccf855e5a5ac0f46352f6e00cf63ce2ca298dcda6f3dbd6fe191641f03"
+    },
+    {
+      "path": "outputs/nigtube-cover-teal.png",
+      "bytes": 111632,
+      "sha256": "f40c7e1280acc4b47992a27225591251671d92409c85c7dada61a7f2fa26cee1"
+    },
+    {
+      "path": "outputs/nigtube-desktop.png",
+      "bytes": 1026277,
+      "sha256": "77e146e0fedf3b218de085c4b882187d4489496647f7bf995bfade929b2b8f54"
+    },
+    {
+      "path": "outputs/nigtube-fullscreen-player.png",
+      "bytes": 136687,
+      "sha256": "2ca827e29d8c10affd9e472f3323c67ea0cd20d96c7f85f866d8a81a8f8f559f"
+    },
+    {
+      "path": "outputs/nigtube-mobile.png",
+      "bytes": 265027,
+      "sha256": "098e7e943efad07e7152b9c5e2d9aa9d47d0803a90f625a5d0ab914ff49a692b"
+    },
+    {
+      "path": "outputs/nigtube-offline-playing.png",
+      "bytes": 34112,
+      "sha256": "10db3b00e9b935fe458129df0f9810213ffe1d0f3921bc654f68fe1f0b149bc8"
+    },
+    {
+      "path": "outputs/nigtube-public-site.png",
+      "bytes": 57557,
+      "sha256": "dbc3e6a9480b63daf97d370ba3460c3166534c0ee4e8328965b509d0d3b63c04"
+    },
+    {
+      "path": "outputs/NIGTUBE-README.txt",
+      "bytes": 1119,
+      "sha256": "5b56d653d176dd933695a3daf3c2297fd3d3ca787070c142c1fa4691425dc74d"
+    },
+    {
+      "path": "outputs/nigtube-ready-to-publish.png",
+      "bytes": 50020,
+      "sha256": "f1ee0fcfd925beffd1583f2bfdaed13a5de18504e5e1c6a19808bc1113d59d70"
+    },
+    {
+      "path": "outputs/nigtube-rust-refreshed.png",
+      "bytes": 86615,
+      "sha256": "1e8481cbc7cc6e27c7cd1531de6a7ed479d09d6fb0ec822d27e7fc6bbe0fddec"
+    },
+    {
+      "path": "outputs/nigtube-screen-fit.png",
+      "bytes": 148017,
+      "sha256": "5259d876efb932b6d1f5cbfd8c3588194a3db100fdd06f2f779c7f8680b3b7c6"
+    },
+    {
+      "path": "outputs/nigtube-site.tar.gz",
+      "bytes": 4803,
+      "sha256": "413222251b547e71cb3d9ecb89ad96f4c9a7ae1f8af786003f561a7b93cc04c9"
+    },
+    {
+      "path": "outputs/youtube-api-enabled.png",
+      "bytes": 57691,
+      "sha256": "9f7a2c0300d15ee8c369d78bc52e78a24e10748a43a7ab7293c25e31f9f38721"
+    },
+    {
+      "path": "outputs/youtube-live-search.png",
+      "bytes": 156577,
+      "sha256": "9ff6a3846c87d42f63cebcda5f4b532310e3610a319478d6b2b61f7a420dbb77"
+    },
+    {
+      "path": "work/art-palette.py",
+      "bytes": 1127,
+      "sha256": "2dd41258f510fbd4dcef32be80df47192a0360ea495d2dad191263beb5250aa1"
+    },
+    {
+      "path": "work/audio-routing.py",
+      "bytes": 8749,
+      "sha256": "d1216ea001c602d64bf994d8e017afb1829639d49a7fd1788a2cde9be8706778"
+    },
+    {
+      "path": "work/audio-ui.py",
+      "bytes": 7326,
+      "sha256": "a57045dbf11314c8d7fff539439aefa781738c1029c221618d610dccc78cf55f"
+    },
+    {
+      "path": "work/audio-validation.py",
+      "bytes": 3238,
+      "sha256": "ccaf3519bf0b15a792e3e30a0feda3b7aa1da7e76925535b67c53185b12b67de"
+    },
+    {
+      "path": "work/browser-check.js",
+      "bytes": 2562,
+      "sha256": "5477430e40507b0635936ea0319caf809418b9c59931b8b275b8346b1ff4aeef"
+    },
+    {
+      "path": "work/browser-final.js",
+      "bytes": 3960,
+      "sha256": "88b1c8476beb97cfa8d1c5c27d46511ddf719dc740634053103e93220f989ca0"
+    },
+    {
+      "path": "work/browser-session-ui.py",
+      "bytes": 4348,
+      "sha256": "a72b16aae982daf12eab69821aeab2192d7466b5e490d761316bd3bda895c1cf"
+    },
+    {
+      "path": "work/browser-session.py",
+      "bytes": 10497,
+      "sha256": "a0542805c49a39c154673b7939afb11f2a9f2773815c6aee7fb705c675c384a5"
+    },
+    {
+      "path": "work/capture.js",
+      "bytes": 697,
+      "sha256": "705a494384282de6853c97541e1b41f00f805ad6c408ccba15b3220e6ef863fd"
+    },
+    {
+      "path": "work/cleanup.cjs",
+      "bytes": 2053,
+      "sha256": "dd2aacf21695767b7b43ec5c0a02cf9610481c67d403c845295eadd1d71cf7d0"
+    },
+    {
+      "path": "work/cover-polish.py",
+      "bytes": 6736,
+      "sha256": "d5a8a5942007a8eed5ce158d523e14a2cfbe427390cb8fbf23ac28fce0012cc0"
+    },
+    {
+      "path": "work/cover-ui.py",
+      "bytes": 28457,
+      "sha256": "2f3f0688a7682a9655b48ae52ff939d4a5033bcc8e2352f6aa9b77f64d6d08cf"
+    },
+    {
+      "path": "work/desktop.cjs",
+      "bytes": 4127,
+      "sha256": "38922a45a9ed870404fff6adcb160430eaa09381d84a63be8deb3be36f32a750"
+    },
+    {
+      "path": "work/dioxus-initial-draft.rs",
+      "bytes": 13535,
+      "sha256": "86901d8cf7d91f52070dcb85050b970717c50ed609d9f0cad3e1aa09a1c97a57"
+    },
+    {
+      "path": "work/fix.cjs",
+      "bytes": 5171,
+      "sha256": "c1e7d8047b8acd91a882d4e1daa6fd4601d6e2fdd7485caef867f02cbe6af17b"
+    },
+    {
+      "path": "work/fix2.cjs",
+      "bytes": 1984,
+      "sha256": "f4b14fc4c5c9d61a7dbdcc0c328bbb66b61de2bd8c8fb6931bd352b46a00caaa"
+    },
+    {
+      "path": "work/Header-before-redesign.tsx",
+      "bytes": 19293,
+      "sha256": "a161c8258f2a9dbed0ec51c6186ea86a369285774363eddf68a905e648fae249"
+    },
+    {
+      "path": "work/home-header.py",
+      "bytes": 9619,
+      "sha256": "b79285b6b14b3916928aa73fe380bb22dbe644ce81175c9a9efe23807711cb80"
+    },
+    {
+      "path": "work/nigtube-before.zip",
+      "bytes": 103626,
+      "sha256": "b48b926a5fdfbb584dcd85e772d8658e0c3047869fa69cfea2e7581c902b6274"
+    },
+    {
+      "path": "work/polish.cjs",
+      "bytes": 2922,
+      "sha256": "78a738ac1af2424a710ff72dc7195dd61e8ab74b0ed3ff1219611a7e3997fd9f"
+    },
+    {
+      "path": "work/redesign.cjs",
+      "bytes": 16067,
+      "sha256": "52628c6c5dba96fbf91dc973fae80ca1b8fb35f01468a24761fadb9ca90fae28"
+    },
+    {
+      "path": "work/redesign.py",
+      "bytes": 12507,
+      "sha256": "e19e1a3599757776a37ab3640c71b489f424ae8ceeaa7de3d5f9c3f0a5809441"
+    },
+    {
+      "path": "work/refine.py",
+      "bytes": 2360,
+      "sha256": "316617c10019e394cc5d83289af23fac583c9175035ce2460b7412d33a9af7fb"
+    },
+    {
+      "path": "work/rustup-init.exe",
+      "bytes": 12839424,
+      "sha256": "38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db"
+    },
+    {
+      "path": "work/test-audio.wav",
+      "bytes": 64044,
+      "sha256": "bff9ae2d1c0defb0f2b9070f43439fcb723621dbeb1cca5e2dbadcd9bfb13c68"
+    },
+    {
+      "path": "work/test-desktop.cjs",
+      "bytes": 1170,
+      "sha256": "b6feb3a24ac5bab1ea096781f2cc853ce4e2e88840f0d262691d61ef2276dd0a"
+    },
+    {
+      "path": "work/test-youtube.cjs",
+      "bytes": 2281,
+      "sha256": "cb440544c828addd78061dffb41011ba99574c11f0d8d48e31b3af8b8a1dddfd"
+    },
+    {
+      "path": "work/vs_BuildTools.exe",
+      "bytes": 4473832,
+      "sha256": "972d771c33c2887b13900c2052e5d2e88208531f6d5ee3c4405d7648e853009b"
+    },
+    {
+      "path": "work/wasm-bindgen.tar.gz",
+      "bytes": 7979162,
+      "sha256": "844d23f1b56097549b936dd2e0d561fadebc1e8c9e985d5068b6b919654104ad"
+    },
+    {
+      "path": "work/recovered/resources/app.asar",
+      "bytes": 43644141,
+      "sha256": "f69b2340df3ad9d3a32a96152ba70d675a5ca6201742b53bab4ad724f4366190"
+    },
+    {
+      "path": "work/recovered/resources/tools/ffmpeg.exe",
+      "bytes": 222229504,
+      "sha256": "57c56e369d5b4873b4d93fc1a1d833cb7cd8bc9325c14b05c34ce60b22842d8a"
+    },
+    {
+      "path": "work/recovered/resources/tools/ffprobe.exe",
+      "bytes": 222026240,
+      "sha256": "afe05347caaabe479b3c4eae71992b6ec1e11c57266a1d665deb0f9fe9847208"
+    },
+    {
+      "path": "work/recovered/resources/tools/node.exe",
+      "bytes": 91380224,
+      "sha256": "63c259c81e5d472b5f11c8d506070130cb04a1ecf84b80377a34ed6ec9048088"
+    },
+    {
+      "path": "work/recovered/resources/tools/yt-dlp.exe",
+      "bytes": 23575744,
+      "sha256": "f5389d3698ecde4ef06f4e6b1ce0294fe9ac1396228c8990b8d3416d6d177a7d"
+    },
+    {
+      "path": "work/recovered-source/package.json",
+      "bytes": 471,
+      "sha256": "06d74860aa6e3ba66ae1368292ec3dd2f2ab2ee522612a5d500a82cd8cb5f4e4"
+    },
+    {
+      "path": "work/recovered-source/dist/favicon.svg",
+      "bytes": 499,
+      "sha256": "c25d4884604e38a4a0923ec69922693b8af25b9e312e950af93910f0f3a47cf7"
+    },
+    {
+      "path": "work/recovered-source/dist/index.html",
+      "bytes": 929,
+      "sha256": "77ccd5594d494f09cd2ce6a2a8a18a67c66fc5007d6d1980d9bac0639033131e"
+    },
+    {
+      "path": "work/recovered-source/dist/assets/index-Do-nUHHI.css",
+      "bytes": 63903,
+      "sha256": "a8fbf1febe27b506ec9cfffb0612c1a1594b0177217fb6c5e3600b06704aad3d"
+    },
+    {
+      "path": "work/recovered-source/dist/assets/index-gbTathUd.js",
+      "bytes": 202547,
+      "sha256": "6e22324904b1e4545af775805b642409405866697c6bdacd5b06cedc3bdc8cb6"
+    },
+    {
+      "path": "work/recovered-source/dist/images/music-reference.png",
+      "bytes": 1117176,
+      "sha256": "b72b95d9a3ba477e00c6ff2ef64b22170bf36bf62cac3d55b2fcf2fa977da612"
+    },
+    {
+      "path": "work/recovered-source/electron/downloads.cjs",
+      "bytes": 4264,
+      "sha256": "6e5b19033a50ff505bbfd2d9e76c10806b04d15061c5948d57c799956b7fb88c"
+    },
+    {
+      "path": "work/recovered-source/electron/stream.cjs",
+      "bytes": 1648,
+      "sha256": "257773360a2758d80a7aa3179e77488bbe2b24ec8c9861851aab815ac3f86a73"
+    },
+    {
+      "path": "work/recovered-source/electron/studio-preload.cjs",
+      "bytes": 353,
+      "sha256": "ffcead77274541c944f2e110786864ff1c0e4e154162892b7bf20c5a6f8de572"
+    },
+    {
+      "path": "work/recovered-source/electron/studio.cjs",
+      "bytes": 3421,
+      "sha256": "10785fbbaab72ca13845c07381d774ee635d97ebd2a012036ebeed499c384588"
+    },
+    {
+      "path": "work/recovered-source/electron/youtube.cjs",
+      "bytes": 4707,
+      "sha256": "8e7aa3ba1b7f2a4eda02d1e1b88b772f7e331eeb40404b4d802683e210a64309"
+    },
+    {
+      "path": "work/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/LICENSE-APACHE",
+      "bytes": 10847,
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "work/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/LICENSE-MIT",
+      "bytes": 1057,
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "work/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/README.md",
+      "bytes": 5549,
+      "sha256": "e88c60961da4fa313efa49752e4ffc659d2654c2e4be0dc1d4e9e8f0b961929a"
+    },
+    {
+      "path": "work/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/wasm-bindgen-test-runner.exe",
+      "bytes": 9598464,
+      "sha256": "5f2562148ec67f31d875808c990c6148e3334115555b416508d9cbe312c8e352"
+    },
+    {
+      "path": "work/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/wasm-bindgen.exe",
+      "bytes": 6384128,
+      "sha256": "7260ba9be5cc80e09d72a61160bc52849327c3fb54b64b5ecddf4cf9fb522b38"
+    },
+    {
+      "path": "work/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc/wasm2es6js.exe",
+      "bytes": 4151296,
+      "sha256": "0c0af9cb8259861c8a71d11161fd9e4494e21ae000a5bf3fe9d0f62e1dd9d95f"
+    }
+  ],
+  "private_files_retained_locally": [
+    "nigtube-rust\\oauth-client.json",
+    "work\\recovered-source\\electron\\oauth-client.json"
+  ],
+  "excluded_directory_names": [
+    ".dist-previous",
+    ".git",
+    ".next",
+    ".openai",
+    ".playwright-cli",
+    ".sites-runtime",
+    ".vinext",
+    ".wrangler",
+    "__pycache__",
+    "node_modules",
+    "target"
+  ],
+  "excluded_browser_profiles": ".taste-skill/chrome*"
+}
