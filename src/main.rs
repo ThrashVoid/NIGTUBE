@@ -11,6 +11,9 @@ mod music;
 mod native;
 #[cfg(feature="desktop")]
 mod stream_audio;
+#[cfg(feature="desktop")]
+mod player_api;
+mod trace;
 mod palette;
 mod presentation;
 mod queue;
@@ -380,7 +383,11 @@ impl Nigtube {
         let tx = self.tx.clone();
         #[cfg(feature = "desktop")]
         std::thread::spawn(move || {
-            let _ = tx.send(Message::Home(epoch, music::home()));
+            // Show the last verified Home at once, then the first fresh page,
+            // then the complete feed (each replaces the previous one).
+            if let Some(feed) = music::cached_home() { let _ = tx.send(Message::Home(epoch, Ok(feed))); }
+            let result = music::home_with(|first| { let _ = tx.send(Message::Home(epoch, Ok(first.clone()))); });
+            let _ = tx.send(Message::Home(epoch, result));
         });
         #[cfg(not(feature = "desktop"))]
         {
@@ -616,7 +623,7 @@ impl Nigtube {
                                     }
                                 }
                             }
-                            Err(e) => self.home_error = e,
+                            Err(e) => { self.home.clear(); self.home_error = e; }
                         }
                     }
                 }
@@ -748,6 +755,7 @@ impl Nigtube {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         } else if self.snapshot.playing
             || self.busy
+            || self.home_loading
             || self.lyrics_loading
             || self.snapshot.preparing
         {

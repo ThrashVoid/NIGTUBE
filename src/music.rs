@@ -226,7 +226,31 @@ mod session {
             }
         }
     }
+    /// Credential Manager reads are cached in memory (never on disk) so each
+    /// Music request does not re-read every credential chunk.
+    type Loaded = Option<(Browser, String)>;
+    fn cache() -> &'static std::sync::Mutex<Option<Loaded>> {
+        static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Loaded>>> = std::sync::OnceLock::new();
+        CACHE.get_or_init(Default::default)
+    }
+    fn loaded() -> Loaded {
+        let mut cache = cache().lock().unwrap();
+        if let Some(value) = cache.as_ref() {
+            return value.clone();
+        }
+        let _t = crate::trace::span("music.session_load", "credential manager");
+        let value = load_uncached();
+        *cache = Some(value.clone());
+        value
+    }
     pub(super) fn load() -> Option<Browser> {
+        loaded().map(|(browser, _)| browser)
+    }
+    /// Non-secret identifier of the saved session (its save timestamp).
+    pub(super) fn saved_id() -> Option<String> {
+        loaded().map(|(_, id)| id)
+    }
+    fn load_uncached() -> Loaded {
         let meta = metadata()?;
         let id = meta["id"].as_str()?;
         let count = meta["chunks"].as_u64()?.min(100);
@@ -239,7 +263,7 @@ mod session {
                     .ok()?,
             );
         }
-        serde_json::from_str(&data).ok()
+        Some((serde_json::from_str(&data).ok()?, id.to_owned()))
     }
     pub(super) fn save(value: &Browser) -> Result<(), String> {
         let data = serde_json::to_string(value).map_err(|_| "Could not encode the session.")?;
@@ -270,9 +294,11 @@ mod session {
         if let Some(old) = old {
             erase(&old);
         }
+        *cache().lock().unwrap() = Some(Some((value.clone(), id)));
         Ok(())
     }
     pub(super) fn clear() {
+        *cache().lock().unwrap() = Some(None);
         if let Some(old) = metadata() {
             erase(&old);
         }
@@ -332,6 +358,7 @@ pub fn has_browser_session() -> bool {
 #[cfg(feature = "desktop")]
 pub fn clear_browser_session() {
     session::clear();
+    home_cache::clear();
 }
 #[cfg(feature = "desktop")]
 pub fn connect_browser(raw: &str) -> Result<(), String> {
@@ -342,6 +369,31 @@ pub fn connect_browser(raw: &str) -> Result<(), String> {
         return Err("This session returned no Music Home shelves. Keep your current connection and try headers from a fresh Music Home request.".into());
     }
     session::save(&session)
+}
+/// The page configuration (client version, API key, context) rarely changes;
+/// a 400 response still invalidates it immediately.
+#[cfg(feature = "desktop")]
+const CONFIG_TTL: std::time::Duration = std::time::Duration::from_secs(6 * 3600);
+/// One keep-alive client for every music.youtube.com request: connection and
+/// TLS session reuse instead of a new handshake (and runtime thread) per call.
+/// Redirects stay disabled so session headers never leave music.youtube.com.
+#[cfg(feature = "desktop")]
+fn music_http() -> Result<&'static reqwest::blocking::Client, String> {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(true)
+        .timeout(std::time::Duration::from_secs(25))
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .pool_idle_timeout(std::time::Duration::from_secs(120))
+        .tcp_keepalive(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(CLIENT.get_or_init(|| client))
 }
 #[cfg(feature = "desktop")]
 fn request(browse_id: &str) -> Result<Value, String> {
@@ -360,13 +412,21 @@ fn request_with(
     } else {
         None
     };
-    let http=reqwest::blocking::Client::builder().user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36").redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(if route=="music/get_search_suggestions"{5}else{25})).build().map_err(|e|e.to_string())?;
+    let _t = crate::trace::span("music.request", route);
+    let http = music_http()?;
+    let timeout = std::time::Duration::from_secs(if route == "music/get_search_suggestions" { 5 } else { 25 });
     static CLIENT_CONFIG:std::sync::OnceLock<std::sync::Mutex<Option<(std::time::Instant,String,Value)>>>=std::sync::OnceLock::new();
+    // Only one thread downloads the Music page configuration at a time; parallel
+    // Home requests wait for it instead of each fetching the page.
+    static CONFIG_FETCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let config_cache=CLIENT_CONFIG.get_or_init(||std::sync::Mutex::new(None));
     let identity=if let Some(s)=browser {use sha2::Digest;format!("{:x}",sha2::Sha256::digest(format!("{}|{}|{}",s.auth_user,s.page_id,s.cookie)))}else{"oauth".into()};
-    let cached=config_cache.lock().unwrap().as_ref().filter(|(t,k,_)|k==&identity&&t.elapsed()<std::time::Duration::from_secs(600)).map(|(_,_,v)|v.clone());
-    let config=if let Some(value)=cached{value}else{
-    let mut page_request=http.get("https://music.youtube.com/");
+    let lookup=||config_cache.lock().unwrap().as_ref().filter(|(t,k,_)|k==&identity&&t.elapsed()<CONFIG_TTL).map(|(_,_,v)|v.clone());
+    let cached=lookup();
+    let _fetching=if cached.is_none(){Some(CONFIG_FETCH.lock().unwrap_or_else(|e|e.into_inner()))}else{None};
+    let config=if let Some(value)=cached.or_else(lookup){value}else{
+    let _t = crate::trace::span("music.config_page", "music.youtube.com ytcfg");
+    let mut page_request=http.get("https://music.youtube.com/").timeout(timeout);
     if let Some(s)=browser {page_request=page_request.header("Cookie",&s.cookie).header("X-Goog-AuthUser",&s.auth_user);}
     let page = page_request
         .send()
@@ -390,6 +450,7 @@ fn request_with(
         .ok_or("YouTube Music client configuration is unavailable. Try refreshing Home.")?;
         *config_cache.lock().unwrap()=Some((std::time::Instant::now(),identity,value.clone()));value
     };
+    drop(_fetching);
     let version = config["INNERTUBE_CLIENT_VERSION"]
         .as_str()
         .or(config["INNERTUBE_CONTEXT"]["client"]["clientVersion"].as_str())
@@ -401,6 +462,7 @@ fn request_with(
     let endpoint = format!("https://music.youtube.com/youtubei/v1/{route}");
     let mut req = http
         .post(&endpoint)
+        .timeout(timeout)
         .query(&[("alt", "json")])
         .header("Origin", "https://music.youtube.com");
     if let Some(s) = browser {
@@ -491,23 +553,154 @@ fn parse_profile(response:&Value)->Result<String,String>{
 }
 #[cfg(feature = "desktop")]
 pub fn home() -> Result<HomeFeed, String> {
-    let profile=profile_with(None)?;
-    let mut value = request("FEmusic_home")?;
-    let mut shelves = parse_home(&value);
-    let mut seen=HashSet::new();
-    // Home arrives in small batches. Only follow section-level continuations,
-    // never the independent continuation belonging to a single carousel.
-    for _ in 0..5 {
-        let Some(token)=home_continuation(&value) else {break};
-        if !seen.insert(token.clone()){break;}
-        value=request_with("browse",json!({"continuation":token}),None)?;
-        shelves.extend(parse_home(&value));
-        if shelves.len()>=18{break;}
+    home_with(|_| ())
+}
+/// Load Home. `partial` receives the first verified page while further
+/// section pages are still loading, so shelves appear after one round trip.
+/// The account check and the first Home page run concurrently; nothing is
+/// returned or reported before the account check succeeds.
+#[cfg(feature = "desktop")]
+pub fn home_with(mut partial: impl FnMut(&HomeFeed)) -> Result<HomeFeed, String> {
+    let _total = crate::trace::span("home.total", "network");
+    let result = (|| {
+        if !has_browser_session() {
+            return profile_with(None).map(|_| HomeFeed::default());
+        }
+        let (profile, first) = std::thread::scope(|scope| {
+            let account = scope.spawn(|| {
+                let _t = crate::trace::span("home.account_menu", "");
+                profile_with(None)
+            });
+            let first = {
+                let _t = crate::trace::span("home.page1", "");
+                request("FEmusic_home")
+            };
+            (account.join().unwrap_or_else(|_| Err("The Music account check failed.".into())), first)
+        });
+        let profile = profile?;
+        let mut value = first?;
+        let mut shelves = parse_home(&value);
+        if !shelves.is_empty() && shelves.len() < 18 && home_continuation(&value).is_some() {
+            crate::trace::log("home.first_shelves", shelves.len());
+            partial(&HomeFeed { profile: profile.clone(), shelves: shelves.clone() });
+        }
+        let mut seen = HashSet::new();
+        // Home arrives in small batches. Only follow section-level continuations,
+        // never the independent continuation belonging to a single carousel.
+        for page in 2..7 {
+            let Some(token) = home_continuation(&value) else { break };
+            if !seen.insert(token.clone()) {
+                break;
+            }
+            let _t = crate::trace::span("home.continuation", format_args!("page {page}"));
+            value = request_with("browse", json!({"continuation":token}), None)?;
+            shelves.extend(parse_home(&value));
+            if shelves.len() >= 18 {
+                break;
+            }
+        }
+        if shelves.is_empty() {
+            Err("YouTube Music returned no playable home shelves for this account. Try refreshing or switching accounts.".into())
+        } else {
+            Ok(HomeFeed { profile, shelves })
+        }
+    })();
+    match &result {
+        Ok(feed) => home_cache::save(feed),
+        // Never show a cached Home for a session that can no longer be verified.
+        Err(_) => home_cache::clear(),
     }
-    if shelves.is_empty() {
-        Err("YouTube Music returned no playable home shelves for this account. Try refreshing or switching accounts.".into())
-    } else {
-        Ok(HomeFeed{profile,shelves})
+    result
+}
+/// Last verified Home for the currently saved Music session, shown instantly
+/// while a fresh copy loads (stale-while-revalidate).
+#[cfg(feature = "desktop")]
+pub fn cached_home() -> Option<HomeFeed> {
+    let _t = crate::trace::span("home.cache_read", "");
+    let feed = home_cache::load();
+    crate::trace::log("home.cache", if feed.is_some() { "hit: showing saved Home while refreshing" } else { "miss" });
+    feed
+}
+/// On-disk Home cache. It holds only what Home displays (profile label and
+/// shelves of public track metadata) and is keyed by a hash of non-secret
+/// session identifiers; cookies, headers and tokens are never written.
+#[cfg(feature = "desktop")]
+mod home_cache {
+    use super::*;
+    const VERSION: u32 = 1;
+    const MAX_AGE_SECS: u64 = 7 * 24 * 3600;
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct Stored {
+        version: u32,
+        key: String,
+        saved_at: u64,
+        feed: HomeFeed,
+    }
+    pub(super) fn key(saved_id: &str, auth_user: &str, page_id: &str) -> String {
+        use sha2::Digest;
+        format!("{:x}", sha2::Sha256::digest(format!("nigtube-home-cache-v{VERSION}|{saved_id}|{auth_user}|{page_id}")))
+    }
+    pub(super) fn encode(feed: &HomeFeed, key: &str, now: u64) -> Vec<u8> {
+        serde_json::to_vec(&Stored { version: VERSION, key: key.to_owned(), saved_at: now, feed: feed.clone() }).unwrap_or_default()
+    }
+    pub(super) fn decode(bytes: &[u8], key: &str, now: u64) -> Option<HomeFeed> {
+        let stored: Stored = serde_json::from_slice(bytes).ok()?;
+        (stored.version == VERSION
+            && stored.key == key
+            && now.saturating_sub(stored.saved_at) < MAX_AGE_SECS
+            && !stored.feed.shelves.is_empty())
+        .then_some(stored.feed)
+    }
+    fn path() -> std::path::PathBuf {
+        crate::native::data_dir().join("home-cache.json")
+    }
+    fn now() -> u64 {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+    }
+    fn current_key() -> Option<String> {
+        let browser = session::load()?;
+        Some(key(&session::saved_id()?, &browser.auth_user, &browser.page_id))
+    }
+    pub(super) fn load() -> Option<HomeFeed> {
+        decode(&std::fs::read(path()).ok()?, &current_key()?, now())
+    }
+    pub(super) fn save(feed: &HomeFeed) {
+        let Some(key) = current_key() else { return };
+        let target = path();
+        let temp = target.with_extension("json.tmp");
+        if std::fs::write(&temp, encode(feed, &key, now())).is_ok() && std::fs::rename(&temp, &target).is_err() {
+            let _ = std::fs::remove_file(&temp);
+        }
+    }
+    pub(super) fn clear() {
+        let _ = std::fs::remove_file(path());
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        fn feed() -> HomeFeed {
+            HomeFeed { profile: "Me".into(), shelves: vec![HomeShelf { title: "Quick picks".into(), tracks: vec![Track { id: "abcdefghijk".into(), title: "Song".into(), artist: "Artist".into(), image: "https://example.com/a.jpg".into() }] }] }
+        }
+        #[test]
+        fn round_trips_only_for_the_same_session_and_age() {
+            let k = key("1700000000", "0", "");
+            let bytes = encode(&feed(), &k, 1000);
+            assert_eq!(decode(&bytes, &k, 1000 + 60).unwrap().shelves[0].tracks[0].id, "abcdefghijk");
+            assert!(decode(&bytes, &key("1700000001", "0", ""), 1060).is_none(), "another saved session must not see this Home");
+            assert!(decode(&bytes, &key("1700000000", "1", ""), 1060).is_none(), "another account index must not see this Home");
+            assert!(decode(&bytes, &k, 1000 + MAX_AGE_SECS).is_none(), "expired cache");
+            assert!(decode(b"not json", &k, 1000).is_none());
+            assert!(decode(&encode(&HomeFeed::default(), &k, 1000), &k, 1000).is_none(), "empty Home is not cached");
+        }
+        #[test]
+        fn cache_contains_no_session_material() {
+            // The key is derived only from non-secret identifiers and is hashed.
+            let k = key("1700000000", "3", "123456789");
+            let text = String::from_utf8(encode(&feed(), &k, 1)).unwrap();
+            for secret in ["SAPISID", "cookie", "Cookie", "Authorization", "123456789"] {
+                assert!(!text.contains(secret), "{secret} leaked into the Home cache");
+            }
+        }
     }
 }
 #[cfg(feature = "desktop")]

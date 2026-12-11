@@ -37,6 +37,31 @@ struct ResolvedStream {
     duration: f64,
     resolved: std::time::Instant,
     available_at: Option<f64>,
+    /// How long the signed URL stays usable (from its `expire` parameter).
+    ttl: Duration,
+    /// Resolved by the direct player lookup rather than yt-dlp.
+    direct: bool,
+}
+impl ResolvedStream {
+    fn fresh(&self) -> bool { self.resolved.elapsed() < self.ttl }
+}
+/// Stream URLs carry an `expire` Unix time (normally ~6 h ahead). Reuse a URL
+/// until two minutes before then instead of a fixed 15 minutes, so replays and
+/// queue revisits skip the resolver. Unknown expiry keeps the old 15 minutes.
+fn stream_ttl(url: &str, now: u64) -> Duration {
+    let expire = url::Url::parse(url).ok().and_then(|u| u.query_pairs().find(|(k, _)| k == "expire").and_then(|(_, v)| v.parse::<u64>().ok()));
+    match expire {
+        Some(at) => Duration::from_secs(at.saturating_sub(now).saturating_sub(120).min(6 * 3600)),
+        None => Duration::from_secs(900),
+    }
+}
+#[cfg(test)] mod stream_ttl_tests { use super::*;
+ #[test] fn follows_url_expiry_with_margin_and_cap() {
+  assert_eq!(stream_ttl("https://rr1.googlevideo.com/videoplayback?expire=100000&itag=140", 1000), Duration::from_secs(6 * 3600));
+  assert_eq!(stream_ttl("https://rr1.googlevideo.com/videoplayback?expire=4720&itag=140", 1000), Duration::from_secs(3600));
+  assert_eq!(stream_ttl("https://rr1.googlevideo.com/videoplayback?expire=1100", 1000), Duration::ZERO);
+  assert_eq!(stream_ttl("https://rr1.googlevideo.com/videoplayback?itag=140", 1000), Duration::from_secs(900));
+ }
 }
 #[derive(Clone)]
 enum Media { File(PathBuf), Stream(ResolvedStream) }
@@ -54,7 +79,7 @@ enum Audio {
     Effects(crate::audio::Effects),
     Refresh,
 }
-fn data_dir() -> PathBuf {
+pub(crate) fn data_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_default()
         .join("NIGTUBE-Rust")
@@ -76,11 +101,15 @@ fn save_tokens(value: &Value) -> Result<()> {
         .set_password(&value.to_string())
         .map_err(|e| e.to_string())
 }
+/// Shared keep-alive client for Google OAuth and YouTube Data API requests.
 fn http() -> Result<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() { return Ok(client.clone()); }
+    let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(25))
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 fn client() -> Value {
     serde_json::from_str(include_str!("../oauth-client.json")).expect("desktop OAuth config")
@@ -698,7 +727,7 @@ fn process_download(state: Arc<State>, key: String) {
     *state.active_key.lock().unwrap() = None;
     save_jobs(&state);
 }
-pub fn play(track: Track, file: Option<String>) { play_route(track,file,true); }
+pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&track.id); play_route(track,file,true); }
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     #[cfg(windows)]{
         let local=file.is_some()||app().last_local.lock().unwrap().as_ref().is_some_and(|(id,p)|id==&track.id&&p.exists())||app().data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
@@ -781,7 +810,7 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
         if state.play_generation.load(std::sync::atomic::Ordering::SeqCst) != generation {
             return;
         }
-        let result = result.and_then(|media| prepare_audio(&media).map(|source| (media, source)));
+        let result = result.and_then(|media| prepare_or_fallback(&state, &track.id, media, Some(generation)));
         if state.play_generation.load(std::sync::atomic::Ordering::SeqCst) != generation { return; }
         match result {
             Ok((file, source)) => {
@@ -809,6 +838,7 @@ pub fn warm(tracks: Vec<Track>) {
     let state=app().clone();
     let epoch=state.warm_epoch.fetch_add(1,std::sync::atomic::Ordering::SeqCst)+1;
     let tracks:Vec<_>=tracks.into_iter().filter(|t|valid_id(&t.id)).take(6).collect();
+    crate::trace::log("warm", format_args!("{} upcoming/visible tracks", tracks.len()));
     // Resolve the other visible choices without buffering their audio. Two
     // bounded workers share the same in-flight resolver as foreground playback.
     for lane in 0..2{
@@ -831,8 +861,7 @@ pub fn warm(tracks: Vec<Track>) {
             if !still_wanted(&state,&track.id,epoch){return;}
             if let Ok(remote)=get_stream(&state,&track.id,None){
                 if !still_wanted(&state,&track.id,epoch){return;}
-                let media=Media::Stream(remote);
-                if let Ok(prepared)=prepare_audio(&media){
+                if let Ok((media,prepared))=prepare_or_fallback(&state,&track.id,Media::Stream(remote),None){
                     if still_wanted(&state,&track.id,epoch){
                         let pending=state.data.lock().unwrap().pending.as_ref().map(|t|t.id.clone());
                         let mut ready=state.ready.lock().unwrap();
@@ -844,8 +873,32 @@ pub fn warm(tracks: Vec<Track>) {
         });
     }
 }
+/// Open and decode the start of `media`. If the audio server refuses a URL
+/// that came from the direct lookup, or one reused from the cache (it may be
+/// bound to an earlier network address), resolve it again once: direct URLs
+/// fall back to yt-dlp, cached URLs get a fresh lookup.
+fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option<u64>) -> Result<(Media, PreparedAudio)> {
+    let opened = { let _t = crate::trace::span("play.open_and_decode", id); prepare_audio(&media) };
+    let error = match (opened, &media) {
+        (Ok(prepared), Media::Stream(s)) => { if s.direct { crate::player_api::note_success(); } return Ok((media, prepared)); }
+        (Ok(prepared), _) => return Ok((media, prepared)),
+        (Err(error), _) => error,
+    };
+    let Media::Stream(previous) = &media else { return Err(error) };
+    let reused = previous.resolved.elapsed() > Duration::from_secs(60);
+    if !previous.direct && !reused { return Err(error); }
+    crate::trace::log("stream.retry", format_args!("{id}: {error}; resolving again"));
+    if previous.direct { crate::player_api::note_failure(); }
+    state.streams.lock().unwrap().remove(id);
+    if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
+    let stream = if previous.direct { resolve_stream_ytdlp(state, id, generation) } else { resolve_stream(state, id, generation) }?;
+    state.streams.lock().unwrap().insert(id.to_owned(), stream.clone());
+    let media = Media::Stream(stream);
+    let _t = crate::trace::span("play.open_and_decode", format_args!("{id}, retry"));
+    prepare_audio(&media).map(|prepared| (media, prepared))
+}
 fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<ResolvedStream> {
-    if let Some(stream) = state.streams.lock().unwrap().get(id).filter(|s| s.resolved.elapsed() < Duration::from_secs(900)).cloned() { return Ok(stream); }
+    if let Some(stream) = state.streams.lock().unwrap().get(id).filter(|s| s.fresh()).cloned() { crate::trace::log("stream.cache_hit", id); return Ok(stream); }
     let (flight, owner) = {
         let mut active = state.resolving.lock().unwrap();
         if let Some(flight) = active.get(id) { (flight.clone(), false) }
@@ -858,7 +911,7 @@ fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<Resolv
         let result = resolve_stream(state, id, generation);
         if let Ok(stream) = &result {
             let mut cache = state.streams.lock().unwrap();
-            cache.retain(|_, s| s.resolved.elapsed() < Duration::from_secs(900));
+            cache.retain(|_, s| s.fresh());
             cache.insert(id.to_owned(), stream.clone());
         }
         *flight.result.lock().unwrap() = Some(result.clone());
@@ -875,6 +928,27 @@ fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<Resolv
     }
 }
 fn resolve_stream(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedStream>{
+    if crate::player_api::enabled() {
+        let lookup = crate::trace::span("stream.resolve_direct", id);
+        match crate::player_api::resolve(id) {
+            Ok(found) => {
+                let mut headers = reqwest::header::HeaderMap::new();
+                headers.insert(reqwest::header::USER_AGENT, reqwest::header::HeaderValue::from_static(crate::player_api::USER_AGENT));
+                let ttl = stream_ttl(&found.url, now());
+                return Ok(ResolvedStream { url: found.url, headers, duration: found.duration, resolved: std::time::Instant::now(), available_at: None, ttl, direct: true });
+            }
+            Err(error) => {
+                drop(lookup);
+                crate::trace::log("stream.direct", format_args!("unavailable ({id}): {error}; using yt-dlp"));
+                crate::player_api::note_failure();
+            }
+        }
+    }
+    if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
+    resolve_stream_ytdlp(state, id, generation)
+}
+fn resolve_stream_ytdlp(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedStream>{
+    let _t = crate::trace::span("stream.resolve_ytdlp", id);
     match resolve_stream_profile(state,id,generation,true){
         Err(e) if e.contains("Requested format is not available")||e.contains("No direct audio stream is available")=>resolve_stream_profile(state,id,generation,false),
         result=>result,
@@ -917,7 +991,8 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
             }
         }
     }
-    Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64() })
+    let ttl = stream_ttl(&url, now());
+    Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64(), ttl, direct: false })
 }
 #[cfg(windows)]
 pub fn embedded_event(v:Value){
@@ -958,6 +1033,7 @@ pub fn embedded_event(v:Value){
             app().play_generation.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
         }
         d.finished=false;d.pending=None;d.error.clear();
+        if let Some(t)=&d.current{crate::trace::play_audible(&t.id,"embedded player");}
     }
     d.playing=state==1;d.preparing=state==3||state == -1;
     if let Some(p)=v["position"].as_f64().filter(|p|p.is_finite()&&*p>=0.){d.position=p;}
@@ -1095,7 +1171,7 @@ impl stream_download::http::Client for RangeClient {
     type Headers = reqwest::header::HeaderMap;
     type Response = reqwest::Response;
     type Error = reqwest::Error;
-    fn create() -> Self { Self(reqwest::Client::new()) }
+    fn create() -> Self { Self(reqwest::Client::builder().no_gzip().build().unwrap_or_default()) }
     async fn get(&self, url: &Self::Url) -> std::result::Result<Self::Response, Self::Error> {
         self.request(url, "bytes=0-".into()).await
     }
@@ -1128,7 +1204,8 @@ fn media_reader(media: &Media) -> Result<(Box<dyn MediaReader>, Option<u64>)> {
             // that specific early response once, rather than delaying every song.
             use stream_download::{http::HttpStream, storage::temp::TempStorageProvider, Settings, StreamDownload};
             let reader = stream_runtime().block_on(async {
-                let client = reqwest::Client::builder().default_headers(remote.headers.clone()).https_only(true)
+                // Media byte ranges must never be transparently decompressed.
+                let client = reqwest::Client::builder().default_headers(remote.headers.clone()).https_only(true).no_gzip()
                     .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
                     .connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
                 let url:reqwest::Url=remote.url.parse().map_err(|_|"Invalid stream URL")?;
@@ -1251,6 +1328,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                     match r.load_prepared(prepared, 0., true, fx.clone()) {
                         Ok(duration) => {
                             if generation != state.play_generation.load(Ordering::SeqCst) { r.sink.stop(); continue; }
+                            crate::trace::play_audible(&track.id, if matches!(file, Some(Media::File(_))) {"local file"} else {"native stream"});
                             let mut d = state.data.lock().unwrap();
                             d.duration = duration;
                             d.current = Some(track);
@@ -1376,6 +1454,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                                 let mut d = state.data.lock().unwrap();
                                 d.audio.active = name;
                                 if file.is_some() {
+                                    crate::trace::play_audible(&pending_track, "native");
                                     d.audio.loaded_track = pending_track.clone();
                                     d.preparing = false;
                                 }
