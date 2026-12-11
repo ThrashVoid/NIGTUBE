@@ -1,6 +1,6 @@
 # NIGTUBE Rust
 
-Run NIGTUBE.exe. Keep tools beside it. The desktop UI and backend are Rust, with GLSL shaders. Online playback uses the visible official YouTube player through Windows WebView2; local MP3 playback uses rodio. No Electron runtime is included. yt-dlp is an external download helper; this PC's existing FFmpeg and Node installations are used when preparing audio.
+Install with NIGTUBE-Setup.exe: it installs for your Windows account only (no administrator prompt), adds Start menu and desktop shortcuts, installs the Microsoft Edge WebView2 Runtime if the PC lacks it, and opens NIGTUBE. Then choose Sign in with Google: Google's own sign-in page opens inside NIGTUBE, and once you are signed in, Home, search and playlists load. Uninstall from Settings > Apps. Build the installer with scripts/build-installer.sh after a Windows release build. The desktop UI and backend are Rust, with GLSL shaders. Online playback uses the visible official YouTube player through Windows WebView2; local MP3 playback uses rodio. No Electron runtime is included. yt-dlp is an external download helper; this PC's existing FFmpeg and Node installations are used when preparing audio.
 
 The header has a library-aligned brand, Home control, search field, and account/settings controls at the right edge. Home no longer uses the four demo tracks. It displays shelves returned by the connected YouTube Music account, retaining the response order. Music may vary its recommendations by session, region, and channel profile.
 

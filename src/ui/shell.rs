@@ -194,15 +194,12 @@ impl Nigtube {
     pub(crate) fn account_menu_contents(&mut self, ui: &mut egui::Ui) {
         let connected = self.snapshot.connected;
         buttons::menu_heading(ui, if connected { "Account connected" } else { "Bring your music along" });
-        let google = crate::google_sign_in_available();
-        if google {
-            let sign_in = buttons::menu_row(ui, Some(if connected { Icon::Refresh } else { Icon::Music }), if connected { "Switch account" } else { "Sign in with Google" }, buttons::Accessory::External, false);
-            if sign_in.clicked() {
-                ui.close();
-                self.login();
-            }
+        let sign_in = buttons::menu_row(ui, Some(if connected { Icon::Refresh } else { Icon::Music }), if connected { "Switch account" } else { "Sign in with Google" }, buttons::Accessory::None, false);
+        if sign_in.clicked() {
+            ui.close();
+            self.sign_in(connected);
         }
-        if (connected || !google) && buttons::menu_item(ui, Some(Icon::Library), "Connect your library…").clicked() {
+        if buttons::menu_item(ui, Some(Icon::Library), "Other ways to connect…").clicked() {
             ui.close();
             self.music_consent = true;
             self.browser_focus = true;
@@ -213,6 +210,7 @@ impl Nigtube {
                 ui.close();
                 #[cfg(feature = "desktop")]
                 {
+                    crate::signin::forget();
                     let tx = self.tx.clone();
                     std::thread::spawn(move || {
                         let _ = tx.send(crate::Message::Login(native::disconnect()));

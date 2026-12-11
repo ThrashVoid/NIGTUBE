@@ -219,8 +219,6 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
 pub enum Accessory {
     #[default]
     None,
-    /// Opens a browser or another app.
-    External,
     /// The current choice in a select menu.
     Selected,
 }
@@ -259,7 +257,6 @@ pub fn menu_row(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, accessory: A
     let max_w = r.width() - lead - trail;
     crate::theme::paint_line(ui.painter(), Pos2::new(r.left() + lead, r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Body), fg, max_w);
     match accessory {
-        Accessory::External => icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(13.)), Icon::External, color::TEXT_3),
         Accessory::Selected => icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(14.)), Icon::Check, crate::theme::accent(ui.ctx())),
         Accessory::None => {}
     }

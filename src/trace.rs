@@ -5,6 +5,8 @@
 //! durations, routes and public video IDs are printed: never cookies, headers,
 //! tokens or stream URLs. Release builds on Windows have no console; set
 //! `NIGTUBE_TRACE_FILE=C:\path\trace.txt` as well to append lines to a file.
+//! Starting `NIGTUBE.exe --trace` (the installer's "NIGTUBE (timing log)"
+//! shortcut) writes "NIGTUBE trace.txt" to the Desktop instead.
 use std::{
     collections::HashMap,
     fmt::Display,
@@ -23,7 +25,19 @@ pub fn enabled() -> bool {
         origin();
         std::env::var("NIGTUBE_TRACE").is_ok_and(|v| !v.is_empty() && v != "0")
             || std::env::var_os("NIGTUBE_TRACE_FILE").is_some_and(|v| !v.is_empty())
+            || flag_file().is_some()
     })
+}
+
+/// `--trace` on the command line: a trace file on the Desktop (or next to the
+/// working directory when there is no Desktop).
+fn flag_file() -> Option<std::path::PathBuf> {
+    if cfg!(target_arch = "wasm32") || !std::env::args().any(|a| a == "--trace") {
+        return None;
+    }
+    let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
+    let desktop = home.map(|h| h.join("Desktop")).filter(|d| d.is_dir());
+    Some(desktop.unwrap_or_default().join("NIGTUBE trace.txt"))
 }
 
 /// Print one trace line (no-op unless `NIGTUBE_TRACE` is set).
@@ -31,7 +45,7 @@ pub fn log(phase: &str, detail: impl Display) {
     if enabled() {
         let line = format!("[nigtube-trace +{:.1}ms] {phase}: {detail}", origin().elapsed().as_secs_f64() * 1000.);
         eprintln!("{line}");
-        if let Some(path) = std::env::var_os("NIGTUBE_TRACE_FILE") {
+        if let Some(path) = std::env::var_os("NIGTUBE_TRACE_FILE").map(std::path::PathBuf::from).or_else(flag_file) {
             use std::io::Write;
             static FILE: Mutex<()> = Mutex::new(());
             let _lock = FILE.lock();

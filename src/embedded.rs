@@ -45,6 +45,7 @@ pub fn control(kind: &str, value: f64) {
 }
 pub struct Player {
     view: wry::WebView,
+    _context: wry::WebContext,
     rx: mpsc::Receiver<Value>,
     last: Option<[f64; 4]>,
     loading: Option<std::time::Instant>,
@@ -78,7 +79,11 @@ impl Player {
         let (tx, rx) = mpsc::channel();
         let ctx = cc.egui_ctx.clone();
         let allowed = page.clone();
-        let view = wry::WebViewBuilder::new()
+        // Keep WebView2's profile in the user's app data, not next to NIGTUBE.exe.
+        let dir = dirs::data_local_dir().unwrap_or_default().join("NIGTUBE-Rust").join("Player");
+        let _ = std::fs::create_dir_all(&dir);
+        let mut context = wry::WebContext::new(Some(dir));
+        let view = wry::WebViewBuilder::new_with_web_context(&mut context)
             .with_initialization_script_for_main_only(
                 "window.__commands=[];window.command=c=>window.__commands.push(c);",
                 true,
@@ -122,6 +127,7 @@ impl Player {
         }
         Ok(Self {
             view,
+            _context: context,
             rx,
             last: None,
             loading: None,

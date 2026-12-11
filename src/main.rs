@@ -25,6 +25,8 @@ mod ui;
 mod desktop;
 #[cfg(all(windows,feature="desktop"))]
 mod embedded;
+#[cfg(feature="desktop")]
+mod signin;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
 use std::sync::{mpsc, Arc, Mutex};
@@ -94,6 +96,11 @@ struct Nigtube {
     suggestions: suggestions::Suggestions,
     #[cfg(all(windows,feature="desktop"))]
     online: Option<embedded::Player>,
+    /// In-app Google sign-in page while it is open.
+    #[cfg(all(windows,feature="desktop"))]
+    signin: Option<signin::SignIn>,
+    /// Sign-in requested this frame (true: start from a clean Google session).
+    signin_request: Option<bool>,
     search_focus: bool,
     collection_title: String,
     preview_path: Option<std::path::PathBuf>,
@@ -200,6 +207,9 @@ impl Nigtube {
             suggestions: suggestions::Suggestions::default(),
             #[cfg(all(windows,feature="desktop"))]
             online,
+            #[cfg(all(windows,feature="desktop"))]
+            signin: None,
+            signin_request: None,
             search_focus: false,
             collection_title: String::new(),
             preview_path: launch_args.iter().position(|a| a == "--render-preview").and_then(|i|launch_args.get(i+1)).map(Into::into),
@@ -344,6 +354,63 @@ impl Nigtube {
         self.busy=true;
         #[cfg(feature="desktop")]{let tx=self.tx.clone();std::thread::spawn(move||{let _=tx.send(Message::Login(native::login()));});}
         #[cfg(not(feature="desktop"))]{self.busy=false;self.error="Use the Windows app to sign in.".into();}
+    }
+    /// Opens Google's sign-in page inside NIGTUBE. Elsewhere (or if WebView2 is missing)
+    /// the manual connection dialog is shown instead.
+    pub(crate) fn sign_in(&mut self, fresh: bool) {
+        self.music_consent = false;
+        if cfg!(all(windows, feature = "desktop")) { self.signin_request = Some(fresh); } else { self.music_consent = true; self.browser_focus = true; }
+    }
+    #[cfg(all(windows,feature="desktop"))]
+    fn sign_in_frame(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if let Some(fresh) = self.signin_request.take() {
+            if self.signin.is_none() {
+                match signin::SignIn::new(frame, fresh) {
+                    Ok(view) => self.signin = Some(view),
+                    Err(e) => { self.error = e; self.music_consent = true; self.browser_focus = true; }
+                }
+            }
+        }
+        let Some(view) = &mut self.signin else { return };
+        let screen = ctx.content_rect();
+        let header = 64.;
+        let mut cancel = false;
+        let mut other = false;
+        let finishing = view.finishing();
+        egui::Area::new(egui::Id::new("google-sign-in")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
+            let (r, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
+            ui.painter().rect_filled(r, 0., theme::color::CANVAS);
+            let bar = Rect::from_min_size(r.min, Vec2::new(r.width(), header));
+            let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(20., 10.))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            bar_ui.vertical(|ui| {
+                ui.label(theme::text("Sign in with Google", theme::Type::BodyStrong));
+                ui.label(theme::text("You're on Google's own sign-in page. Your password goes only to Google.", theme::Type::Caption));
+            });
+            bar_ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if buttons::pill(ui, None, "Cancel", buttons::Kind::Secondary, Vec2::new(0., theme::size::HIT)).clicked() { cancel = true; }
+                if buttons::link(ui, "Trouble signing in?").clicked() { other = true; }
+            });
+            if finishing {
+                let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(r.center(), Vec2::new(320., 80.))).layout(egui::Layout::top_down(egui::Align::Center)));
+                ui.add(egui::Spinner::new().size(28.));
+                ui.add_space(12.);
+                ui.label(theme::text("Connecting your YouTube Music library…", theme::Type::Body));
+            }
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !finishing { cancel = true; }
+        if cancel || other {
+            self.signin = None;
+            if other { self.music_consent = true; self.browser_focus = true; }
+            return;
+        }
+        let page = Rect::from_min_max(Pos2::new(screen.left(), screen.top() + header), screen.max);
+        if let Some(raw) = view.frame(page, ctx.pixels_per_point()) {
+            self.busy = true;
+            let tx = self.tx.clone();
+            let repaint = ctx.clone();
+            std::thread::spawn(move || { let _ = tx.send(Message::Login(native::connect_music_browser(raw))); repaint.request_repaint(); });
+        }
+        ctx.request_repaint_after(std::time::Duration::from_millis(300));
     }
     fn connect_music_browser(&mut self) {
         let raw = std::mem::take(&mut self.browser_headers);
@@ -490,6 +557,8 @@ impl Nigtube {
                 }
                 Message::Login(result) => {
                     self.busy = false;
+                    #[cfg(all(windows,feature="desktop"))]
+                    { self.signin = None; }
                     if let Err(e) = result {
                         self.error = e
                     } else {
@@ -749,7 +818,7 @@ impl Nigtube {
     }
 }
 impl eframe::App for Nigtube {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(path)=&self.preview_path {
             if let Some(image)=ctx.input(|i|i.events.iter().find_map(|e|if let egui::Event::Screenshot{image,..}=e{Some(image.clone())}else{None})) {
                 let rgba:Vec<u8>=image.pixels.iter().flat_map(|p|p.to_array()).collect();
@@ -823,6 +892,10 @@ impl eframe::App for Nigtube {
             self.audio_panel(ctx);
         }
         self.appearance_dialog(ctx);
+        #[cfg(all(windows,feature="desktop"))]
+        self.sign_in_frame(ctx, frame);
+        #[cfg(not(all(windows,feature="desktop")))]
+        { let _ = frame; self.signin_request = None; }
         if self.intro_finished && ctx.input(|i| i.key_pressed(egui::Key::Space)) && !ctx.wants_keyboard_input() {
             #[cfg(feature = "desktop")]
             native::toggle();

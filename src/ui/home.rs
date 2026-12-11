@@ -185,15 +185,15 @@ impl Nigtube {
                 ui.add_space(space::L);
                 ui.label(text(if failed { "Reconnect your library" } else { "Bring your music to NIGTUBE" }, Type::Title));
                 ui.add_space(space::XS);
-                ui.add(egui::Label::new(text(if failed { "Your YouTube Music session needs to be refreshed before Home can show your personal shelves." } else { "Connect your YouTube Music account to see your shelves, mixes and playlists here." }, Type::Body)).wrap());
+                ui.add(egui::Label::new(text(if failed { "Your YouTube Music session needs to be refreshed before Home can show your personal shelves." } else { "Sign in with your Google account to bring in your YouTube Music shelves, mixes and playlists. It takes a few seconds." }, Type::Body)).wrap());
                 ui.add_space(space::XL);
                 ui.horizontal(|ui| {
-                    if buttons::pill(ui, None, if failed { "Reconnect" } else { "Connect library" }, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() {
+                    if buttons::pill(ui, None, if failed { "Sign in again" } else { "Sign in with Google" }, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() {
+                        self.sign_in(false);
+                    }
+                    if buttons::pill(ui, None, "Other ways to connect", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() {
                         self.music_consent = true;
                         self.browser_focus = true;
-                    }
-                    if !self.snapshot.connected && crate::google_sign_in_available() && buttons::pill(ui, None, "Sign in with Google", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
-                        self.login();
                     }
                 });
                 if failed {
