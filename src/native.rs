@@ -728,6 +728,7 @@ fn process_download(state: Arc<State>, key: String) {
     save_jobs(&state);
 }
 pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&track.id); play_route(track,file,true); }
+#[cfg_attr(not(windows), allow(unused_variables))]
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     #[cfg(windows)]{
         let local=file.is_some()||app().last_local.lock().unwrap().as_ref().is_some_and(|(id,p)|id==&track.id&&p.exists())||app().data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");

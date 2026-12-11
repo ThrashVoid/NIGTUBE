@@ -59,6 +59,8 @@ fn http() -> Result<&'static reqwest::blocking::Client, String> {
     let client = reqwest::blocking::Client::builder()
         .user_agent(USER_AGENT)
         .https_only(true)
+        // googlevideo URLs are IP-bound; resolve and stream over IPv4 like yt-dlp (--force-ipv4).
+        .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(4))
         .timeout(Duration::from_secs(6))

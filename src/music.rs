@@ -234,14 +234,19 @@ mod session {
         CACHE.get_or_init(Default::default)
     }
     fn loaded() -> Loaded {
-        let mut cache = cache().lock().unwrap();
+        let mut cache = cache().lock().unwrap_or_else(|e| e.into_inner());
         if let Some(value) = cache.as_ref() {
             return value.clone();
         }
         let _t = crate::trace::span("music.session_load", "credential manager");
-        let value = load_uncached();
-        *cache = Some(value.clone());
-        value
+        match load_uncached() {
+            Ok(value) => {
+                *cache = Some(value.clone());
+                value
+            }
+            // A Credential Manager error is not "no session": do not memoize it.
+            Err(()) => None,
+        }
     }
     pub(super) fn load() -> Option<Browser> {
         loaded().map(|(browser, _)| browser)
@@ -250,20 +255,25 @@ mod session {
     pub(super) fn saved_id() -> Option<String> {
         loaded().map(|(_, id)| id)
     }
-    fn load_uncached() -> Loaded {
-        let meta = metadata()?;
-        let id = meta["id"].as_str()?;
-        let count = meta["chunks"].as_u64()?.min(100);
-        let mut data = String::new();
-        for i in 0..count {
-            data.push_str(
-                &entry(&format!("music-browser-{id}-{i}"))
-                    .ok()?
-                    .get_password()
-                    .ok()?,
-            );
+    /// `Ok` is a definite answer (including "not found"); `Err` is a read error.
+    fn read_password(name: &str) -> Result<Option<String>, ()> {
+        match entry(name).map_err(|_| ())?.get_password() {
+            Ok(v) => Ok(Some(v)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(()),
         }
-        Some((serde_json::from_str(&data).ok()?, id.to_owned()))
+    }
+    fn load_uncached() -> Result<Loaded, ()> {
+        let Some(meta) = read_password("music-browser-session")?.and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return Ok(None) };
+        let (Some(id), Some(count)) = (meta["id"].as_str(), meta["chunks"].as_u64()) else { return Ok(None) };
+        let mut data = String::new();
+        for i in 0..count.min(100) {
+            match read_password(&format!("music-browser-{id}-{i}"))? {
+                Some(part) => data.push_str(&part),
+                None => return Ok(None),
+            }
+        }
+        Ok(serde_json::from_str(&data).ok().map(|b| (b, id.to_owned())))
     }
     pub(super) fn save(value: &Browser) -> Result<(), String> {
         let data = serde_json::to_string(value).map_err(|_| "Could not encode the session.")?;
@@ -294,11 +304,11 @@ mod session {
         if let Some(old) = old {
             erase(&old);
         }
-        *cache().lock().unwrap() = Some(Some((value.clone(), id)));
+        *cache().lock().unwrap_or_else(|e| e.into_inner()) = Some(Some((value.clone(), id)));
         Ok(())
     }
     pub(super) fn clear() {
-        *cache().lock().unwrap() = Some(None);
+        *cache().lock().unwrap_or_else(|e| e.into_inner()) = Some(None);
         if let Some(old) = metadata() {
             erase(&old);
         }
@@ -488,7 +498,7 @@ fn request_with(
     })?;
     let status = response.status();
     if !status.is_success() {
-        if status.as_u16()==400{*config_cache.lock().unwrap()=None;}
+        if matches!(status.as_u16(),400|401|403){*config_cache.lock().unwrap_or_else(|e|e.into_inner())=None;}
         if browser.is_some() {
             return Err(format!("YouTube Music rejected the browser session (HTTP {}). Reconnect with a fresh signed-in session.",status.as_u16()));
         }
@@ -641,7 +651,17 @@ mod home_cache {
         format!("{:x}", sha2::Sha256::digest(format!("nigtube-home-cache-v{VERSION}|{saved_id}|{auth_user}|{page_id}")))
     }
     pub(super) fn encode(feed: &HomeFeed, key: &str, now: u64) -> Vec<u8> {
-        serde_json::to_vec(&Stored { version: VERSION, key: key.to_owned(), saved_at: now, feed: feed.clone() }).unwrap_or_default()
+        let mut feed = feed.clone();
+        feed.profile = display_name(&feed.profile);
+        serde_json::to_vec(&Stored { version: VERSION, key: key.to_owned(), saved_at: now, feed }).unwrap_or_default()
+    }
+    /// Drops any email address from the profile label so it is not written to disk.
+    pub(super) fn display_name(label: &str) -> String {
+        if !label.contains('@') {
+            return label.to_owned();
+        }
+        let kept: Vec<&str> = label.split_whitespace().filter(|w| !w.contains('@')).collect();
+        kept.join(" ").trim_matches(|c: char| "()<>[]-,".contains(c) || c.is_whitespace()).to_owned()
     }
     pub(super) fn decode(bytes: &[u8], key: &str, now: u64) -> Option<HomeFeed> {
         let stored: Stored = serde_json::from_slice(bytes).ok()?;
@@ -691,6 +711,14 @@ mod home_cache {
             assert!(decode(&bytes, &k, 1000 + MAX_AGE_SECS).is_none(), "expired cache");
             assert!(decode(b"not json", &k, 1000).is_none());
             assert!(decode(&encode(&HomeFeed::default(), &k, 1000), &k, 1000).is_none(), "empty Home is not cached");
+        }
+        #[test]
+        fn profile_label_drops_email() {
+            assert_eq!(display_name("Ana (ana@example.com)"), "Ana");
+            assert_eq!(display_name("ana@example.com"), "");
+            assert_eq!(display_name("Ana"), "Ana");
+            let text = String::from_utf8(encode(&HomeFeed { profile: "Ana ana@example.com".into(), ..feed() }, "k", 1)).unwrap();
+            assert!(!text.contains('@'));
         }
         #[test]
         fn cache_contains_no_session_material() {
