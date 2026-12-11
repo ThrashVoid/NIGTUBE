@@ -1,30 +1,305 @@
-use eframe::egui::{self, Color32, Rect, Stroke, Vec2};
+//! Painted controls shared by every screen. Hit areas stay fixed while hover/press animate.
+use crate::icons::{self, Icon};
+use crate::theme::{color, font, radius, size, space, Type};
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
-/// Shared states for painted controls. Bounds stay fixed during animation.
-pub fn surface(ui: &egui::Ui, r: Rect, response: &egui::Response, selected: bool, radius: f32) {
-    let enabled=ui.is_enabled() && response.enabled();
-    let duration=ui.style().animation_time;
-    let hover=ui.ctx().animate_bool_with_time(response.id.with("hover"),enabled&&response.hovered(),duration);
-    let down=ui.ctx().animate_bool_with_time(response.id.with("press"),enabled&&response.is_pointer_button_down_on(),duration*0.6);
-    let alpha=if enabled { (if selected{18.}else{0.}) + hover*14. + down*13. }else{0.};
-    ui.painter().rect_filled(r.shrink(down*0.5),radius,Color32::from_white_alpha(alpha.min(42.) as u8));
-    if enabled&&response.has_focus(){ui.painter().rect_stroke(r.shrink(1.),radius,Stroke::new(1.5_f32,Color32::from_white_alpha(180)),egui::StrokeKind::Inside);}
+fn states(ui: &egui::Ui, response: &egui::Response) -> (bool, f32, f32) {
+    let enabled = ui.is_enabled() && response.enabled();
+    let duration = ui.style().animation_time;
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), duration);
+    let down = ui.ctx().animate_bool_with_time(response.id.with("press"), enabled && response.is_pointer_button_down_on(), duration * 0.6);
+    (enabled, hover, down)
 }
 
+fn focus_ring(ui: &egui::Ui, response: &egui::Response, r: Rect, rounding: f32) {
+    if ui.is_enabled() && response.has_focus() {
+        ui.painter().rect_stroke(r.expand(1.), rounding + 1., Stroke::new(1.5_f32, color::FOCUS), egui::StrokeKind::Outside);
+    }
+}
+
+/// Shared hover / pressed / selected / focus states for painted rows and icon buttons.
+pub fn surface(ui: &egui::Ui, r: Rect, response: &egui::Response, selected: bool, rounding: f32) {
+    let (enabled, hover, down) = states(ui, response);
+    let alpha = if enabled { (if selected { 17. } else { 0. }) + hover * 14. + down * 10. } else if selected { 10. } else { 0. };
+    if alpha > 0.5 {
+        ui.painter().rect_filled(r, rounding, Color32::from_white_alpha(alpha.min(40.) as u8));
+    }
+    focus_ring(ui, response, r, rounding);
+}
+
+/// The one high-emphasis action on a surface: a light pill with dark text, neutral so it
+/// never fights the artwork colour.
 pub fn primary(ui: &mut egui::Ui, label: &str, size: Vec2) -> egui::Response {
-    let (r,response)=ui.allocate_exact_size(size,egui::Sense::click());
-    let enabled=ui.is_enabled()&&response.enabled();
-    let duration=ui.style().animation_time;
-    let hover=ui.ctx().animate_bool_with_time(response.id.with("hover"),enabled&&response.hovered(),duration);
-    let down=ui.ctx().animate_bool_with_time(response.id.with("press"),enabled&&response.is_pointer_button_down_on(),duration*0.6);
-    let fill=if enabled{Color32::from_rgb((255.-down*25.) as u8,(78.+hover*24.-down*14.) as u8,(122.+hover*20.-down*10.) as u8)}else{Color32::from_rgb(49,50,57)};
-    let rect=r.shrink(down);
-    ui.painter().rect_filled(rect,rect.height()*0.5,fill);
-    if enabled&&response.has_focus(){ui.painter().rect_stroke(r.shrink(1.),r.height()*0.5,Stroke::new(1.5_f32,Color32::from_gray(235)),egui::StrokeKind::Inside);}
-    ui.painter().text(rect.center(),egui::Align2::CENTER_CENTER,label,egui::FontId::new(14.,egui::FontFamily::Name("bold".into())),if enabled{Color32::from_rgb(20,20,25)}else{Color32::from_gray(135)});
-    response.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,enabled,label));
-    if enabled{response.on_hover_cursor(egui::CursorIcon::PointingHand)}else{response}
+    pill(ui, None, label, Kind::Primary, size)
 }
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Primary,
+    Secondary,
+    /// Transparent until hovered.
+    Ghost,
+}
+
+/// Width a pill needs for its label and optional icon.
+pub fn pill_width(ui: &egui::Ui, icon: bool, label: &str, height: f32) -> f32 {
+    let text = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font(Type::BodyStrong), Color32::WHITE).size().x);
+    let pad = (height * 0.5).max(space::L);
+    text + 2. * pad + if icon { size::ICON_S + space::S } else { 0. }
+}
+
+pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, kind: Kind, size: Vec2) -> egui::Response {
+    let size = if size.x <= 0. { Vec2::new(pill_width(ui, icon.is_some(), label, size.y), size.y) } else { size };
+    let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (enabled, hover, down) = states(ui, &response);
+    let rounding = r.height() * 0.5;
+    let (fill, fg) = match kind {
+        Kind::Primary if enabled => (icons::lerp(color::PRIMARY, Color32::WHITE, hover).gamma_multiply(1. - down * 0.12), color::ON_PRIMARY),
+        Kind::Primary => (Color32::from_white_alpha(18), color::TEXT_DISABLED),
+        Kind::Secondary => (Color32::from_white_alpha((if enabled { 16. + hover * 12. + down * 8. } else { 8. }) as u8), if enabled { color::TEXT } else { color::TEXT_DISABLED }),
+        Kind::Ghost => (Color32::from_white_alpha((hover * 14. + down * 8.) as u8), if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED }),
+    };
+    let body = r.shrink(down * 0.75);
+    ui.painter().rect_filled(body, rounding, fill);
+    if kind == Kind::Secondary {
+        ui.painter().rect_stroke(body, rounding, Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+    }
+    focus_ring(ui, &response, r, rounding);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), fg);
+    let icon_w = if icon.is_some() { size::ICON_S + space::S } else { 0. };
+    let start = body.center().x - (galley.size().x + icon_w) * 0.5;
+    if let Some(icon) = icon {
+        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(start + size::ICON_S * 0.5, body.center().y), Vec2::splat(size::ICON_S)), icon, fg);
+    }
+    ui.painter().galley(Pos2::new(start + icon_w, body.center().y - galley.size().y * 0.5), galley, fg);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// Quiet text action ("Show all"): secondary text that brightens on hover.
+pub fn link(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT_2);
+    let size = Vec2::new(galley.size().x + 2. * space::S, size::HIT - 4.);
+    let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let (enabled, hover, _) = states(ui, &response);
+    let c = if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED };
+    ui.painter().rect_filled(r, radius::S, Color32::from_white_alpha((hover * 10.) as u8));
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, font(Type::BodyStrong), c);
+    focus_ring(ui, &response, r, radius::S);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// Filter chip / segmented choice.
+pub fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT);
+    let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2. * space::L, size::HIT), egui::Sense::click());
+    let (enabled, hover, _) = states(ui, &response);
+    let rounding = r.height() * 0.5;
+    if selected {
+        ui.painter().rect_filled(r, rounding, color::PRIMARY);
+    } else {
+        ui.painter().rect_filled(r, rounding, Color32::from_white_alpha((14. + hover * 12.) as u8));
+    }
+    let fg = if selected { color::ON_PRIMARY } else if enabled { color::TEXT } else { color::TEXT_DISABLED };
+    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, font(Type::BodyStrong), fg);
+    focus_ring(ui, &response, r, rounding);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, selected, label));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Segmented control. Returns the newly chosen index when it changes.
+pub fn segmented(ui: &mut egui::Ui, id: &str, options: &[&str], selected: usize) -> Option<usize> {
+    let widths: Vec<f32> = options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), font(Type::BodyStrong), color::TEXT).size().x + 2. * space::L).collect();
+    let total = widths.iter().sum::<f32>() + 8.;
+    let (outer, _) = ui.allocate_exact_size(Vec2::new(total, size::HIT_L), egui::Sense::hover());
+    ui.painter().rect_filled(outer, outer.height() * 0.5, Color32::from_black_alpha(70));
+    ui.painter().rect_stroke(outer, outer.height() * 0.5, Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+    let mut x = outer.left() + 4.;
+    let mut chosen = None;
+    let thumb_x = ui.ctx().animate_value_with_time(egui::Id::new((id, "thumb")), outer.left() + 4. + widths[..selected].iter().sum::<f32>(), ui.style().animation_time * 1.5);
+    let thumb = Rect::from_min_size(Pos2::new(thumb_x, outer.top() + 4.), Vec2::new(widths[selected], outer.height() - 8.));
+    ui.painter().rect_filled(thumb, thumb.height() * 0.5, Color32::from_white_alpha(40));
+    for (i, (label, w)) in options.iter().zip(&widths).enumerate() {
+        let r = Rect::from_min_size(Pos2::new(x, outer.top() + 4.), Vec2::new(*w, outer.height() - 8.));
+        let response = ui.interact(r, egui::Id::new((id, i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let c = if i == selected { color::TEXT } else if response.hovered() { color::TEXT } else { color::TEXT_2 };
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font(Type::BodyStrong), c);
+        focus_ring(ui, &response, r, r.height() * 0.5);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, i == selected, *label));
+        if response.clicked() && i != selected {
+            chosen = Some(i);
+        }
+        x += w;
+    }
+    chosen
+}
+
+/// Thin progress-style slider used for seek and volume. Shows a knob on hover/drag.
+pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::ops::RangeInclusive<f32>, width: f32, label: &str) -> egui::Response {
+    let (r, mut response) = ui.allocate_exact_size(Vec2::new(width, 18.), egui::Sense::click_and_drag());
+    let response_id = response.id;
+    let _ = id;
+    let enabled = ui.is_enabled() && response.enabled();
+    let (lo, hi) = (*range.start(), *range.end());
+    let span = (hi - lo).max(1e-6);
+    let track = Rect::from_center_size(r.center(), Vec2::new(r.width() - 8., 4.));
+    if enabled && (response.dragged() || response.clicked()) {
+        if let Some(p) = response.interact_pointer_pos() {
+            let t = ((p.x - track.left()) / track.width()).clamp(0., 1.);
+            let next = lo + t * span;
+            if (next - *value).abs() > f32::EPSILON {
+                *value = next;
+                response.mark_changed();
+            }
+        }
+    }
+    let active = enabled && (response.hovered() || response.dragged() || response.has_focus());
+    let hover = ui.ctx().animate_bool_with_time(response_id.with("bar-hover"), active, ui.style().animation_time);
+    let t = ((*value - lo) / span).clamp(0., 1.);
+    let thick = 4. + hover;
+    let track = Rect::from_center_size(r.center(), Vec2::new(track.width(), thick));
+    ui.painter().rect_filled(track, thick * 0.5, Color32::from_white_alpha(if enabled { 34 } else { 16 }));
+    let fill_color = if !enabled { color::TEXT_DISABLED } else { icons::lerp(Color32::from_gray(214), crate::theme::accent(ui.ctx()), hover) };
+    let filled = Rect::from_min_max(track.min, Pos2::new(track.left() + track.width() * t, track.bottom()));
+    if filled.width() > 0.5 {
+        ui.painter().rect_filled(filled, thick * 0.5, fill_color);
+    }
+    if hover > 0.01 {
+        let c = Pos2::new(filled.right(), track.center().y);
+        ui.painter().circle_filled(c + Vec2::new(0., 1.), 6.5 * hover, Color32::from_black_alpha((90. * hover) as u8));
+        ui.painter().circle_filled(c, 6. * hover, Color32::WHITE);
+    }
+    if enabled && response.has_focus() {
+        let step = span / 20.;
+        let delta = ui.input(|i| (i.key_pressed(egui::Key::ArrowRight) as i32 - i.key_pressed(egui::Key::ArrowLeft) as i32) as f32);
+        if delta != 0. {
+            *value = (*value + delta * step).clamp(lo, hi);
+            response.mark_changed();
+        }
+        ui.painter().rect_stroke(r, r.height() * 0.5, Stroke::new(1.5_f32, color::FOCUS), egui::StrokeKind::Inside);
+    }
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, *value as f64, label));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// On/off switch with a trailing label.
+pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT);
+    let track = Vec2::new(34., 20.);
+    let (r, mut response) = ui.allocate_exact_size(Vec2::new(track.x + space::S + 2. + galley.size().x, size::HIT - 4.), egui::Sense::click());
+    let enabled = ui.is_enabled() && response.enabled();
+    if enabled && response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    let t = ui.ctx().animate_bool_with_time(response.id.with("switch"), *on, ui.style().animation_time * 1.2);
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
+    let tr = Rect::from_min_size(Pos2::new(r.left(), r.center().y - track.y * 0.5), track);
+    let off = Color32::from_white_alpha((34. + 14. * hover) as u8);
+    let on_c = crate::theme::accent(ui.ctx());
+    let fill = icons::lerp(off, on_c, t);
+    ui.painter().rect_filled(tr, track.y * 0.5, if enabled { fill } else { fill.gamma_multiply(0.4) });
+    let knob = Pos2::new(tr.left() + 10. + t * (track.x - 20.), tr.center().y);
+    ui.painter().circle_filled(knob + Vec2::new(0., 1.), 8., Color32::from_black_alpha(60));
+    ui.painter().circle_filled(knob, 8., if enabled { Color32::WHITE } else { Color32::from_gray(140) });
+    focus_ring(ui, &response, tr, track.y * 0.5);
+    ui.painter().galley(Pos2::new(tr.right() + space::S + 2., r.center().y - galley.size().y * 0.5), galley, if enabled { color::TEXT } else { color::TEXT_DISABLED });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// Labelled horizontal effect slider: label, bar and formatted value on one row.
+pub fn value_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, suffix: &str, width: f32) -> bool {
+    let mut changed = false;
+    ui.allocate_ui_with_layout(Vec2::new(width, size::HIT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = space::M;
+        let (lr, _) = ui.allocate_exact_size(Vec2::new(96., 20.), egui::Sense::hover());
+        crate::theme::paint_line(ui.painter(), lr.left_center(), egui::Align2::LEFT_CENTER, label, font(Type::Label), if ui.is_enabled() { color::TEXT_2 } else { color::TEXT_DISABLED }, 96.);
+        let decimals = if (range.end() - range.start()) <= 2. { 2 } else { 1 };
+        let readout = format!("{:.*}{}", decimals, *value, suffix);
+        let bar_w = (width - 96. - 64. - 2. * space::M).max(60.);
+        changed = bar_slider(ui, egui::Id::new(label), value, range, bar_w, label).changed();
+        let (vr, _) = ui.allocate_exact_size(Vec2::new(64., 20.), egui::Sense::hover());
+        ui.painter().text(vr.right_center(), egui::Align2::RIGHT_CENTER, readout, font(Type::Caption), if ui.is_enabled() { color::TEXT_2 } else { color::TEXT_DISABLED });
+    });
+    changed
+}
+
+/// Vertical, zero-centred equalizer band slider.
+pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, height: f32, label: &str) -> egui::Response {
+    let (r, mut response) = ui.allocate_exact_size(Vec2::new(28., height), egui::Sense::click_and_drag());
+    let enabled = ui.is_enabled() && response.enabled();
+    let (lo, hi) = (*range.start(), *range.end());
+    let track = Rect::from_center_size(r.center(), Vec2::new(4., r.height() - 12.));
+    let to_y = |v: f32| track.bottom() - (v - lo) / (hi - lo) * track.height();
+    if enabled && (response.dragged() || response.clicked()) {
+        if let Some(p) = response.interact_pointer_pos() {
+            let v = lo + ((track.bottom() - p.y) / track.height()).clamp(0., 1.) * (hi - lo);
+            let v = (v * 2.).round() / 2.;
+            if (v - *value).abs() > f32::EPSILON { *value = v; response.mark_changed(); }
+        }
+    }
+    if enabled && response.double_clicked() { *value = 0.; response.mark_changed(); }
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("eq-hover"), enabled && (response.hovered() || response.dragged()), ui.style().animation_time);
+    let p = ui.painter();
+    p.rect_filled(track, 2., Color32::from_white_alpha(if enabled { 30 } else { 14 }));
+    let zero = to_y(0.);
+    p.hline(Rect::from_center_size(Pos2::new(track.center().x, zero), Vec2::new(14., 1.)).x_range(), zero, Stroke::new(1_f32, Color32::from_white_alpha(50)));
+    let y = to_y(*value);
+    let fill = if enabled { icons::lerp(Color32::from_gray(214), crate::theme::accent(ui.ctx()), 0.6 + 0.4 * hover) } else { color::TEXT_DISABLED };
+    p.rect_filled(Rect::from_min_max(Pos2::new(track.left(), y.min(zero)), Pos2::new(track.right(), y.max(zero))), 2., fill);
+    let knob = Pos2::new(track.center().x, y);
+    p.circle_filled(knob + Vec2::new(0., 1.), 7.5, Color32::from_black_alpha(80));
+    p.circle_filled(knob, 7. + hover, if enabled { Color32::WHITE } else { Color32::from_gray(120) });
+    if enabled && response.has_focus() {
+        let delta = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp) as i32 - i.key_pressed(egui::Key::ArrowDown) as i32) as f32);
+        if delta != 0. { *value = (*value + delta * 0.5).clamp(lo, hi); response.mark_changed(); }
+        p.circle_stroke(knob, 10., Stroke::new(1.5_f32, color::FOCUS));
+    }
+    response.widget_info(|| egui::WidgetInfo::slider(enabled, *value as f64, label));
+    let response = response.on_hover_text(format!("{label}: {:+.1} dB · double-click to reset", *value));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::ResizeVertical) } else { response }
+}
+
+/// A small key-cap hint ("Ctrl K", "Esc").
+pub fn keycap(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3);
+    let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 12., 20.), egui::Sense::hover());
+    ui.painter().rect_filled(r, radius::XS + 1., Color32::from_white_alpha(8));
+    ui.painter().rect_stroke(r, radius::XS + 1., Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+    ui.painter().galley(r.center() - galley.size() * 0.5, galley, color::TEXT_3);
+    response
+}
+
+/// Animated "now playing" bars. Static when `playing` is false or motion is reduced.
+pub fn equalizer(painter: &egui::Painter, r: Rect, color: Color32, time: f64, playing: bool) {
+    let bars = 3;
+    let gap = r.width() * 0.16;
+    let w = (r.width() - gap * (bars - 1) as f32) / bars as f32;
+    for i in 0..bars {
+        let phase = [0.0, 1.7, 0.9][i];
+        let h = if playing { 0.35 + 0.65 * (0.5 + 0.5 * ((time * [7.1, 5.3, 6.2][i]) + phase).sin() as f32) } else { [0.45, 0.8, 0.6][i] };
+        let x = r.left() + i as f32 * (w + gap);
+        painter.rect_filled(Rect::from_min_max(Pos2::new(x, r.bottom() - r.height() * h), Pos2::new(x + w, r.bottom())), w * 0.35, color);
+    }
+}
+
+/// Skeleton placeholder with a travelling shimmer (phase follows x so the wave sweeps left to right).
+pub fn skeleton(painter: &egui::Painter, r: Rect, rounding: f32, time: f64, live: bool) {
+    let wave = if live { 0.5 + 0.5 * ((time * 3.2) - (r.center().x as f64) / 140.).sin() as f32 } else { 0.3 };
+    let alpha = 9. + 9. * wave;
+    painter.rect_filled(r, rounding, Color32::from_white_alpha(alpha as u8));
+}
+
+/// Round avatar with the profile initial over an accent wash.
+pub fn avatar(painter: &egui::Painter, centre: Pos2, diameter: f32, name: &str, accent: Color32) {
+    painter.circle_filled(centre, diameter * 0.5, accent.gamma_multiply(0.34));
+    painter.circle_stroke(centre, diameter * 0.5 - 0.5, Stroke::new(1_f32, Color32::from_white_alpha(28)));
+    let initial = name.trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+    painter.text(centre, egui::Align2::CENTER_CENTER, initial, egui::FontId::new(diameter * 0.44, crate::theme::strong()), color::TEXT);
+}
+
 
 #[cfg(test)]
 mod tests {

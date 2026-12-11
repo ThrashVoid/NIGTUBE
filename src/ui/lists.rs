@@ -1,0 +1,349 @@
+//! Song lists and list-based pages: search, playlists, collections, downloads and the lyrics page.
+use super::home::{CardAction, CARD_TEXT};
+use super::{badge_icon, grid, page_header};
+use crate::buttons::{self, Kind};
+use crate::icons::{self, Icon};
+use crate::model::Track;
+use crate::theme::{self, color, font, radius, size, space, text, Type};
+use crate::{lyrics, presentation, Nigtube};
+#[cfg(feature = "desktop")]
+use crate::native;
+use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
+
+impl Nigtube {
+    pub(crate) fn search_page(&mut self, ui: &mut egui::Ui) {
+        let caption = if !self.tracks.is_empty() && !self.query.trim().is_empty() { Some(format!("{} results for “{}”", self.tracks.len(), self.query.trim())) } else { None };
+        page_header(ui, "Search", caption.as_deref(), self.busy);
+        if self.tracks.is_empty() {
+            if self.busy {
+                list_skeleton(ui, self.live, 6);
+            } else {
+                ui.add_space(space::XXXL);
+                super::shell::empty_note(ui, Icon::Search, "Find your next favourite song", "Search for songs, artists and albums from the field above. Press Ctrl K from anywhere.");
+            }
+            return;
+        }
+        let tracks = self.tracks.clone();
+        self.song_table(ui, &tracks);
+    }
+
+    pub(crate) fn playlists_page(&mut self, ui: &mut egui::Ui) {
+        page_header(ui, "Playlists", Some("From your YouTube account"), self.busy);
+        if self.tracks.is_empty() {
+            if self.busy {
+                super::home::skeleton_shelves(ui, self.live, 1);
+            } else {
+                ui.add_space(space::XXXL);
+                super::shell::empty_note(ui, Icon::Library, "No playlists yet", "Playlists you create on YouTube will appear here once your account is connected.");
+            }
+            return;
+        }
+        let tracks = self.tracks.clone();
+        if self.playlists { self.cards(ui, &tracks); } else { self.song_table(ui, &tracks); }
+    }
+
+    /// Multi-row card grid (playlists).
+    pub(crate) fn cards(&mut self, ui: &mut egui::Ui, tracks: &[Track]) {
+        let (columns, card) = grid(ui.available_width());
+        for chunk in tracks.chunks(columns) {
+            let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), card + CARD_TEXT), egui::Sense::hover());
+            for (i, track) in chunk.iter().enumerate() {
+                let r = Rect::from_min_size(Pos2::new(row.left() + i as f32 * (card + space::GUTTER), row.top()), Vec2::new(card, card + CARD_TEXT));
+                match self.track_card(ui, r, track, !self.playlists) {
+                    Some(CardAction::Open) => self.play(track.clone(), None),
+                    Some(CardAction::PlayNext) => self.queue_add(track.clone(), true),
+                    Some(CardAction::AddToQueue) => self.queue_add(track.clone(), false),
+                    Some(CardAction::Download) => self.download(track.clone()),
+                    None => {}
+                }
+            }
+            ui.add_space(space::XL);
+        }
+    }
+
+    /// Collection ("Show all" and opened albums/playlists): artwork header, then the song list.
+    pub(crate) fn collection_page(&mut self, ui: &mut egui::Ui) {
+        let title = if self.collection_title.is_empty() { "Collection".to_string() } else { self.collection_title.clone() };
+        let tracks = self.tracks.clone();
+        let side = (ui.available_width() * 0.22).clamp(140., 200.);
+        let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side), egui::Sense::hover());
+        let art = Rect::from_min_size(head.min, Vec2::splat(side));
+        ui.painter().rect_filled(art.translate(Vec2::new(0., 10.)).shrink(8.), radius::L, Color32::from_black_alpha(90));
+        ui.painter().rect_filled(art, radius::L, color::SKELETON);
+        if let Some(track) = self.focus.clone() {
+            Self::cover(&track, art.size()).corner_radius(radius::L).paint_at(ui, art);
+        } else {
+            // A 2x2 mosaic of the first covers.
+            let half = side * 0.5;
+            for (i, t) in tracks.iter().take(4).enumerate() {
+                let r = Rect::from_min_size(art.min + Vec2::new((i % 2) as f32 * half, (i / 2) as f32 * half), Vec2::splat(half));
+                let cr = match i { 0 => egui::CornerRadius { nw: 12, ..Default::default() }, 1 => egui::CornerRadius { ne: 12, ..Default::default() }, 2 => egui::CornerRadius { sw: 12, ..Default::default() }, _ => egui::CornerRadius { se: 12, ..Default::default() } };
+                Self::cover(t, r.size()).corner_radius(cr).paint_at(ui, r);
+            }
+        }
+        ui.painter().rect_stroke(art, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        let info = Rect::from_min_max(Pos2::new(art.right() + space::XL, head.top()), head.max);
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("collection-head").max_rect(info).layout(Layout::bottom_up(Align::Min)));
+        child.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            let playable: Vec<Track> = tracks.iter().filter(|t| !t.id.starts_with("browse:")).cloned().collect();
+            if ui.add_enabled_ui(!playable.is_empty(), |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
+                if let Some(first) = playable.first() { self.play_selection(first.clone()); }
+            }
+            if ui.add_enabled_ui(playable.len() > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
+                if !self.queue.shuffle { self.queue.toggle_shuffle(); }
+                let pick = (ui.input(|i| i.time) * 1000.) as usize % playable.len().max(1);
+                if let Some(t) = playable.get(pick) { self.play_selection(t.clone()); }
+            }
+        });
+        child.add_space(space::L);
+        let count = tracks.iter().filter(|t| !t.id.starts_with("browse:")).count();
+        child.label(text(if self.busy && tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
+        child.add_space(space::XS);
+        let mut job = egui::text::LayoutJob::simple(title, egui::FontId::new(if info.width() > 520. { 36. } else { 28. }, theme::strong()), color::TEXT, info.width());
+        job.wrap.max_rows = 2;
+        child.add(egui::Label::new(job).selectable(false));
+        child.add_space(space::XS);
+        child.label(text("Collection", Type::Overline));
+        ui.add_space(space::XXL);
+        if tracks.is_empty() {
+            if self.busy { list_skeleton(ui, self.live, 6); } else { ui.label(text("Nothing to show here yet.", Type::Label)); }
+            return;
+        }
+        if self.playlists { self.cards(ui, &tracks); } else { self.song_table(ui, &tracks); }
+    }
+
+    /// Song list: index (or now-playing bars), cover, title/artist, duration and row actions.
+    pub(crate) fn song_table(&mut self, ui: &mut egui::Ui, tracks: &[Track]) {
+        let width = ui.available_width();
+        let (head, _) = ui.allocate_exact_size(Vec2::new(width, 28.), egui::Sense::hover());
+        let p = ui.painter();
+        p.text(Pos2::new(head.left() + 20., head.center().y), egui::Align2::CENTER_CENTER, "#", font(Type::Caption), color::TEXT_3);
+        p.text(Pos2::new(head.left() + 52., head.center().y), egui::Align2::LEFT_CENTER, "Title", font(Type::Caption), color::TEXT_3);
+        p.text(Pos2::new(head.right() - 92., head.center().y), egui::Align2::RIGHT_CENTER, "Time", font(Type::Caption), color::TEXT_3);
+        p.hline(head.x_range(), head.bottom(), egui::Stroke::new(1_f32, color::STROKE));
+        ui.add_space(space::S);
+        ui.spacing_mut().item_spacing.y = 2.;
+        let time = ui.input(|i| i.time);
+        for (index, track) in tracks.iter().enumerate() {
+            let active = self.snapshot.current.as_ref().map(|t| &t.id) == Some(&track.id);
+            let (r, response) = ui.allocate_exact_size(Vec2::new(width, size::ROW), egui::Sense::click());
+            let hovered = response.hovered();
+            buttons::surface(ui, r, &response, active, radius::M);
+            let p = ui.painter();
+            let idx = Pos2::new(r.left() + 20., r.center().y);
+            if active {
+                buttons::equalizer(p, Rect::from_center_size(idx, Vec2::new(12., 11.)), theme::accent(ui.ctx()), time, self.snapshot.playing && self.live);
+            } else if hovered {
+                icons::paint(p, Rect::from_center_size(idx + Vec2::new(1., 0.), Vec2::splat(12.)), Icon::Play, color::TEXT);
+            } else {
+                p.text(idx, egui::Align2::CENTER_CENTER, (index + 1).to_string(), font(Type::Label), color::TEXT_3);
+            }
+            let cover = Rect::from_min_size(Pos2::new(r.left() + 44., r.center().y - size::ROW_COVER * 0.5), Vec2::splat(size::ROW_COVER));
+            p.rect_filled(cover, radius::S, color::SKELETON);
+            Self::cover(track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
+            let p = ui.painter();
+            let x = cover.right() + space::M;
+            let max_w = r.right() - 140. - x;
+            let (title, _) = lyrics::clean(track);
+            theme::paint_line(p, Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::Body).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT }, max_w);
+            theme::paint_line(p, Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), color::TEXT_2, max_w);
+            let duration = if active && self.snapshot.duration > 0. { crate::fmt(self.snapshot.duration) } else { presentation::duration(track).unwrap_or_else(|| "–".into()) };
+            p.text(Pos2::new(r.right() - 92., r.center().y), egui::Align2::RIGHT_CENTER, duration, font(Type::Label), color::TEXT_3);
+            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("row-actions", index, &track.id)).max_rect(Rect::from_min_max(Pos2::new(r.right() - 76., r.top()), r.max - Vec2::new(6., 0.))).layout(Layout::right_to_left(Align::Center)));
+            actions.spacing_mut().item_spacing.x = 2.;
+            let collection = track.id.starts_with("browse:");
+            let mut chosen = None;
+            // Row actions appear on hover (and stay interactive while their menu is open).
+            actions.set_opacity(if ui.rect_contains_pointer(r) || active { 1. } else { 0. });
+            if !collection {
+                let more = icons::button(&mut actions, Icon::More, "More actions");
+                egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| row_menu(ui, &mut chosen, true));
+                if icons::button(&mut actions, Icon::Download, "Download MP3").clicked() { chosen = Some(CardAction::Download); }
+                egui::Popup::context_menu(&response).show(|ui| row_menu(ui, &mut chosen, true));
+            }
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() { chosen = Some(CardAction::Open); }
+            match chosen {
+                Some(CardAction::Open) => self.play_selection(track.clone()),
+                Some(CardAction::PlayNext) => self.queue_add(track.clone(), true),
+                Some(CardAction::AddToQueue) => self.queue_add(track.clone(), false),
+                Some(CardAction::Download) => self.download(track.clone()),
+                None => {}
+            }
+        }
+    }
+
+    pub(crate) fn downloads(&mut self, ui: &mut egui::Ui) {
+        let saved = self.snapshot.jobs.iter().filter(|j| j.status == "completed").count();
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(text("Downloads", Type::Display));
+                ui.add_space(space::XXS);
+                ui.label(text(if saved == 1 { "1 song saved as MP3".to_string() } else { format!("{saved} songs saved as MP3") }, Type::Label));
+            });
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if buttons::pill(ui, Some(Icon::Folder), "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
+                    #[cfg(feature = "desktop")] native::folder();
+                }
+            });
+        });
+        ui.add_space(space::XL);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            for filter in ["All", "In progress", "Completed", "Failed"] {
+                if buttons::chip(ui, filter, self.filter == filter).clicked() { self.filter = filter.into(); }
+            }
+        });
+        ui.add_space(space::L);
+        let jobs: Vec<_> = self.snapshot.jobs.iter().filter(|j| match self.filter.as_str() {
+            "In progress" => ["queued", "downloading", "converting"].contains(&j.status.as_str()),
+            "Completed" => j.status == "completed",
+            "Failed" => ["failed", "cancelled"].contains(&j.status.as_str()),
+            _ => true,
+        }).cloned().collect();
+        if jobs.is_empty() {
+            ui.add_space(space::XXXL);
+            super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep an MP3 on this computer.");
+        }
+        ui.spacing_mut().item_spacing.y = space::S;
+        for job in jobs {
+            let active = ["queued", "downloading", "converting"].contains(&job.status.as_str());
+            let failed = ["failed", "cancelled"].contains(&job.status.as_str());
+            let height = if !job.error.is_empty() { 92. } else { 76. };
+            let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
+            ui.painter().rect_filled(r, radius::L, color::SURFACE);
+            ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+            let _ = response;
+            let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
+            ui.painter().rect_filled(cover, radius::M, color::SKELETON);
+            Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
+            let actions_width = if job.status == "completed" { 210. } else { 110. };
+            let x = cover.right() + space::L;
+            let max_w = r.right() - actions_width - x - space::L;
+            let p = ui.painter();
+            theme::paint_line(p, Pos2::new(x, cover.top() + 2.), egui::Align2::LEFT_TOP, &lyrics::clean(&job.track).0, font(Type::BodyStrong), color::TEXT, max_w);
+            theme::paint_line(p, Pos2::new(x, cover.top() + 22.), egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, max_w);
+            let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Preparing MP3…".into(), "completed" => "Saved · MP3".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
+            let status_color = if failed { color::DANGER } else if job.status == "completed" { color::SUCCESS } else { color::TEXT_3 };
+            let sy = cover.top() + 42.;
+            if active {
+                let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new(max_w.min(260.), 4.));
+                p.rect_filled(bar, 2., Color32::from_white_alpha(28));
+                p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * (job.progress / 100.).clamp(0., 1.), 4.)), 2., theme::accent(ui.ctx()));
+                p.text(Pos2::new(bar.right() + space::M, bar.center().y), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
+            } else {
+                p.text(Pos2::new(x, sy + 6.), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
+            }
+            if !job.error.is_empty() {
+                let rect = theme::paint_line(p, Pos2::new(x, sy + 20.), egui::Align2::LEFT_TOP, &job.error, font(Type::Caption), color::TEXT_3, max_w);
+                ui.interact(rect, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).on_hover_text(&job.error);
+            }
+            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(14., 0.))).layout(Layout::right_to_left(Align::Center)));
+            actions.spacing_mut().item_spacing.x = space::S;
+            let h = Vec2::new(0., size::HIT);
+            if job.status == "completed" {
+                if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() {
+                    #[cfg(feature = "desktop")] native::reveal(job.file.clone());
+                }
+                if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { self.play(job.track.clone(), Some(job.file.clone())); }
+            } else if failed {
+                if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() {
+                    #[cfg(feature = "desktop")]
+                    if let Err(error) = native::retry(job.key.clone()) { self.error = error; }
+                }
+            } else if buttons::pill(&mut actions, None, "Cancel", Kind::Ghost, h).clicked() {
+                #[cfg(feature = "desktop")] native::cancel(job.key.clone());
+            }
+        }
+    }
+
+    /// In-library lyrics page (the sidebar opens the immersive view; this remains for navigation history).
+    pub(crate) fn lyrics_view(&mut self, ui: &mut egui::Ui) {
+        page_header(ui, "Lyrics", Some("Lyrics provided by LRCLIB · matching depends on the recording"), self.lyrics_loading);
+        ui.horizontal(|ui| {
+            if buttons::pill(ui, Some(Icon::Refresh), "Refresh lyrics", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.fetch_lyrics(); }
+            ui.add_space(space::S);
+            buttons::switch(ui, &mut self.follow, "Follow playback");
+            ui.add_space(space::S);
+            ui.label(text("Timing offset", Type::Caption));
+            ui.add(egui::Slider::new(&mut self.lyrics_offset, -90.0..=90.0).suffix(" s").step_by(0.1));
+        });
+        ui.add_space(space::XL);
+        self.lyrics_content(ui, false);
+    }
+
+    pub(crate) fn lyrics_content(&mut self, ui: &mut egui::Ui, immersive: bool) {
+        if self.snapshot.current.is_none() {
+            super::shell::empty_note(ui, Icon::Lyrics, "Nothing playing", "Play a song to see its lyrics.");
+            return;
+        }
+        if self.lyrics_loading {
+            ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(16.).color(color::TEXT_3)); ui.label(text("Finding the right words…", Type::Label)); });
+            return;
+        }
+        if !self.lyrics_error.is_empty() {
+            ui.label(text(&self.lyrics_error, Type::Label));
+            return;
+        }
+        let now = ui.input(|i| i.time);
+        if ui.input(|i| i.raw_scroll_delta.y.abs() > 0.) && ui.ctx().pointer_hover_pos().is_some_and(|p| ui.clip_rect().contains(p)) { self.lyrics_manual_until = now + 8.; }
+        let can_follow = self.follow && now >= self.lyrics_manual_until;
+        let Some(lyrics) = self.lyrics.clone() else { return };
+        if lyrics.instrumental {
+            ui.label(text("Instrumental — let the music speak.", Type::Title).color(color::TEXT_2));
+            return;
+        }
+        if lyrics.synced {
+            let position = self.snapshot.position + self.lyrics_offset;
+            let active = lyrics::active_index(&lyrics.lines, position);
+            let instrumental = lyrics::instrumental_at(&lyrics.lines, position);
+            if immersive {
+                ui.label(text(if instrumental { "Instrumental" } else if !can_follow && self.follow { "Scroll freely · tracking resumes shortly" } else { "Live lyrics" }, Type::Overline));
+                ui.add_space(space::XL);
+            }
+            let size = if immersive { if ui.available_width() > 650. { 38. } else { 30. } } else { 26. };
+            for (index, line) in lyrics.lines.iter().enumerate() {
+                let focused = active == Some(index);
+                let past = active.is_some_and(|a| index < a);
+                let amount = ui.ctx().animate_bool_with_time(egui::Id::new(("lyric-highlight", &self.lyrics_key, index)), focused, if self.live { 0.25 } else { 0. });
+                let base = if past { 0.32 } else { 0.42 };
+                let alpha = base + (1. - base) * amount;
+                let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(Color32::WHITE.gamma_multiply(alpha)).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
+                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
+                if response.clicked() {
+                    #[cfg(feature = "desktop")] native::seek((line.time - self.lyrics_offset).max(0.));
+                }
+                ui.add_space(if immersive { 18. } else { 12. });
+            }
+        } else if !lyrics.plain.is_empty() {
+            ui.label(text("Timing is unavailable for this version.", Type::Caption));
+            ui.add_space(space::L);
+            ui.label(egui::RichText::new(&lyrics.plain).size(22.).color(Color32::from_gray(214)).line_height(Some(32.)));
+        } else {
+            ui.label(text("Lyrics are unavailable for this recording.", Type::Label));
+        }
+    }
+}
+
+fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, downloadable: bool) {
+    ui.set_min_width(180.);
+    if ui.button("Play next").clicked() { *chosen = Some(CardAction::PlayNext); ui.close(); }
+    if ui.button("Add to queue").clicked() { *chosen = Some(CardAction::AddToQueue); ui.close(); }
+    if downloadable && ui.button("Download MP3").clicked() { *chosen = Some(CardAction::Download); ui.close(); }
+}
+
+/// Placeholder rows while a list loads.
+pub(crate) fn list_skeleton(ui: &mut egui::Ui, live: bool, rows: usize) {
+    let time = ui.input(|i| i.time);
+    if live { ui.ctx().request_repaint_after(std::time::Duration::from_millis(33)); }
+    for i in 0..rows {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::ROW), egui::Sense::hover());
+        let p = ui.painter();
+        buttons::skeleton(p, Rect::from_min_size(Pos2::new(r.left() + 44., r.center().y - 20.), Vec2::splat(40.)), radius::S, time, live);
+        buttons::skeleton(p, Rect::from_min_size(Pos2::new(r.left() + 96., r.center().y - 12.), Vec2::new(180. + 40. * (i % 3) as f32, 11.)), radius::XS, time, live);
+        buttons::skeleton(p, Rect::from_min_size(Pos2::new(r.left() + 96., r.center().y + 5.), Vec2::new(110. + 20. * (i % 2) as f32, 9.)), radius::XS, time, live);
+    }
+    let _ = badge_icon;
+}
