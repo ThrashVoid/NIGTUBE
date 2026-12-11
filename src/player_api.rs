@@ -26,6 +26,30 @@ const PAUSE_SECS: u64 = 600;
 static FAILURES: AtomicU32 = AtomicU32::new(0);
 static PAUSED_UNTIL: AtomicU64 = AtomicU64::new(0);
 
+/// A failed direct lookup. `route` is true when the failure says the direct
+/// route itself is broken (HTTP errors, bot check, unexpected response shape)
+/// rather than something about this one track (age restriction, login
+/// required for this video, unplayable, no AAC format). Only route failures
+/// count towards pausing the direct route.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookupError {
+    pub message: String,
+    pub route: bool,
+}
+impl LookupError {
+    fn route(message: impl Into<String>) -> Self {
+        Self { message: message.into(), route: true }
+    }
+    fn track(message: impl Into<String>) -> Self {
+        Self { message: message.into(), route: false }
+    }
+}
+impl std::fmt::Display for LookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stream {
     pub url: String,
@@ -43,6 +67,13 @@ pub fn enabled() -> bool {
 pub fn note_success() {
     FAILURES.store(0, Ordering::Relaxed);
 }
+/// Record a failed direct lookup; track-specific failures do not count.
+pub fn note_lookup_failure(error: &LookupError) {
+    if error.route {
+        note_failure();
+    }
+}
+/// Record a failure of the direct route itself (lookup or stream refused).
 pub fn note_failure() {
     if FAILURES.fetch_add(1, Ordering::Relaxed) + 1 >= FAILURES_BEFORE_PAUSE {
         FAILURES.store(0, Ordering::Relaxed);
@@ -70,7 +101,7 @@ fn http() -> Result<&'static reqwest::blocking::Client, String> {
     Ok(CLIENT.get_or_init(|| client))
 }
 
-pub fn resolve(id: &str) -> Result<Stream, String> {
+pub fn resolve(id: &str) -> Result<Stream, LookupError> {
     let body = json!({
         "context": {"client": {
             "clientName": CLIENT_NAME, "clientVersion": CLIENT_VERSION,
@@ -83,31 +114,41 @@ pub fn resolve(id: &str) -> Result<Stream, String> {
         "contentCheckOk": true,
         "racyCheckOk": true
     });
-    let response = http()?
+    let response = http()
+        .map_err(LookupError::route)?
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
         .header("X-YouTube-Client-Name", CLIENT_ID)
         .header("X-YouTube-Client-Version", CLIENT_VERSION)
         .header("Origin", "https://www.youtube.com")
         .json(&body)
         .send()
-        .map_err(|_| "player request failed".to_string())?;
+        .map_err(|_| LookupError::route("player request failed"))?;
     if !response.status().is_success() {
-        return Err(format!("player HTTP {}", response.status().as_u16()));
+        return Err(LookupError::route(format!("player HTTP {}", response.status().as_u16())));
     }
-    let value: Value = response.json().map_err(|_| "unreadable player response".to_string())?;
+    let value: Value = response.json().map_err(|_| LookupError::route("unreadable player response"))?;
     parse(&value, id)
 }
 
 /// Pick the best progressive-download AAC (audio/mp4) format with a direct URL.
-pub fn parse(value: &Value, id: &str) -> Result<Stream, String> {
+pub fn parse(value: &Value, id: &str) -> Result<Stream, LookupError> {
     let status = value.pointer("/playabilityStatus/status").and_then(Value::as_str).unwrap_or("");
     if status != "OK" {
-        return Err(format!("playability {status}"));
+        let reason = value.pointer("/playabilityStatus/reason").and_then(Value::as_str).unwrap_or("");
+        let message = format!("playability {status}");
+        // A bot check ("Sign in to confirm you're not a bot") refuses every
+        // track; age/login/unplayable statuses are about this video only.
+        let bot_check = reason.to_ascii_lowercase().contains("bot");
+        let per_track = matches!(status, "LOGIN_REQUIRED" | "AGE_CHECK_REQUIRED" | "AGE_VERIFICATION_REQUIRED" | "CONTENT_CHECK_REQUIRED" | "UNPLAYABLE" | "ERROR" | "LIVE_STREAM_OFFLINE");
+        return Err(if per_track && !bot_check { LookupError::track(message) } else { LookupError::route(message) });
     }
     if value.pointer("/videoDetails/videoId").and_then(Value::as_str).is_some_and(|v| v != id) {
-        return Err("player returned another video".into());
+        return Err(LookupError::route("player returned another video"));
     }
-    let formats = value.pointer("/streamingData/adaptiveFormats").and_then(Value::as_array).ok_or("no adaptive formats")?;
+    let formats = value
+        .pointer("/streamingData/adaptiveFormats")
+        .and_then(Value::as_array)
+        .ok_or_else(|| LookupError::route("no adaptive formats"))?;
     let best = formats
         .iter()
         .filter(|f| f["mimeType"].as_str().is_some_and(|m| m.starts_with("audio/mp4")))
@@ -119,7 +160,7 @@ pub fn parse(value: &Value, id: &str) -> Result<Stream, String> {
                 .then(|| (f["bitrate"].as_u64().unwrap_or(0), url.to_owned(), f))
         })
         .max_by_key(|(bitrate, _, _)| *bitrate)
-        .ok_or("no direct AAC audio format")?;
+        .ok_or_else(|| LookupError::track("no direct AAC audio format"))?;
     let (_, url, format) = best;
     let duration = format["approxDurationMs"]
         .as_str()
@@ -158,6 +199,46 @@ mod tests {
         let ok = response(json!([{"mimeType":"audio/mp4","bitrate":1,"url":"https://rr1.googlevideo.com/a"}]));
         assert!(parse(&ok, "zzzzzzzzzzz").is_err());
         assert_eq!(parse(&ok, "abcdefghijk").unwrap().duration, 201.);
+    }
+    #[test]
+    fn track_specific_failures_do_not_count_against_the_route() {
+        let status = |status: &str, reason: &str| json!({"playabilityStatus":{"status":status,"reason":reason}});
+        for track in [
+            status("LOGIN_REQUIRED", "Sign in to confirm your age"),
+            status("LOGIN_REQUIRED", "This video is private"),
+            status("UNPLAYABLE", "Video unavailable"),
+            status("AGE_CHECK_REQUIRED", ""),
+        ] {
+            assert!(!parse(&track, "abcdefghijk").unwrap_err().route, "{track}");
+        }
+        let opus_only = response(json!([{"mimeType":"audio/webm; codecs=\"opus\"","bitrate":1,"url":"https://rr1.googlevideo.com/a"}]));
+        assert!(!parse(&opus_only, "abcdefghijk").unwrap_err().route, "no AAC is per track");
+        for route in [
+            status("LOGIN_REQUIRED", "Sign in to confirm you\u{2019}re not a bot"),
+            status("LOGIN_REQUIRED", "Sign in to confirm you're not a bot. This helps protect our community."),
+            json!({}),
+            json!({"playabilityStatus":{"status":"OK"},"videoDetails":{"videoId":"abcdefghijk"}}),
+        ] {
+            assert!(parse(&route, "abcdefghijk").unwrap_err().route, "{route}");
+        }
+        let other = response(json!([{"mimeType":"audio/mp4","bitrate":1,"url":"https://rr1.googlevideo.com/a"}]));
+        assert!(parse(&other, "zzzzzzzzzzz").unwrap_err().route);
+    }
+    #[test]
+    fn only_route_failures_trip_the_breaker() {
+        // The only test touching the global breaker state.
+        FAILURES.store(0, Ordering::Relaxed);
+        PAUSED_UNTIL.store(0, Ordering::Relaxed);
+        for _ in 0..10 {
+            note_lookup_failure(&LookupError::track("playability UNPLAYABLE"));
+        }
+        assert_eq!(PAUSED_UNTIL.load(Ordering::Relaxed), 0, "track failures paused the direct route");
+        note_lookup_failure(&LookupError::route("player HTTP 403"));
+        assert_eq!(PAUSED_UNTIL.load(Ordering::Relaxed), 0);
+        note_lookup_failure(&LookupError::route("player HTTP 403"));
+        assert!(PAUSED_UNTIL.load(Ordering::Relaxed) > now(), "route failures must pause it");
+        PAUSED_UNTIL.store(0, Ordering::Relaxed);
+        FAILURES.store(0, Ordering::Relaxed);
     }
     #[test]
     #[ignore = "contacts YouTube; datacenter addresses are usually refused"]

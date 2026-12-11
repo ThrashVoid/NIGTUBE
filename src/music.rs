@@ -136,6 +136,122 @@ pub fn parse_home(v: &Value) -> Vec<HomeShelf> {
         })
         .collect()
 }
+/// Why a Music request or Home load produced no result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// The session is missing, signed out or rejected (401/403, logged-out
+    /// response, account check not confirmed). Data shown for it must go.
+    SignedOut,
+    /// Network, timeout, server or parsing trouble. What is shown stays.
+    Transient,
+    /// The saved Music session changed while this load ran; drop the result.
+    Superseded,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct MusicError {
+    pub failure: Failure,
+    pub message: String,
+}
+impl MusicError {
+    pub fn signed_out(message: impl Into<String>) -> Self {
+        Self { failure: Failure::SignedOut, message: message.into() }
+    }
+    pub fn transient(message: impl Into<String>) -> Self {
+        Self { failure: Failure::Transient, message: message.into() }
+    }
+    fn superseded() -> Self {
+        Self { failure: Failure::Superseded, message: "The Music account changed while Home was loading.".into() }
+    }
+}
+impl std::fmt::Display for MusicError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+impl From<String> for MusicError {
+    fn from(message: String) -> Self {
+        Self::transient(message)
+    }
+}
+impl From<&str> for MusicError {
+    fn from(message: &str) -> Self {
+        Self::transient(message)
+    }
+}
+#[derive(Clone, Copy, Debug)]
+enum HomePage<'a> {
+    Account,
+    First,
+    Continuation(&'a str),
+}
+/// Home loading logic, independent of the network and the saved session so it
+/// can be tested. `fetch` must use one session snapshot for every page;
+/// `still_current` reports whether that snapshot is still the saved session.
+fn load_home(
+    fetch: &(dyn Fn(HomePage) -> Result<Value, MusicError> + Sync),
+    still_current: &dyn Fn() -> bool,
+    partial: &mut dyn FnMut(&HomeFeed),
+) -> Result<HomeFeed, MusicError> {
+    let (account, first) = std::thread::scope(|scope| {
+        let account = scope.spawn(|| {
+            let _t = crate::trace::span("home.account_menu", "");
+            fetch(HomePage::Account)
+        });
+        let first = {
+            let _t = crate::trace::span("home.page1", "");
+            fetch(HomePage::First)
+        };
+        (account.join().unwrap_or_else(|_| Err(MusicError::transient("The Music account check failed."))), first)
+    });
+    let profile = account.and_then(|v| parse_profile(&v).map_err(MusicError::signed_out));
+    let (profile, mut value) = match (profile, first) {
+        (Ok(profile), Ok(value)) => (profile, value),
+        // A definite sign-out outranks a concurrent network error.
+        (Err(e), _) | (_, Err(e)) if e.failure == Failure::SignedOut => return Err(e),
+        (Err(e), _) | (_, Err(e)) => return Err(e),
+    };
+    if !still_current() {
+        return Err(MusicError::superseded());
+    }
+    let mut shelves = parse_home(&value);
+    if !shelves.is_empty() && shelves.len() < 18 && home_continuation(&value).is_some() {
+        crate::trace::log("home.first_shelves", shelves.len());
+        partial(&HomeFeed { profile: profile.clone(), shelves: shelves.clone() });
+    }
+    let mut seen = HashSet::new();
+    let mut failed = None;
+    // Home arrives in small batches. Only follow section-level continuations,
+    // never the independent continuation belonging to a single carousel.
+    for page in 2..7 {
+        let Some(token) = home_continuation(&value) else { break };
+        if !seen.insert(token.clone()) {
+            break;
+        }
+        let _t = crate::trace::span("home.continuation", format_args!("page {page}"));
+        match fetch(HomePage::Continuation(&token)) {
+            Ok(next) => value = next,
+            Err(e) if e.failure == Failure::SignedOut => return Err(e),
+            // Keep the pages that already loaded instead of failing Home.
+            Err(e) => {
+                crate::trace::log("home.continuation", format_args!("page {page} failed; keeping {} shelves", shelves.len()));
+                failed = Some(e);
+                break;
+            }
+        }
+        shelves.extend(parse_home(&value));
+        if shelves.len() >= 18 {
+            break;
+        }
+    }
+    if !still_current() {
+        return Err(MusicError::superseded());
+    }
+    if shelves.is_empty() {
+        Err(failed.unwrap_or_else(|| MusicError::transient("YouTube Music returned no playable home shelves for this account. Try refreshing or switching accounts.")))
+    } else {
+        Ok(HomeFeed { profile, shelves })
+    }
+}
 #[cfg(feature = "desktop")]
 mod session {
     use super::*;
@@ -228,7 +344,7 @@ mod session {
     }
     /// Credential Manager reads are cached in memory (never on disk) so each
     /// Music request does not re-read every credential chunk.
-    type Loaded = Option<(Browser, String)>;
+    pub(super) type Loaded = Option<(Browser, String)>;
     fn cache() -> &'static std::sync::Mutex<Option<Loaded>> {
         static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Loaded>>> = std::sync::OnceLock::new();
         CACHE.get_or_init(Default::default)
@@ -251,9 +367,11 @@ mod session {
     pub(super) fn load() -> Option<Browser> {
         loaded().map(|(browser, _)| browser)
     }
-    /// Non-secret identifier of the saved session (its save timestamp).
-    pub(super) fn saved_id() -> Option<String> {
-        loaded().map(|(_, id)| id)
+    /// The saved session and its non-secret identifier (its save timestamp),
+    /// read together so a
+    /// Home load uses one consistent account from start to finish.
+    pub(super) fn snapshot() -> Loaded {
+        loaded()
     }
     /// `Ok` is a definite answer (including "not found"); `Err` is a read error.
     fn read_password(name: &str) -> Result<Option<String>, ()> {
@@ -412,10 +530,20 @@ fn request(browse_id: &str) -> Result<Value, String> {
 #[cfg(feature = "desktop")]
 fn request_with(
     route: &str,
-    mut body: Value,
+    body: Value,
     override_session: Option<&session::Browser>,
 ) -> Result<Value, String> {
-    let saved = session::load();
+    request_checked(route, body, override_session).map_err(|e| e.message)
+}
+/// Like `request_with`, but tells a signed-out/rejected session apart from
+/// transient trouble so callers keep good data on a network hiccup.
+#[cfg(feature = "desktop")]
+fn request_checked(
+    route: &str,
+    mut body: Value,
+    override_session: Option<&session::Browser>,
+) -> Result<Value, MusicError> {
+    let saved = if override_session.is_some() { None } else { session::load() };
     let browser = override_session.or(saved.as_ref());
     let token = if browser.is_none() {
         Some(crate::native::access_token()?)
@@ -478,7 +606,7 @@ fn request_with(
     if let Some(s) = browser {
         req = req
             .header("Cookie", &s.cookie)
-            .header("Authorization", session::authorization(s)?)
+            .header("Authorization", session::authorization(s).map_err(MusicError::signed_out)?)
             .header("X-Goog-AuthUser", &s.auth_user);
         if !s.page_id.is_empty() {
             body["context"]["user"]["onBehalfOfUser"] = json!(&s.page_id);
@@ -499,13 +627,20 @@ fn request_with(
     let status = response.status();
     if !status.is_success() {
         if matches!(status.as_u16(),400|401|403){*config_cache.lock().unwrap_or_else(|e|e.into_inner())=None;}
+        let code = status.as_u16();
         if browser.is_some() {
-            return Err(format!("YouTube Music rejected the browser session (HTTP {}). Reconnect with a fresh signed-in session.",status.as_u16()));
+            return Err(if matches!(code, 401 | 403) {
+                MusicError::signed_out(format!("YouTube Music rejected the browser session (HTTP {code}). Reconnect with a fresh signed-in session."))
+            } else {
+                MusicError::transient(format!("YouTube Music did not answer this request (HTTP {code}). Try again shortly."))
+            });
         }
-        return Err(if status.as_u16() == 400 {
-            "Google OAuth signed in successfully, but YouTube Music rejects OAuth Home requests. Connect a Music browser session to load your account recommendations.".into()
+        return Err(if code == 400 {
+            MusicError::signed_out("Google OAuth signed in successfully, but YouTube Music rejects OAuth Home requests. Connect a Music browser session to load your account recommendations.")
+        } else if matches!(code, 401 | 403) {
+            MusicError::signed_out(format!("Music Home is unavailable through this Google connection (HTTP {code}). Connect a Music browser session."))
         } else {
-            format!("Music Home is unavailable through this Google connection (HTTP {}). Connect a Music browser session.",status.as_u16())
+            MusicError::transient(format!("YouTube Music did not answer this request (HTTP {code}). Try again shortly."))
         });
     }
     let value: Value = response
@@ -516,7 +651,7 @@ fn request_with(
         .and_then(Value::as_bool)
         == Some(true)
     {
-        return Err("YouTube Music did not recognise this account session. Reconnect your Music browser session; public recommendations have not been substituted.".into());
+        return Err(MusicError::signed_out("YouTube Music did not recognise this account session. Reconnect your Music browser session; public recommendations have not been substituted."));
     }
     Ok(value)
 }
@@ -563,62 +698,37 @@ fn parse_profile(response:&Value)->Result<String,String>{
 }
 #[cfg(feature = "desktop")]
 pub fn home() -> Result<HomeFeed, String> {
-    home_with(|_| ())
+    home_with(|_| ()).map_err(|e| e.message)
 }
 /// Load Home. `partial` receives the first verified page while further
 /// section pages are still loading, so shelves appear after one round trip.
 /// The account check and the first Home page run concurrently; nothing is
 /// returned or reported before the account check succeeds.
+///
+/// The saved session is read once: the account check, the first page and
+/// every continuation use that snapshot, and the result is cached under the
+/// key captured here, only if that session is still the saved one. Switching
+/// accounts mid-load therefore cannot mix or mislabel two accounts' Homes.
 #[cfg(feature = "desktop")]
-pub fn home_with(mut partial: impl FnMut(&HomeFeed)) -> Result<HomeFeed, String> {
+pub fn home_with(mut partial: impl FnMut(&HomeFeed)) -> Result<HomeFeed, MusicError> {
     let _total = crate::trace::span("home.total", "network");
-    let result = (|| {
-        if !has_browser_session() {
-            return profile_with(None).map(|_| HomeFeed::default());
-        }
-        let (profile, first) = std::thread::scope(|scope| {
-            let account = scope.spawn(|| {
-                let _t = crate::trace::span("home.account_menu", "");
-                profile_with(None)
-            });
-            let first = {
-                let _t = crate::trace::span("home.page1", "");
-                request("FEmusic_home")
-            };
-            (account.join().unwrap_or_else(|_| Err("The Music account check failed.".into())), first)
-        });
-        let profile = profile?;
-        let mut value = first?;
-        let mut shelves = parse_home(&value);
-        if !shelves.is_empty() && shelves.len() < 18 && home_continuation(&value).is_some() {
-            crate::trace::log("home.first_shelves", shelves.len());
-            partial(&HomeFeed { profile: profile.clone(), shelves: shelves.clone() });
-        }
-        let mut seen = HashSet::new();
-        // Home arrives in small batches. Only follow section-level continuations,
-        // never the independent continuation belonging to a single carousel.
-        for page in 2..7 {
-            let Some(token) = home_continuation(&value) else { break };
-            if !seen.insert(token.clone()) {
-                break;
-            }
-            let _t = crate::trace::span("home.continuation", format_args!("page {page}"));
-            value = request_with("browse", json!({"continuation":token}), None)?;
-            shelves.extend(parse_home(&value));
-            if shelves.len() >= 18 {
-                break;
-            }
-        }
-        if shelves.is_empty() {
-            Err("YouTube Music returned no playable home shelves for this account. Try refreshing or switching accounts.".into())
-        } else {
-            Ok(HomeFeed { profile, shelves })
-        }
-    })();
+    let Some((browser, saved_id)) = session::snapshot() else {
+        return Err(MusicError::signed_out("Connect your signed-in YouTube Music browser session to load personal recommendations. Google OAuth alone does not provide Music Home."));
+    };
+    let key = home_cache::key(&saved_id, &browser.auth_user, &browser.page_id);
+    let still_current = || home_cache::current_key().as_deref() == Some(key.as_str());
+    let fetch = |page: HomePage| match page {
+        HomePage::Account => request_checked("account/account_menu", json!({}), Some(&browser)),
+        HomePage::First => request_checked("browse", json!({"browseId":"FEmusic_home"}), Some(&browser)),
+        HomePage::Continuation(token) => request_checked("browse", json!({"continuation":token}), Some(&browser)),
+    };
+    let result = load_home(&fetch, &still_current, &mut partial);
     match &result {
-        Ok(feed) => home_cache::save(feed),
+        Ok(feed) => home_cache::save(feed, &key),
         // Never show a cached Home for a session that can no longer be verified.
-        Err(_) => home_cache::clear(),
+        // Transient trouble keeps the last verified Home.
+        Err(e) if e.failure == Failure::SignedOut => home_cache::clear_for(&key),
+        Err(e) => crate::trace::log("home.error", format_args!("{:?}; cache kept", e.failure)),
     }
     result
 }
@@ -677,19 +787,41 @@ mod home_cache {
     fn now() -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
     }
-    fn current_key() -> Option<String> {
-        let browser = session::load()?;
-        Some(key(&session::saved_id()?, &browser.auth_user, &browser.page_id))
+    pub(super) fn current_key() -> Option<String> {
+        let (browser, saved_id) = session::snapshot()?;
+        Some(key(&saved_id, &browser.auth_user, &browser.page_id))
     }
     pub(super) fn load() -> Option<HomeFeed> {
         decode(&std::fs::read(path()).ok()?, &current_key()?, now())
     }
-    pub(super) fn save(feed: &HomeFeed) {
-        let Some(key) = current_key() else { return };
-        let target = path();
+    /// Save `feed` under `key`, the key captured when its load started.
+    pub(super) fn save(feed: &HomeFeed, key: &str) {
+        if !write_if_current(&path(), feed, key, current_key().as_deref(), now()) {
+            crate::trace::log("home.cache", "saved session changed during load; not saved");
+        }
+    }
+    /// Writes only while the load's session is still the saved session.
+    pub(super) fn write_if_current(target: &std::path::Path, feed: &HomeFeed, key: &str, current: Option<&str>, now: u64) -> bool {
+        if current != Some(key) {
+            return false;
+        }
         let temp = target.with_extension("json.tmp");
-        if std::fs::write(&temp, encode(feed, &key, now())).is_ok() && std::fs::rename(&temp, &target).is_err() {
+        if std::fs::write(&temp, encode(feed, key, now)).is_ok() && std::fs::rename(&temp, target).is_err() {
             let _ = std::fs::remove_file(&temp);
+        }
+        true
+    }
+    fn stored_key(bytes: &[u8]) -> Option<String> {
+        serde_json::from_slice::<Stored>(bytes).ok().map(|s| s.key)
+    }
+    /// Delete the cached Home only if it belongs to `key` (the session whose
+    /// Home could not be verified), never another account's.
+    pub(super) fn clear_for(key: &str) {
+        clear_file_for(&path(), key);
+    }
+    pub(super) fn clear_file_for(target: &std::path::Path, key: &str) {
+        if std::fs::read(target).ok().and_then(|b| stored_key(&b)).as_deref() == Some(key) {
+            let _ = std::fs::remove_file(target);
         }
     }
     pub(super) fn clear() {
@@ -711,6 +843,35 @@ mod home_cache {
             assert!(decode(&bytes, &k, 1000 + MAX_AGE_SECS).is_none(), "expired cache");
             assert!(decode(b"not json", &k, 1000).is_none());
             assert!(decode(&encode(&HomeFeed::default(), &k, 1000), &k, 1000).is_none(), "empty Home is not cached");
+        }
+        fn temp_file(name: &str) -> std::path::PathBuf {
+            let dir = std::env::temp_dir().join(format!("nigtube-home-cache-test-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            dir.join("home-cache.json")
+        }
+        #[test]
+        fn key_change_mid_load_is_not_saved() {
+            let a = key("1700000000", "0", "");
+            let b = key("1700000500", "1", "");
+            let target = temp_file("switch");
+            let _ = std::fs::remove_file(&target);
+            // Account A's load finishes after account B was connected.
+            assert!(!write_if_current(&target, &feed(), &a, Some(&b), 10));
+            assert!(!target.exists(), "A's Home must not be written once B is the saved session");
+            assert!(!write_if_current(&target, &feed(), &a, None, 10), "nor after disconnect");
+            assert!(!target.exists());
+            // Same session: saved, and readable only with that session's key.
+            assert!(write_if_current(&target, &feed(), &a, Some(&a), 10));
+            let bytes = std::fs::read(&target).unwrap();
+            assert!(decode(&bytes, &a, 20).is_some());
+            assert!(decode(&bytes, &b, 20).is_none());
+            // A failed verification of A never deletes B's cache.
+            assert!(write_if_current(&target, &feed(), &b, Some(&b), 10));
+            clear_file_for(&target, &a);
+            assert!(target.exists(), "another account's cache was deleted");
+            clear_file_for(&target, &b);
+            assert!(!target.exists());
+            let _ = std::fs::remove_dir_all(target.parent().unwrap());
         }
         #[test]
         fn profile_label_drops_email() {
@@ -752,6 +913,87 @@ mod tests {
         assert!(parse_profile(&json!({"activeAccountHeaderRenderer":{}})).is_err());
         let signed=json!({"header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"My Music"}]},"email":{"simpleText":"me@example.com"}}}});
         assert_eq!(parse_profile(&signed).unwrap(),"My Music · me@example.com");
+    }
+    fn account() -> Value {
+        json!({"header":{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Me"}]}}}})
+    }
+    fn page(shelf: &str, next: Option<&str>) -> Value {
+        let shelf = json!({"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":shelf}]}}},"contents":[song("abcdefghijk",shelf)]}});
+        let continuations = next.map(|t| json!([{"nextContinuationData":{"continuation":t}}])).unwrap_or(json!([]));
+        json!({"sectionListRenderer":{"contents":[shelf],"continuations":continuations}})
+    }
+    fn next_page(shelf: &str) -> Value {
+        let first = page(shelf, None);
+        json!({"continuationContents":{"sectionListContinuation":first["sectionListRenderer"]}})
+    }
+    type Fetch = dyn Fn(HomePage) -> Result<Value, MusicError> + Sync;
+    fn run(fetch: &Fetch, current: &dyn Fn() -> bool) -> (Result<HomeFeed, MusicError>, usize) {
+        let mut partials = 0;
+        let result = load_home(fetch, current, &mut |_| partials += 1);
+        (result, partials)
+    }
+    #[test]
+    fn continuation_failure_keeps_first_page() {
+        let fetch = |p: HomePage| match p {
+            HomePage::Account => Ok(account()),
+            HomePage::First => Ok(page("First", Some("p2"))),
+            HomePage::Continuation(_) => Err(MusicError::transient("Could not reach YouTube Music.")),
+        };
+        let (result, partials) = run(&fetch, &|| true);
+        let feed = result.expect("page 1 must be delivered as the final result");
+        assert_eq!(partials, 1);
+        assert_eq!(feed.shelves.len(), 1);
+        assert_eq!(feed.shelves[0].title, "First");
+        assert_eq!(feed.profile, "Me");
+    }
+    #[test]
+    fn loads_continuations_with_the_same_snapshot() {
+        let fetch = |p: HomePage| match p {
+            HomePage::Account => Ok(account()),
+            HomePage::First => Ok(page("First", Some("p2"))),
+            HomePage::Continuation("p2") => Ok(next_page("Second")),
+            HomePage::Continuation(t) => panic!("unexpected token {t}"),
+        };
+        let feed = run(&fetch, &|| true).0.unwrap();
+        assert_eq!(feed.shelves.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["First", "Second"]);
+    }
+    #[test]
+    fn classifies_signed_out_and_transient_failures() {
+        // Continuation rejected with 401/403: the session is gone.
+        let revoked = |p: HomePage| match p {
+            HomePage::Account => Ok(account()),
+            HomePage::First => Ok(page("First", Some("p2"))),
+            HomePage::Continuation(_) => Err(MusicError::signed_out("HTTP 401")),
+        };
+        assert_eq!(run(&revoked, &|| true).0.unwrap_err().failure, Failure::SignedOut);
+        // Account check does not confirm a profile: signed out, even if page 1 failed transiently.
+        let logged_out = |p: HomePage| match p {
+            HomePage::Account => Ok(json!({"actions":[]})),
+            HomePage::First => Err(MusicError::transient("timeout")),
+            HomePage::Continuation(_) => unreachable!(),
+        };
+        assert_eq!(run(&logged_out, &|| true).0.unwrap_err().failure, Failure::SignedOut);
+        // Offline: transient, nothing reported.
+        let offline = |_: HomePage| Err(MusicError::transient("Could not reach YouTube Music."));
+        let (result, partials) = run(&offline, &|| true);
+        assert_eq!(result.unwrap_err().failure, Failure::Transient);
+        assert_eq!(partials, 0);
+    }
+    #[test]
+    fn session_switch_mid_load_is_superseded() {
+        let fetch = |p: HomePage| match p {
+            HomePage::Account => Ok(account()),
+            HomePage::First => Ok(page("First", Some("p2"))),
+            HomePage::Continuation(_) => Ok(next_page("Second")),
+        };
+        let (result, partials) = run(&fetch, &|| false);
+        assert_eq!(result.unwrap_err().failure, Failure::Superseded);
+        assert_eq!(partials, 0, "another account's shelves must not be reported");
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let switches_after_page1 = || calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+        let (result, partials) = run(&fetch, &switches_after_page1);
+        assert_eq!(result.unwrap_err().failure, Failure::Superseded);
+        assert_eq!(partials, 1);
     }
     #[test]
     fn home_pagination_uses_only_section_tokens(){

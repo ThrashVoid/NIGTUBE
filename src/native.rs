@@ -890,26 +890,41 @@ fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option
     if !previous.direct && !reused { return Err(error); }
     crate::trace::log("stream.retry", format_args!("{id}: {error}; resolving again"));
     if previous.direct { crate::player_api::note_failure(); }
-    state.streams.lock().unwrap().remove(id);
+    // Drop the refused URL, unless a concurrent retry already replaced it.
+    { let mut cache = state.streams.lock().unwrap(); if cache.get(id).is_some_and(|s| s.resolved <= previous.resolved) { cache.remove(id); } }
     if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
-    let stream = if previous.direct { resolve_stream_ytdlp(state, id, generation) } else { resolve_stream(state, id, generation) }?;
-    state.streams.lock().unwrap().insert(id.to_owned(), stream.clone());
+    // Through the shared in-flight resolver, so a warm-up and playback that
+    // both hit the refused URL resolve it once.
+    let stream = get_stream_via(state, id, generation, Some(previous))?;
     let media = Media::Stream(stream);
     let _t = crate::trace::span("play.open_and_decode", format_args!("{id}, retry"));
     prepare_audio(&media).map(|prepared| (media, prepared))
 }
 fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<ResolvedStream> {
-    if let Some(stream) = state.streams.lock().unwrap().get(id).filter(|s| s.fresh()).cloned() { crate::trace::log("stream.cache_hit", id); return Ok(stream); }
+    get_stream_via(state, id, generation, None)
+}
+/// In-flight slot for a lookup: replacing a refused direct URL goes through
+/// yt-dlp in its own slot, so it never joins a direct lookup.
+fn resolution_slot(id: &str, refused: Option<&ResolvedStream>) -> (String, bool) {
+    let ytdlp_only = refused.is_some_and(|r| r.direct);
+    (if ytdlp_only { format!("{id}#yt-dlp") } else { id.to_owned() }, ytdlp_only)
+}
+/// Resolve `id` once for all concurrent callers. `refused` is a stream the
+/// audio server just rejected: only a newer cached stream is accepted.
+fn get_stream_via(state: &State, id: &str, generation: Option<u64>, refused: Option<&ResolvedStream>) -> Result<ResolvedStream> {
+    let newer = |s: &ResolvedStream| refused.is_none_or(|r| s.resolved > r.resolved);
+    if let Some(stream) = state.streams.lock().unwrap().get(id).filter(|s| s.fresh() && newer(s)).cloned() { crate::trace::log("stream.cache_hit", id); return Ok(stream); }
+    let (slot, ytdlp_only) = resolution_slot(id, refused);
     let (flight, owner) = {
         let mut active = state.resolving.lock().unwrap();
-        if let Some(flight) = active.get(id) { (flight.clone(), false) }
+        if let Some(flight) = active.get(&slot) { (flight.clone(), false) }
         else {
             let flight = Arc::new(Resolution { result: Mutex::new(None), ready: std::sync::Condvar::new() });
-            active.insert(id.to_owned(), flight.clone()); (flight, true)
+            active.insert(slot.clone(), flight.clone()); (flight, true)
         }
     };
     if owner {
-        let result = resolve_stream(state, id, generation);
+        let result = if ytdlp_only { resolve_stream_ytdlp(state, id, generation) } else { resolve_stream(state, id, generation) };
         if let Ok(stream) = &result {
             let mut cache = state.streams.lock().unwrap();
             cache.retain(|_, s| s.fresh());
@@ -917,7 +932,7 @@ fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<Resolv
         }
         *flight.result.lock().unwrap() = Some(result.clone());
         flight.ready.notify_all();
-        state.resolving.lock().unwrap().remove(id);
+        state.resolving.lock().unwrap().remove(&slot);
         result
     } else {
         let mut result = flight.result.lock().unwrap();
@@ -941,7 +956,7 @@ fn resolve_stream(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedS
             Err(error) => {
                 drop(lookup);
                 crate::trace::log("stream.direct", format_args!("unavailable ({id}): {error}; using yt-dlp"));
-                crate::player_api::note_failure();
+                crate::player_api::note_lookup_failure(&error);
             }
         }
     }

@@ -27,6 +27,8 @@ use model::*;
 use std::sync::{mpsc, Arc, Mutex};
 const GREEN: Color32 = Color32::from_rgb(255, 78, 122);
 const MUTED: Color32 = Color32::from_rgb(164, 166, 174);
+/// Home warms only this many first-shelf tracks, once the final feed arrives.
+const HOME_WARM_TRACKS: usize = 4;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     native::init();
@@ -71,7 +73,8 @@ fn main() {
 }
 enum Message {
     Tracks(Result<Vec<Track>, String>, bool),
-    Home(u64, Result<HomeFeed, String>),
+    /// Home load generation, result, and whether this is the load's final message.
+    Home(u64, Result<HomeFeed, music::MusicError>, bool),
     Login(Result<(), String>),
     Lyrics(String, Result<lyrics::Lyrics, String>),
     Accent(String, palette::Palette),
@@ -146,6 +149,8 @@ struct Nigtube {
     home_profile:String,
     home_loading: bool,
     home_error: String,
+    /// Non-destructive notice when a refresh failed transiently; shelves stay.
+    home_notice: String,
     home_epoch: u64,
     home_connected: bool,
     music_consent: bool,
@@ -361,6 +366,7 @@ impl Nigtube {
             home_profile:String::new(),
             home_loading: false,
             home_error: String::new(),
+            home_notice: String::new(),
             home_epoch: 0,
             home_connected: false,
             music_consent: launch_args.iter().any(|a|a=="--connect-music"),
@@ -368,11 +374,16 @@ impl Nigtube {
             browser_focus:launch_args.iter().any(|a|a=="--connect-music"),
         }
     }
+    /// Shelves are shown (cached or partial) while a fresh Home is still loading.
+    fn home_refreshing(&self) -> bool {
+        self.home_loading && !self.home.is_empty()
+    }
     fn refresh_home(&mut self) {
         self.home_epoch += 1;
         self.home.clear();
         self.home_profile.clear();
         self.home_error.clear();
+        self.home_notice.clear();
         self.playlists = false;
         if !self.snapshot.connected {
             self.home_loading = false;
@@ -385,9 +396,10 @@ impl Nigtube {
         std::thread::spawn(move || {
             // Show the last verified Home at once, then the first fresh page,
             // then the complete feed (each replaces the previous one).
-            if let Some(feed) = music::cached_home() { let _ = tx.send(Message::Home(epoch, Ok(feed))); }
-            let result = music::home_with(|first| { let _ = tx.send(Message::Home(epoch, Ok(first.clone()))); });
-            let _ = tx.send(Message::Home(epoch, result));
+            // `home_loading` stays set until the final message.
+            if let Some(feed) = music::cached_home() { let _ = tx.send(Message::Home(epoch, Ok(feed), false)); }
+            let result = music::home_with(|first| { let _ = tx.send(Message::Home(epoch, Ok(first.clone()), false)); });
+            let _ = tx.send(Message::Home(epoch, result, true));
         });
         #[cfg(not(feature = "desktop"))]
         {
@@ -608,22 +620,36 @@ impl Nigtube {
                     desktop::Action::Seek(position)=>native::seek(position),
                     desktop::Action::SeekBy(delta)=>native::seek((self.snapshot.position+delta).max(0.)),
                 },
-                Message::Home(epoch, result) => {
+                Message::Home(epoch, result, done) => {
+                    // Messages from a superseded load (older epoch) are ignored.
                     if epoch == self.home_epoch && self.snapshot.connected {
-                        self.home_loading = false;
+                        if done { self.home_loading = false; }
                         match result {
                             Ok(feed) => {
                                 self.home_profile=feed.profile;
                                 self.home = feed.shelves;
-                                #[cfg(feature="desktop")]
-                                if self.preview_path.is_none(){native::warm(self.home.iter().flat_map(|s| s.tracks.iter()).filter(|t| !t.id.starts_with("browse:")).take(6).cloned().collect());}
+                                if done {
+                                    self.home_notice.clear();
+                                    // Warm once, from the final feed only, and only a few
+                                    // first-shelf tracks so Home requests are not crowded out.
+                                    #[cfg(feature="desktop")]
+                                    if self.preview_path.is_none() && self.snapshot.current.is_none() {
+                                        let first = self.home.iter().map(|s| s.tracks.iter().filter(|t| !t.id.starts_with("browse:")).take(HOME_WARM_TRACKS).cloned().collect::<Vec<_>>()).find(|t| !t.is_empty());
+                                        if let Some(tracks) = first { native::warm(tracks); }
+                                    }
+                                }
                                 if self.snapshot.current.is_none() {
                                     if let Some(track) = self.featured() {
                                         self.select_art(&track);
                                     }
                                 }
                             }
-                            Err(e) => { self.home.clear(); self.home_error = e; }
+                            Err(e) => match e.failure {
+                                // Only a signed-out/rejected session removes what is shown.
+                                music::Failure::SignedOut => { self.home.clear(); self.home_profile.clear(); self.home_notice.clear(); self.home_error = e.message; }
+                                music::Failure::Transient => self.home_notice = e.message,
+                                music::Failure::Superseded => {}
+                            },
                         }
                     }
                 }
@@ -1578,11 +1604,17 @@ impl Nigtube {
                                 ui.add_space(24.);
                             }
                         }
-                        if self.home_loading {
+                        if self.home_loading && self.home.is_empty() {
                             ui.horizontal(|ui| {
                                 ui.spinner();
                                 ui.label("Checking your Music profile and loading Home…");
                             });
+                        } else if self.home_refreshing() {
+                            ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.)); ui.label(RichText::new("Refreshing…").size(12.).color(MUTED)); });
+                        }
+                        if !self.home_notice.is_empty() && !self.home_loading {
+                            let lead = if self.home.is_empty() { "Home could not be loaded." } else { "Home could not be refreshed; showing the last loaded Home." };
+                            ui.label(RichText::new(format!("{lead} {}", self.home_notice)).size(12.).color(MUTED));
                         }
                         if !self.home_error.is_empty() {
                             ui.label(RichText::new("Connect your signed-in Music browser to load your personal Home.").color(MUTED));
