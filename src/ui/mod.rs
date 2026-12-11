@@ -196,3 +196,28 @@ mod tests {
         }
     }
 }
+
+/// Start resolving a song's stream once the pointer has rested on it briefly,
+/// so clicking it plays sooner. Ignores collections and fleeting hovers.
+pub(crate) fn hover_hint(ui: &egui::Ui, hovered: bool, track: &crate::model::Track) {
+    #[cfg(feature = "desktop")]
+    {
+        if !hovered || track.id.starts_with("browse:") { return; }
+        let key = egui::Id::new("hover-hint");
+        let now = ui.input(|i| i.time);
+        let (id, since, sent): (String, f64, bool) = ui.ctx().data(|d| d.get_temp(key)).unwrap_or_default();
+        if id != track.id {
+            ui.ctx().data_mut(|d| d.insert_temp(key, (track.id.clone(), now, false)));
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        } else if !sent {
+            if now - since >= 0.22 {
+                crate::native::hint(&track.id);
+                ui.ctx().data_mut(|d| d.insert_temp(key, (id, since, true)));
+            } else {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+            }
+        }
+    }
+    #[cfg(not(feature = "desktop"))]
+    { let _ = (ui, hovered, track); }
+}

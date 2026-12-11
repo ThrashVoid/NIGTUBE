@@ -172,6 +172,7 @@ impl Nigtube {
             let active = self.snapshot.current.as_ref().map(|t| &t.id) == Some(&track.id);
             let (r, response) = ui.allocate_exact_size(Vec2::new(width, size::ROW), egui::Sense::click());
             let hovered = response.hovered();
+            super::hover_hint(ui, hovered, track);
             buttons::surface(ui, r, &response, active, radius::M);
             let p = ui.painter();
             let idx = Pos2::new(r.left() + 20., r.center().y);

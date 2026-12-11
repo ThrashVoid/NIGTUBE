@@ -819,6 +819,25 @@ impl Drop for WarmGuard {fn drop(&mut self){self.state.warming.lock().unwrap().r
 fn still_wanted(state:&State,id:&str,epoch:u64)->bool{
     epoch==state.warm_epoch.load(std::sync::atomic::Ordering::SeqCst)||state.data.lock().unwrap().pending.as_ref().is_some_and(|t|t.id==id)
 }
+/// Resolve a track's stream URL in the background because the pointer is resting
+/// on it, so a click can start from the cache. Does not touch the warm-up epoch,
+/// so it never cancels queue preloading; at most two hints resolve at once.
+pub fn hint(id: &str) {
+    static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    struct Slot;
+    impl Drop for Slot { fn drop(&mut self) { RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); } }
+    if !valid_id(id) || std::env::args().any(|a| a == "--render-preview") { return; }
+    let state = app().clone();
+    if state.ready.lock().unwrap().contains_key(id) || state.streams.lock().unwrap().contains_key(id) { return; }
+    if state.data.lock().unwrap().jobs.iter().any(|j| j.track.id == id && j.status == "completed") { return; }
+    if RUNNING.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 { RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); return; }
+    let id = id.to_string();
+    std::thread::spawn(move || {
+        let _slot = Slot;
+        crate::trace::log("hint", format_args!("resolving {id} on hover"));
+        let _ = get_stream(&state, &id, None);
+    });
+}
 pub fn warm(tracks: Vec<Track>) {
     let state=app().clone();
     let epoch=state.warm_epoch.fetch_add(1,std::sync::atomic::Ordering::SeqCst)+1;
