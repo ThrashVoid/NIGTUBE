@@ -101,6 +101,8 @@ struct Nigtube {
     preview_click_step: u8,
     preview_fixture: Option<serde_json::Value>,
     online_bounds: Option<Rect>,
+    #[cfg(all(windows,feature="desktop"))]
+    online_parked: bool,
     full_player: bool,
     full_lyrics: bool,
     logo: egui::TextureHandle,
@@ -203,6 +205,8 @@ impl Nigtube {
             preview_click_step: 0,
             preview_fixture: if launch_args.iter().any(|a|a=="--render-preview"){launch_args.iter().position(|a|a=="--preview-fixture").and_then(|i|launch_args.get(i+1)).and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice(&b).ok())}else{None},
             online_bounds: None,
+            #[cfg(all(windows,feature="desktop"))]
+            online_parked: false,
             full_player: launch_args.iter().any(|a|a=="--preview-full"||a=="--preview-lyrics"),
             full_lyrics: launch_args.iter().any(|a|a=="--preview-lyrics"),
             logo: brand::texture(&cc.egui_ctx),
@@ -829,6 +833,7 @@ impl eframe::App for Nigtube {
         if let Some(player)=&mut self.online {
             let parked=self.online_bounds.is_some_and(|bounds|ui::overlays::overlay_covers(ctx,bounds));
             player.frame(self.online_bounds,parked,ctx.pixels_per_point());
+            if parked!=self.online_parked { self.online_parked=parked; ctx.request_repaint(); }
         }
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {

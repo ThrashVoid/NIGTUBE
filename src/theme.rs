@@ -77,6 +77,8 @@ pub enum Type {
     Title,
     /// Small headings (rail sections, dialogs).
     Headline,
+    /// Compact panel and menu headings.
+    Subhead,
     Body,
     BodyStrong,
     /// Secondary metadata (artists, descriptions).
@@ -97,6 +99,7 @@ pub fn font(t: Type) -> FontId {
         Type::Display => FontId::new(30., strong()),
         Type::Title => FontId::new(20., strong()),
         Type::Headline => FontId::new(16., strong()),
+        Type::Subhead => FontId::new(15., strong()),
         Type::Body => FontId::proportional(14.),
         Type::BodyStrong => FontId::new(14., strong()),
         Type::Label => FontId::proportional(13.),

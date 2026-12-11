@@ -150,12 +150,6 @@ pub(crate) fn badge_icon(ui: &mut egui::Ui, icon: Icon, diameter: f32) {
     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(diameter * 0.4)), icon, color::TEXT_2);
 }
 
-#[allow(dead_code)]
-pub(crate) fn divider(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), egui::Sense::hover());
-    ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1_f32, color::STROKE));
-}
-
 #[cfg(test)]
 mod tests {
     use eframe::egui;

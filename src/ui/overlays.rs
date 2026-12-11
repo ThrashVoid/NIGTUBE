@@ -55,13 +55,13 @@ fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool)
 /// Sentence-case group heading inside the queue panel, matching the rail's "Up next".
 fn queue_heading(ui: &mut egui::Ui, title: &str, gap: bool) {
     ui.add_space(if gap { space::M } else { space::XXS });
-    ui.label(text(title, Type::Headline).size(15.));
+    ui.label(text(title, Type::Subhead));
     ui.add_space(space::XS);
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(space::S);
-    ui.label(text(title, Type::Headline).size(15.));
+    ui.label(text(title, Type::Subhead));
     ui.add_space(space::S);
 }
 
@@ -333,7 +333,7 @@ impl Nigtube {
             if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
             if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
             ui.horizontal(|ui| {
-                ui.label(text("Effects", Type::Headline).size(15.));
+                ui.label(text("Effects", Type::Subhead));
                 ui.add_space(space::M);
                 let label = if self.audio_form.enabled { "On" } else { "Off" };
                 changed |= buttons::switch(ui, &mut self.audio_form.enabled, label).changed();
@@ -440,7 +440,7 @@ impl Nigtube {
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(500.);
             dialog_title(ui, "Connect your music library", "Sign in securely in your browser", &mut open);
-            ui.add(egui::Label::new(text("NIGTUBE remembers your Google connection for search and your YouTube playlists.", Type::Label).size(14.)).wrap());
+            ui.add(egui::Label::new(text("NIGTUBE remembers your Google connection for search and your YouTube playlists.", Type::Body)).wrap());
             ui.add_space(space::L);
             ui.horizontal(|ui| {
                 if ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Continue with Google ↗", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.music_consent = false; self.login(); }
@@ -458,7 +458,7 @@ impl Nigtube {
                 ui.label(text("A Music connection is already saved on this PC.", Type::Caption));
             }
             ui.add_space(space::XL);
-            ui.label(text("Personal Music recommendations", Type::Headline).size(15.));
+            ui.label(text("Personal Music recommendations", Type::Subhead));
             ui.add_space(space::XS);
             ui.add(egui::Label::new(text("Google sign-in alone does not connect Music Home. Your saved Music connection is reused automatically while it is valid. The advanced setup below is only needed to add or reconnect it.", Type::Label)).wrap());
             ui.add_space(space::S);

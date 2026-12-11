@@ -33,8 +33,8 @@ impl Nigtube {
                             ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
                             ui.horizontal(|ui| {
                                 ui.add_space(space::S);
-                                ui.label(text("Timing offset", Type::Label));
-                                ui.add(egui::Slider::new(&mut self.lyrics_offset, -90.0..=90.0).suffix(" s").step_by(0.1));
+                                let mut offset = self.lyrics_offset as f32;
+            if buttons::value_slider(ui, "Timing offset", &mut offset, -90.0..=90.0, " s", 260.) { self.lyrics_offset = (offset as f64 * 10.).round() / 10.; }
                             });
                             buttons::menu_separator(ui);
                             if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(); ui.close(); }
@@ -139,7 +139,7 @@ impl Nigtube {
                 ui.set_width(width - 32.);
                 ui.horizontal(|ui| {
                     ui.set_height(size::HIT);
-                    ui.label(text("Up next", Type::Headline).size(15.));
+                    ui.label(text("Up next", Type::Subhead));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if buttons::link(ui, "Open queue").clicked() { open_queue = true; }
                     });

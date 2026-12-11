@@ -266,7 +266,12 @@ impl Nigtube {
             let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
             ui.painter().rect_filled(r, radius::L, color::SURFACE);
             ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
-            if job.status == "completed" && response.double_clicked() { chosen = Some((JobAction::Play, index)); }
+            let response = if job.status == "completed" {
+                if response.hovered() { ui.painter().rect_filled(r, radius::L, color::SURFACE_STRONG); }
+                if response.double_clicked() { chosen = Some((JobAction::Play, index)); }
+                response.on_hover_text("Double-click to play")
+            } else { response };
+            let _ = &response;
             let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
             ui.painter().rect_filled(cover, radius::M, color::SKELETON);
             Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
@@ -329,8 +334,8 @@ impl Nigtube {
             ui.add_space(space::S);
             buttons::switch(ui, &mut self.follow, "Follow playback");
             ui.add_space(space::S);
-            ui.label(text("Timing offset", Type::Caption));
-            ui.add(egui::Slider::new(&mut self.lyrics_offset, -90.0..=90.0).suffix(" s").step_by(0.1));
+            let mut offset = self.lyrics_offset as f32;
+            if buttons::value_slider(ui, "Timing offset", &mut offset, -90.0..=90.0, " s", 360.) { self.lyrics_offset = (offset as f64 * 10.).round() / 10.; }
         });
         ui.add_space(space::XL);
         self.lyrics_content(ui, false);

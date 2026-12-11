@@ -288,7 +288,7 @@ impl Nigtube {
             job.wrap.max_rows = 2;
             ui.add(egui::Label::new(job).selectable(false));
             ui.add_space(space::XXS);
-            ui.add(egui::Label::new(text(presentation::artist(&track), Type::Label).size(14.)).truncate().selectable(false));
+            ui.add(egui::Label::new(text(presentation::artist(&track), Type::Body)).truncate().selectable(false));
             if self.snapshot.preparing {
                 ui.add_space(space::XS);
                 ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); ui.label(text("Preparing audio…", Type::Caption)); });
@@ -466,7 +466,7 @@ pub(crate) fn section_label(ui: &mut egui::Ui, label: &str) {
 fn rail_heading(ui: &mut egui::Ui, title: &str, note: Option<&str>, action: Option<(&str, &mut bool)>) {
     ui.horizontal(|ui| {
         ui.set_height(size::HIT - 4.);
-        ui.label(text(title, Type::Headline).size(15.));
+        ui.label(text(title, Type::Subhead));
         if let Some(note) = note { ui.label(text(note, Type::Caption)); }
         if let Some((label, clicked)) = action {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

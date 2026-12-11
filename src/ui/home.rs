@@ -43,11 +43,11 @@ impl Nigtube {
             return;
         }
         if self.home.is_empty() {
-            let tracks: Vec<_> = self.snapshot.jobs.iter().filter(|j| j.status == "completed").map(|j| j.track.clone()).collect();
-            if tracks.is_empty() {
+            if !self.snapshot.jobs.iter().any(|j| j.status == "completed") {
                 ui.add_space(space::XXXL);
                 super::shell::empty_note(ui, Icon::Music, "Your Home is empty for now", "Play a few songs on YouTube Music and refresh to get recommendations here.");
             } else {
+                let tracks: Vec<_> = self.snapshot.jobs.iter().filter(|j| j.status == "completed").map(|j| j.track.clone()).collect();
                 shelf_title(ui, "On this device");
                 ui.add_space(space::M);
                 if let Some((action, index)) = self.song_table(ui, &tracks) { self.row_action(action, tracks[index].clone()); }
@@ -184,7 +184,7 @@ impl Nigtube {
                 ui.add_space(space::L);
                 ui.label(text(if failed { "Reconnect your library" } else { "Bring your music to NIGTUBE" }, Type::Title));
                 ui.add_space(space::XS);
-                ui.add(egui::Label::new(text(if failed { "Your YouTube Music session needs to be refreshed before Home can show your personal shelves." } else { "Connect your YouTube Music account to see your shelves, mixes and playlists here." }, Type::Label).size(14.)).wrap());
+                ui.add(egui::Label::new(text(if failed { "Your YouTube Music session needs to be refreshed before Home can show your personal shelves." } else { "Connect your YouTube Music account to see your shelves, mixes and playlists here." }, Type::Body)).wrap());
                 ui.add_space(space::XL);
                 ui.horizontal(|ui| {
                     if buttons::pill(ui, None, if failed { "Reconnect" } else { "Connect library" }, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() {
