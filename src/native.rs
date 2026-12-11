@@ -952,7 +952,7 @@ fn resolve_stream(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedS
         match crate::player_api::resolve(id) {
             Ok(found) => {
                 let mut headers = reqwest::header::HeaderMap::new();
-                headers.insert(reqwest::header::USER_AGENT, reqwest::header::HeaderValue::from_static(crate::player_api::USER_AGENT));
+                headers.insert(reqwest::header::USER_AGENT, reqwest::header::HeaderValue::from_static(found.user_agent));
                 let ttl = stream_ttl(&found.url, now());
                 return Ok(ResolvedStream { url: found.url, headers, duration: found.duration, resolved: std::time::Instant::now(), available_at: None, ttl, direct: true });
             }

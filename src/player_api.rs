@@ -16,10 +16,35 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-const CLIENT_NAME: &str = "ANDROID_VR";
-const CLIENT_ID: &str = "28";
-const CLIENT_VERSION: &str = "1.62.27";
-pub const USER_AGENT: &str = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+/// Client profiles whose audio URLs need no JavaScript signature handling,
+/// tried in order. ANDROID_VR refuses some videos (e.g. some made-for-kids
+/// and label content) that IOS serves, and the reverse also happens.
+struct Profile {
+    name: &'static str,
+    id: &'static str,
+    version: &'static str,
+    user_agent: &'static str,
+    device: fn() -> Value,
+}
+const PROFILES: [Profile; 2] = [
+    Profile {
+        name: "ANDROID_VR",
+        id: "28",
+        version: "1.62.27",
+        user_agent: "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        device: || json!({"deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32, "osName": "Android", "osVersion": "12L"}),
+    },
+    Profile {
+        name: "IOS",
+        id: "5",
+        version: "20.10.4",
+        user_agent: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+        device: || json!({"deviceMake": "Apple", "deviceModel": "iPhone16,2", "osName": "iPhone", "osVersion": "18.3.2.22D82"}),
+    },
+];
+/// Upper bound for the whole direct lookup, so a slow network falls through
+/// to yt-dlp instead of stacking per-profile timeouts.
+const LOOKUP_BUDGET: Duration = Duration::from_millis(3500);
 const FAILURES_BEFORE_PAUSE: u32 = 2;
 const PAUSE_SECS: u64 = 600;
 
@@ -54,6 +79,8 @@ impl std::fmt::Display for LookupError {
 pub struct Stream {
     pub url: String,
     pub duration: f64,
+    /// The media request must use the same client identity as the lookup.
+    pub user_agent: &'static str,
 }
 
 fn now() -> u64 {
@@ -88,13 +115,12 @@ fn http() -> Result<&'static reqwest::blocking::Client, String> {
         return Ok(client);
     }
     let client = reqwest::blocking::Client::builder()
-        .user_agent(USER_AGENT)
         .https_only(true)
         // googlevideo URLs are IP-bound; resolve and stream over IPv4 like yt-dlp (--force-ipv4).
         .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(3))
         .pool_idle_timeout(Duration::from_secs(120))
         .build()
         .map_err(|e| e.to_string())?;
@@ -102,13 +128,36 @@ fn http() -> Result<&'static reqwest::blocking::Client, String> {
 }
 
 pub fn resolve(id: &str) -> Result<Stream, LookupError> {
+    let started = std::time::Instant::now();
+    let mut last = LookupError::route("no lookup attempted");
+    let mut any_track_error = false;
+    for profile in &PROFILES {
+        if started.elapsed() >= LOOKUP_BUDGET {
+            break;
+        }
+        match resolve_with(profile, id) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => {
+                crate::trace::log("stream.direct", format_args!("{} refused {id}: {error}", profile.name));
+                any_track_error |= !error.route;
+                last = error;
+            }
+        }
+    }
+    // The route only counts as broken when no profile gave a track-specific answer.
+    if any_track_error {
+        last.route = false;
+    }
+    Err(last)
+}
+
+fn resolve_with(profile: &Profile, id: &str) -> Result<Stream, LookupError> {
+    let mut client = json!({"clientName": profile.name, "clientVersion": profile.version, "userAgent": profile.user_agent, "hl": "en", "gl": "US"});
+    if let (Some(target), Value::Object(device)) = (client.as_object_mut(), (profile.device)()) {
+        target.extend(device);
+    }
     let body = json!({
-        "context": {"client": {
-            "clientName": CLIENT_NAME, "clientVersion": CLIENT_VERSION,
-            "deviceMake": "Oculus", "deviceModel": "Quest 3", "androidSdkVersion": 32,
-            "userAgent": USER_AGENT, "osName": "Android", "osVersion": "12L",
-            "hl": "en", "gl": "US"
-        }},
+        "context": {"client": client},
         "videoId": id,
         "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS"}},
         "contentCheckOk": true,
@@ -117,8 +166,9 @@ pub fn resolve(id: &str) -> Result<Stream, LookupError> {
     let response = http()
         .map_err(LookupError::route)?
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .header("X-YouTube-Client-Name", CLIENT_ID)
-        .header("X-YouTube-Client-Version", CLIENT_VERSION)
+        .header(reqwest::header::USER_AGENT, profile.user_agent)
+        .header("X-YouTube-Client-Name", profile.id)
+        .header("X-YouTube-Client-Version", profile.version)
         .header("Origin", "https://www.youtube.com")
         .json(&body)
         .send()
@@ -127,7 +177,7 @@ pub fn resolve(id: &str) -> Result<Stream, LookupError> {
         return Err(LookupError::route(format!("player HTTP {}", response.status().as_u16())));
     }
     let value: Value = response.json().map_err(|_| LookupError::route("unreadable player response"))?;
-    parse(&value, id)
+    parse(&value, id).map(|stream| Stream { user_agent: profile.user_agent, ..stream })
 }
 
 /// Pick the best progressive-download AAC (audio/mp4) format with a direct URL.
@@ -168,7 +218,7 @@ pub fn parse(value: &Value, id: &str) -> Result<Stream, LookupError> {
         .map(|ms| ms / 1000.)
         .or_else(|| value.pointer("/videoDetails/lengthSeconds").and_then(Value::as_str).and_then(|s| s.parse().ok()))
         .unwrap_or(0.);
-    Ok(Stream { url, duration })
+    Ok(Stream { url, duration, user_agent: PROFILES[0].user_agent })
 }
 
 #[cfg(test)]
@@ -248,3 +298,4 @@ mod tests {
         println!("direct lookup {:?}, duration {}", started.elapsed(), stream.duration);
     }
 }
+
