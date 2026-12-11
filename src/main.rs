@@ -97,6 +97,8 @@ struct Nigtube {
     collection_title: String,
     preview_path: Option<std::path::PathBuf>,
     preview_requested: bool,
+    /// Preview fixtures may click once (`"click": [x, y]`, optional `"secondary": true`) to open menus.
+    preview_click_step: u8,
     preview_fixture: Option<serde_json::Value>,
     online_bounds: Option<Rect>,
     full_player: bool,
@@ -198,6 +200,7 @@ impl Nigtube {
             collection_title: String::new(),
             preview_path: launch_args.iter().position(|a| a == "--render-preview").and_then(|i|launch_args.get(i+1)).map(Into::into),
             preview_requested: false,
+            preview_click_step: 0,
             preview_fixture: if launch_args.iter().any(|a|a=="--render-preview"){launch_args.iter().position(|a|a=="--preview-fixture").and_then(|i|launch_args.get(i+1)).and_then(|p|std::fs::read(p).ok()).and_then(|b|serde_json::from_slice(&b).ok())}else{None},
             online_bounds: None,
             full_player: launch_args.iter().any(|a|a=="--preview-full"||a=="--preview-lyrics"),
@@ -789,7 +792,9 @@ impl eframe::App for Nigtube {
         #[cfg(not(all(windows,feature="desktop")))]
         let embedded_active=false;
         // The rail hosts the embedded player area, so it stays whenever the embedded player is active.
-        let layout = ui::shell::shell_layout(screen, screen.width() > 1140. || embedded_active);
+        // With nothing playing and nothing queued it has nothing to show; its width goes to content.
+        let has_session = self.snapshot.current.is_some() || self.snapshot.pending.is_some() || !self.queue.tracks.is_empty();
+        let layout = ui::shell::shell_layout(screen, (screen.width() > 1140. && has_session) || embedded_active);
         let player = layout.player;
         if self.full_player && self.full_lyrics {
             self.full_lyrics_view(ctx, screen, player);
@@ -802,10 +807,6 @@ impl eframe::App for Nigtube {
             self.main_panel(ctx, layout.main);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
             self.player(ctx, player);
-        }
-        #[cfg(all(windows,feature="desktop"))]
-        if let Some(player)=&mut self.online {
-            player.frame(self.online_bounds,ctx.pixels_per_point());
         }
         self.queue_panel(ctx);
         self.notice_toast(ctx);
@@ -822,6 +823,13 @@ impl eframe::App for Nigtube {
             let start = *self.intro_started.get_or_insert_with(std::time::Instant::now);
             self.intro_finished = !brand::intro(ctx, &self.logo, start.elapsed().as_secs_f32(), self.live);
         }
+        // Positioned after every overlay is laid out: the native player window would paint over
+        // any menu, dialog or panel that overlaps it, so it is parked while one does.
+        #[cfg(all(windows,feature="desktop"))]
+        if let Some(player)=&mut self.online {
+            let parked=self.online_bounds.is_some_and(|bounds|ui::overlays::overlay_covers(ctx,bounds));
+            player.frame(self.online_bounds,parked,ctx.pixels_per_point());
+        }
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Previews render without the real pointer; a fixture may place one to show hover states.
@@ -829,6 +837,13 @@ impl eframe::App for Nigtube {
             raw.events.retain(|e|!matches!(e,egui::Event::PointerMoved(_)|egui::Event::PointerButton{..}|egui::Event::MouseWheel{..}|egui::Event::PointerGone));
             let at=self.preview_fixture.as_ref().and_then(|f|f["pointer"].as_array().cloned()).and_then(|a|Some(Pos2::new(a.first()?.as_f64()? as f32,a.get(1)?.as_f64()? as f32)));
             raw.events.push(at.map_or(egui::Event::PointerGone,egui::Event::PointerMoved));
+            let click=self.preview_fixture.as_ref().and_then(|f|f["click"].as_array().cloned()).and_then(|a|Some(Pos2::new(a.first()?.as_f64()? as f32,a.get(1)?.as_f64()? as f32)));
+            if let Some(pos)=click.filter(|_|self.preview_click_step<2&&self.started.elapsed().as_secs_f32()>4.) {
+                let button=if self.preview_fixture.as_ref().is_some_and(|f|f["secondary"].as_bool()==Some(true)){egui::PointerButton::Secondary}else{egui::PointerButton::Primary};
+                raw.events.push(egui::Event::PointerMoved(pos));
+                raw.events.push(egui::Event::PointerButton{pos,button,pressed:self.preview_click_step==0,modifiers:Default::default()});
+                self.preview_click_step+=1;
+            }
         }
     }
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {

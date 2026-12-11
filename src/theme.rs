@@ -137,6 +137,16 @@ pub fn paint_line(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2,
     rect
 }
 
+/// Soft, layered drop shadow for artwork: a tight contact shadow plus a wide ambient blur.
+/// `depth` is the blur radius of the ambient layer; the shadow stays within about
+/// `0.75 * depth` below and `0.3 * depth` beside the rect, so regions need that much margin.
+pub fn art_shadow(painter: &egui::Painter, rect: egui::Rect, rounding: f32, depth: f32) {
+    let ambient = egui::Shadow { offset: [0, (depth * 0.45) as i8], blur: depth as u8, spread: 0, color: Color32::from_black_alpha(96) };
+    painter.add(ambient.as_shape(rect.shrink(depth * 0.2), rounding));
+    let contact = egui::Shadow { offset: [0, 3], blur: 10, spread: 0, color: Color32::from_black_alpha(56) };
+    painter.add(contact.as_shape(rect.shrink(2.), rounding));
+}
+
 const ACCENT_ID: &str = "nigtube-ui-accent";
 
 /// Derives a legible UI accent from the artwork palette: same hue, controlled saturation and brightness.

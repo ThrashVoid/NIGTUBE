@@ -23,8 +23,8 @@ impl Nigtube {
             }
             return;
         }
-        let tracks = self.tracks.clone();
-        self.song_table(ui, &tracks);
+        let chosen = self.song_table(ui, &self.tracks);
+        self.apply_row_action(chosen);
     }
 
     pub(crate) fn playlists_page(&mut self, ui: &mut egui::Ui) {
@@ -38,44 +38,72 @@ impl Nigtube {
             }
             return;
         }
-        let tracks = self.tracks.clone();
-        if self.playlists { self.cards(ui, &tracks); } else { self.song_table(ui, &tracks); }
+        if self.playlists {
+            let chosen = self.cards(ui, &self.tracks);
+            self.apply_card_action(chosen);
+        } else {
+            let chosen = self.song_table(ui, &self.tracks);
+            self.apply_row_action(chosen);
+        }
     }
 
-    /// Multi-row card grid (playlists).
-    pub(crate) fn cards(&mut self, ui: &mut egui::Ui, tracks: &[Track]) {
+    /// Applies a song-table action for `self.tracks[index]` after the list has been drawn.
+    pub(crate) fn apply_row_action(&mut self, chosen: Option<(CardAction, usize)>) {
+        let Some((action, index)) = chosen else { return };
+        let Some(track) = self.tracks.get(index).cloned() else { return };
+        self.row_action(action, track);
+    }
+
+    pub(crate) fn row_action(&mut self, action: CardAction, track: Track) {
+        match action {
+            CardAction::Open => self.play_selection(track),
+            CardAction::PlayNext => self.queue_add(track, true),
+            CardAction::AddToQueue => self.queue_add(track, false),
+            CardAction::Download => self.download(track),
+        }
+    }
+
+    /// Applies a card-grid action for `self.tracks[index]` (opening a playlist card browses it).
+    fn apply_card_action(&mut self, chosen: Option<(CardAction, usize)>) {
+        let Some((action, index)) = chosen else { return };
+        let Some(track) = self.tracks.get(index).cloned() else { return };
+        match action {
+            CardAction::Open => self.play(track, None),
+            other => self.row_action(other, track),
+        }
+    }
+
+    /// Multi-row card grid (playlists). Rows outside the visible area are skipped.
+    /// Returns the chosen action and the card's index; the caller applies it after drawing.
+    pub(crate) fn cards(&self, ui: &mut egui::Ui, tracks: &[Track]) -> Option<(CardAction, usize)> {
         let (columns, card) = grid(ui.available_width());
-        for chunk in tracks.chunks(columns) {
+        let mut chosen = None;
+        for (row_index, chunk) in tracks.chunks(columns).enumerate() {
             let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), card + CARD_TEXT), egui::Sense::hover());
-            for (i, track) in chunk.iter().enumerate() {
-                let r = Rect::from_min_size(Pos2::new(row.left() + i as f32 * (card + space::GUTTER), row.top()), Vec2::new(card, card + CARD_TEXT));
-                match self.track_card(ui, r, track, !self.playlists) {
-                    Some(CardAction::Open) => self.play(track.clone(), None),
-                    Some(CardAction::PlayNext) => self.queue_add(track.clone(), true),
-                    Some(CardAction::AddToQueue) => self.queue_add(track.clone(), false),
-                    Some(CardAction::Download) => self.download(track.clone()),
-                    None => {}
+            if ui.is_rect_visible(row) {
+                for (i, track) in chunk.iter().enumerate() {
+                    let r = Rect::from_min_size(Pos2::new(row.left() + i as f32 * (card + space::GUTTER), row.top()), Vec2::new(card, card + CARD_TEXT));
+                    if let Some(action) = self.track_card(ui, r, track, !self.playlists) { chosen = Some((action, row_index * columns + i)); }
                 }
             }
             ui.add_space(space::XL);
         }
+        chosen
     }
 
     /// Collection ("Show all" and opened albums/playlists): artwork header, then the song list.
     pub(crate) fn collection_page(&mut self, ui: &mut egui::Ui) {
-        let title = if self.collection_title.is_empty() { "Collection".to_string() } else { self.collection_title.clone() };
-        let tracks = self.tracks.clone();
         let side = (ui.available_width() * 0.22).clamp(140., 200.);
         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side), egui::Sense::hover());
         let art = Rect::from_min_size(head.min, Vec2::splat(side));
-        ui.painter().rect_filled(art.translate(Vec2::new(0., 10.)).shrink(8.), radius::L, Color32::from_black_alpha(90));
+        theme::art_shadow(ui.painter(), art, radius::L, 16.);
         ui.painter().rect_filled(art, radius::L, color::SKELETON);
-        if let Some(track) = self.focus.clone() {
-            Self::cover(&track, art.size()).corner_radius(radius::L).paint_at(ui, art);
+        if let Some(track) = &self.focus {
+            Self::cover(track, art.size()).corner_radius(radius::L).paint_at(ui, art);
         } else {
             // A 2x2 mosaic of the first covers.
             let half = side * 0.5;
-            for (i, t) in tracks.iter().take(4).enumerate() {
+            for (i, t) in self.tracks.iter().take(4).enumerate() {
                 let r = Rect::from_min_size(art.min + Vec2::new((i % 2) as f32 * half, (i / 2) as f32 * half), Vec2::splat(half));
                 let cr = match i { 0 => egui::CornerRadius { nw: 12, ..Default::default() }, 1 => egui::CornerRadius { ne: 12, ..Default::default() }, 2 => egui::CornerRadius { sw: 12, ..Default::default() }, _ => egui::CornerRadius { se: 12, ..Default::default() } };
                 Self::cover(t, r.size()).corner_radius(cr).paint_at(ui, r);
@@ -84,37 +112,48 @@ impl Nigtube {
         ui.painter().rect_stroke(art, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
         let info = Rect::from_min_max(Pos2::new(art.right() + space::XL, head.top()), head.max);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("collection-head").max_rect(info).layout(Layout::bottom_up(Align::Min)));
+        let playable = |t: &&Track| !t.id.starts_with("browse:");
+        let count = self.tracks.iter().filter(playable).count();
+        // Index among playable songs to start from (Play: the first; Shuffle: a random one).
+        let mut start = None;
         child.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
-            let playable: Vec<Track> = tracks.iter().filter(|t| !t.id.starts_with("browse:")).cloned().collect();
-            if ui.add_enabled_ui(!playable.is_empty(), |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
-                if let Some(first) = playable.first() { self.play_selection(first.clone()); }
+            if ui.add_enabled_ui(count > 0, |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
+                start = Some((0, false));
             }
-            if ui.add_enabled_ui(playable.len() > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
-                if !self.queue.shuffle { self.queue.toggle_shuffle(); }
-                let pick = (ui.input(|i| i.time) * 1000.) as usize % playable.len().max(1);
-                if let Some(t) = playable.get(pick) { self.play_selection(t.clone()); }
+            if ui.add_enabled_ui(count > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
+                start = Some(((ui.input(|i| i.time) * 1000.) as usize % count.max(1), true));
             }
         });
         child.add_space(space::L);
-        let count = tracks.iter().filter(|t| !t.id.starts_with("browse:")).count();
-        child.label(text(if self.busy && tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
+        child.label(text(if self.busy && self.tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
         child.add_space(space::XS);
-        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(info.width(), 520.)), color::TEXT, info.width());
+        let title = if self.collection_title.is_empty() { "Collection" } else { self.collection_title.as_str() };
+        let mut job = egui::text::LayoutJob::simple(title.to_owned(), font(theme::hero_for(info.width(), 520.)), color::TEXT, info.width());
         job.wrap.max_rows = 2;
         child.add(egui::Label::new(job).selectable(false));
         child.add_space(space::XS);
         child.label(text("Collection", Type::Overline));
         ui.add_space(space::XXL);
-        if tracks.is_empty() {
+        if self.tracks.is_empty() {
             if self.busy { list_skeleton(ui, self.live, 6); } else { ui.label(text("Nothing to show here yet.", Type::Label)); }
-            return;
+        } else if self.playlists {
+            let chosen = self.cards(ui, &self.tracks);
+            self.apply_card_action(chosen);
+        } else {
+            let chosen = self.song_table(ui, &self.tracks);
+            self.apply_row_action(chosen);
         }
-        if self.playlists { self.cards(ui, &tracks); } else { self.song_table(ui, &tracks); }
+        if let Some((nth, shuffle)) = start {
+            if shuffle && !self.queue.shuffle { self.queue.toggle_shuffle(); }
+            if let Some(track) = self.tracks.iter().filter(playable).nth(nth).cloned() { self.play_selection(track); }
+        }
     }
 
     /// Song list: index (or now-playing bars), cover, title/artist, duration and row actions.
-    pub(crate) fn song_table(&mut self, ui: &mut egui::Ui, tracks: &[Track]) {
+    /// Only rows inside the visible clip rect are laid out; the rest is reserved as empty space.
+    /// Returns the chosen action and row index; the caller applies it after drawing.
+    pub(crate) fn song_table(&self, ui: &mut egui::Ui, tracks: &[Track]) -> Option<(CardAction, usize)> {
         let width = ui.available_width();
         let (head, _) = ui.allocate_exact_size(Vec2::new(width, 28.), egui::Sense::hover());
         let p = ui.painter();
@@ -125,7 +164,11 @@ impl Nigtube {
         ui.add_space(space::S);
         ui.spacing_mut().item_spacing.y = 2.;
         let time = ui.input(|i| i.time);
-        for (index, track) in tracks.iter().enumerate() {
+        let stride = size::ROW + ui.spacing().item_spacing.y;
+        let visible = super::visible_rows(ui, tracks.len(), stride);
+        ui.add_space(visible.start as f32 * stride);
+        let mut result = None;
+        for (index, track) in tracks.iter().enumerate().skip(visible.start).take(visible.len()) {
             let active = self.snapshot.current.as_ref().map(|t| &t.id) == Some(&track.id);
             let (r, response) = ui.allocate_exact_size(Vec2::new(width, size::ROW), egui::Sense::click());
             let hovered = response.hovered();
@@ -164,14 +207,11 @@ impl Nigtube {
             }
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.clicked() { chosen = Some(CardAction::Open); }
-            match chosen {
-                Some(CardAction::Open) => self.play_selection(track.clone()),
-                Some(CardAction::PlayNext) => self.queue_add(track.clone(), true),
-                Some(CardAction::AddToQueue) => self.queue_add(track.clone(), false),
-                Some(CardAction::Download) => self.download(track.clone()),
-                None => {}
-            }
+            if let Some(action) = chosen { result = Some((action, index)); }
         }
+        let after = super::rows_after(tracks.len(), visible.end, stride, ui.spacing().item_spacing.y);
+        if after > 0. { ui.add_space(after); }
+        result
     }
 
     pub(crate) fn downloads(&mut self, ui: &mut egui::Ui) {
@@ -196,25 +236,37 @@ impl Nigtube {
             }
         });
         ui.add_space(space::L);
-        let jobs: Vec<_> = self.snapshot.jobs.iter().filter(|j| match self.filter.as_str() {
+        let filter = self.filter.as_str();
+        let shown = |j: &&crate::model::Job| match filter {
             "In progress" => ["queued", "downloading", "converting"].contains(&j.status.as_str()),
             "Completed" => j.status == "completed",
             "Failed" => ["failed", "cancelled"].contains(&j.status.as_str()),
             _ => true,
-        }).cloned().collect();
-        if jobs.is_empty() {
+        };
+        if !self.snapshot.jobs.iter().any(|j| shown(&j)) {
             ui.add_space(space::XXXL);
             super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep an MP3 on this computer.");
         }
         ui.spacing_mut().item_spacing.y = space::S;
-        for job in jobs {
+        // Rows are drawn from a borrow of the job list; at most one action is applied afterwards.
+        enum JobAction { Play, Reveal, Retry, Cancel }
+        let mut chosen: Option<(JobAction, usize)> = None;
+        let gap = ui.spacing().item_spacing.y;
+        let last = self.snapshot.jobs.iter().rposition(|j| shown(&j));
+        for (index, job) in self.snapshot.jobs.iter().enumerate().filter(|(_, j)| shown(j)) {
             let active = ["queued", "downloading", "converting"].contains(&job.status.as_str());
             let failed = ["failed", "cancelled"].contains(&job.status.as_str());
             let height = if !job.error.is_empty() { 104. } else { 76. };
+            // Off-screen rows only reserve their space.
+            if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), height))) {
+                // Same extent as a drawn row: egui adds no spacing after the final widget.
+                ui.add_space(if Some(index) == last { height } else { height + gap });
+                continue;
+            }
             let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
             ui.painter().rect_filled(r, radius::L, color::SURFACE);
             ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
-            if job.status == "completed" && response.double_clicked() { self.play(job.track.clone(), Some(job.file.clone())); }
+            if job.status == "completed" && response.double_clicked() { chosen = Some((JobAction::Play, index)); }
             let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
             ui.painter().rect_filled(cover, radius::M, color::SKELETON);
             Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
@@ -244,16 +296,26 @@ impl Nigtube {
             actions.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT);
             if job.status == "completed" {
-                if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() {
-                    #[cfg(feature = "desktop")] native::reveal(job.file.clone());
-                }
-                if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { self.play(job.track.clone(), Some(job.file.clone())); }
+                if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
+                if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Play, index)); }
             } else if failed {
-                if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() {
-                    #[cfg(feature = "desktop")]
-                    if let Err(error) = native::retry(job.key.clone()) { self.error = error; }
-                }
+                if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Retry, index)); }
             } else if buttons::pill(&mut actions, None, "Cancel", Kind::Ghost, h).clicked() {
+                chosen = Some((JobAction::Cancel, index));
+            }
+        }
+        let Some((action, index)) = chosen else { return };
+        let Some(job) = self.snapshot.jobs.get(index) else { return };
+        match action {
+            JobAction::Play => { let (track, file) = (job.track.clone(), job.file.clone()); self.play(track, Some(file)); }
+            JobAction::Reveal => {
+                #[cfg(feature = "desktop")] native::reveal(job.file.clone());
+            }
+            JobAction::Retry => {
+                #[cfg(feature = "desktop")]
+                if let Err(error) = native::retry(job.key.clone()) { self.error = error; }
+            }
+            JobAction::Cancel => {
                 #[cfg(feature = "desktop")] native::cancel(job.key.clone());
             }
         }
@@ -290,7 +352,7 @@ impl Nigtube {
         let now = ui.input(|i| i.time);
         if ui.input(|i| i.raw_scroll_delta.y.abs() > 0.) && ui.ctx().pointer_hover_pos().is_some_and(|p| ui.clip_rect().contains(p)) { self.lyrics_manual_until = now + 8.; }
         let can_follow = self.follow && now >= self.lyrics_manual_until;
-        let Some(lyrics) = self.lyrics.clone() else { return };
+        let Some(lyrics) = &self.lyrics else { return };
         if lyrics.instrumental {
             ui.label(text("Instrumental — let the music speak.", Type::Title).color(color::TEXT_2));
             return;
@@ -321,18 +383,21 @@ impl Nigtube {
         } else if !lyrics.plain.is_empty() {
             ui.label(text("Timing is unavailable for this version.", Type::Caption));
             ui.add_space(space::L);
-            ui.label(text(lyrics.plain.clone(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.)));
+            ui.label(text(lyrics.plain.as_str(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.)));
         } else {
             ui.label(text("Lyrics are unavailable for this recording.", Type::Label));
         }
     }
 }
 
-fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, downloadable: bool) {
-    ui.set_min_width(180.);
-    if ui.button("Play next").clicked() { *chosen = Some(CardAction::PlayNext); ui.close(); }
-    if ui.button("Add to queue").clicked() { *chosen = Some(CardAction::AddToQueue); ui.close(); }
-    if downloadable && ui.button("Download MP3").clicked() { *chosen = Some(CardAction::Download); ui.close(); }
+pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, downloadable: bool) {
+    ui.set_min_width(196.);
+    if buttons::menu_item(ui, Some(Icon::Next), "Play next").clicked() { *chosen = Some(CardAction::PlayNext); ui.close(); }
+    if buttons::menu_item(ui, Some(Icon::Queue), "Add to queue").clicked() { *chosen = Some(CardAction::AddToQueue); ui.close(); }
+    if downloadable {
+        buttons::menu_separator(ui);
+        if buttons::menu_item(ui, Some(Icon::Download), "Download MP3").clicked() { *chosen = Some(CardAction::Download); ui.close(); }
+    }
 }
 
 /// Placeholder rows while a list loads.

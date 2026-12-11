@@ -1,0 +1,243 @@
+{
+ "home": [
+  {
+   "title": "Quick picks",
+   "tracks": [
+    {
+     "id": "fx001",
+     "title": "Golden Hours",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/1.png"
+    },
+    {
+     "id": "fx002",
+     "title": "Distant Signals",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/2.png"
+    },
+    {
+     "id": "fx003",
+     "title": "Glass Rivers",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/3.png"
+    },
+    {
+     "id": "fx004",
+     "title": "Midnight Signals",
+     "artist": "Quiet Machines",
+     "image": "http://127.0.0.1:__PORT__/art/4.png"
+    },
+    {
+     "id": "fx005",
+     "title": "Slow Windows",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/5.png"
+    },
+    {
+     "id": "fx006",
+     "title": "Electric Lanterns",
+     "artist": "Juno & the Lanterns",
+     "image": "http://127.0.0.1:__PORT__/art/6.png"
+    },
+    {
+     "id": "fx007",
+     "title": "Slow Hours",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/7.png"
+    },
+    {
+     "id": "fx008",
+     "title": "Slow Satellites",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/8.png"
+    },
+    {
+     "id": "fx009",
+     "title": "Velvet Gardens",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/9.png"
+    }
+   ]
+  },
+  {
+   "title": "Listen again",
+   "tracks": [
+    {
+     "id": "fx010",
+     "title": "Golden Hours",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/10.png"
+    },
+    {
+     "id": "fx011",
+     "title": "Slow Summer",
+     "artist": "The Low Parade",
+     "image": "http://127.0.0.1:__PORT__/art/11.png"
+    },
+    {
+     "id": "fx012",
+     "title": "Neon Rivers",
+     "artist": "Saffron Skies",
+     "image": "http://127.0.0.1:__PORT__/art/0.png"
+    },
+    {
+     "id": "fx013",
+     "title": "Neon Summer",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/1.png"
+    },
+    {
+     "id": "fx014",
+     "title": "Electric Satellites",
+     "artist": "Mira Okonkwo",
+     "image": "http://127.0.0.1:__PORT__/art/2.png"
+    },
+    {
+     "id": "fx015",
+     "title": "Golden Postcards",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/3.png"
+    },
+    {
+     "id": "fx016",
+     "title": "Paper Lanterns",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/4.png"
+    },
+    {
+     "id": "fx017",
+     "title": "Midnight Gardens",
+     "artist": "Saffron Skies",
+     "image": "http://127.0.0.1:__PORT__/art/5.png"
+    }
+   ]
+  },
+  {
+   "title": "Mixed for you",
+   "tracks": [
+    {
+     "id": "fx018",
+     "title": "Distant Gardens",
+     "artist": "Quiet Machines",
+     "image": "http://127.0.0.1:__PORT__/art/6.png"
+    },
+    {
+     "id": "fx019",
+     "title": "Golden Signals",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/7.png"
+    },
+    {
+     "id": "fx020",
+     "title": "Silver Gardens",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/8.png"
+    },
+    {
+     "id": "fx021",
+     "title": "Winter Hours",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/9.png"
+    },
+    {
+     "id": "fx022",
+     "title": "Slow Gardens",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/10.png"
+    },
+    {
+     "id": "fx023",
+     "title": "Paper Windows",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/11.png"
+    },
+    {
+     "id": "fx024",
+     "title": "Velvet Gardens",
+     "artist": "Quiet Machines",
+     "image": "http://127.0.0.1:__PORT__/art/0.png"
+    },
+    {
+     "id": "fx025",
+     "title": "Electric Summer",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/1.png"
+    }
+   ]
+  },
+  {
+   "title": "New releases",
+   "tracks": [
+    {
+     "id": "fx026",
+     "title": "Distant Echoes",
+     "artist": "Mira Okonkwo",
+     "image": "http://127.0.0.1:__PORT__/art/2.png"
+    },
+    {
+     "id": "fx027",
+     "title": "Velvet Satellites",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/3.png"
+    },
+    {
+     "id": "fx028",
+     "title": "Hollow Satellites",
+     "artist": "Oden Vale",
+     "image": "http://127.0.0.1:__PORT__/art/4.png"
+    },
+    {
+     "id": "fx029",
+     "title": "Velvet Postcards",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/5.png"
+    },
+    {
+     "id": "fx030",
+     "title": "Glass Echoes",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/6.png"
+    },
+    {
+     "id": "fx031",
+     "title": "Distant Horizons",
+     "artist": "Juno & the Lanterns",
+     "image": "http://127.0.0.1:__PORT__/art/7.png"
+    },
+    {
+     "id": "fx032",
+     "title": "Velvet Lanterns",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/8.png"
+    },
+    {
+     "id": "fx033",
+     "title": "Neon Rivers",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/9.png"
+    },
+    {
+     "id": "fx034",
+     "title": "Distant Satellites",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/10.png"
+    },
+    {
+     "id": "fx035",
+     "title": "Silver Horizons",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/11.png"
+    }
+   ]
+  }
+ ],
+ "home_profile": "Alex",
+ "snapshot": {
+  "connected": true,
+  "playing": false,
+  "position": 0.0,
+  "duration": 0.0,
+  "volume": 0.7
+ },
+ "page": "home"
+}

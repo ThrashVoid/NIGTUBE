@@ -9,6 +9,19 @@ use crate::embedded;
 use crate::native;
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
+/// Where the toolbar's Appearance button was drawn this frame (the popover hangs from it).
+pub(crate) const APPEARANCE_ANCHOR: &str = "appearance-anchor";
+
+/// Whether any floating layer (menu, popup, modal backdrop, panel, toast, intro) covers `bounds`.
+/// Native child windows (the embedded WebView2 player) paint above everything egui draws,
+/// so the caller parks the player while this is true.
+#[cfg_attr(not(all(windows, feature = "desktop")), allow(dead_code))]
+pub(crate) fn overlay_covers(ctx: &egui::Context, bounds: Rect) -> bool {
+    ctx.memory(|m| {
+        m.areas().visible_layer_ids().into_iter().any(|layer| layer.order == egui::Order::Foreground && m.area_rect(layer.id).is_some_and(|r| r.intersects(bounds)))
+    })
+}
+
 /// Frame for floating panels (popovers, queue, toast).
 pub(crate) fn panel_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::popup(&ctx.style())
@@ -37,6 +50,13 @@ fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool)
         });
     });
     ui.add_space(space::L);
+}
+
+/// Sentence-case group heading inside the queue panel, matching the rail's "Up next".
+fn queue_heading(ui: &mut egui::Ui, title: &str, gap: bool) {
+    ui.add_space(if gap { space::M } else { space::XXS });
+    ui.label(text(title, Type::Headline).size(15.));
+    ui.add_space(space::XS);
 }
 
 fn section(ui: &mut egui::Ui, title: &str) {
@@ -88,7 +108,8 @@ impl Nigtube {
                 if !items.is_empty() {
                     ui.add_space(space::S);
                     let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), egui::Sense::hover());
-                    ui.painter().hline(line.x_range(), line.center().y, egui::Stroke::new(1_f32, color::STROKE));
+                    // Full-bleed divider: it meets the panel border on both sides.
+                    ui.painter().hline(line.x_range().expand(space::S), line.center().y, egui::Stroke::new(1_f32, color::STROKE));
                     ui.add_space(space::XS);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = space::XS;
@@ -153,7 +174,7 @@ impl Nigtube {
         #[cfg(not(all(windows, feature = "desktop")))]
         let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)]);
         let height = (screen.height() - crate::ui::shell::PLAYER_ZONE - 96.).clamp(260., 640.);
-        egui::Window::new("Queue").id(egui::Id::new("queue-window")).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([(width - 64.).min(400.), height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
+        egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([(width - 64.).min(400.), height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(text("Queue", Type::Title));
@@ -182,51 +203,71 @@ impl Nigtube {
                 super::shell::empty_note(ui, Icon::Queue, "Your queue is empty", "Play a song, or choose Play next / Add to queue from its menu.");
                 return;
             }
-            let tracks = self.queue.tracks.clone();
             let mut drop_at = None;
             let mut remove = None;
             let mut play = None;
             let cursor = self.queue.cursor;
             let time = ui.input(|i| i.time);
+            let accent = theme::accent(ctx);
+            let current_id = self.snapshot.current.as_ref().map(|t| t.id.as_str());
+            let animate = self.snapshot.playing && self.live;
+            // Borrow the queue in place (no per-frame copy); changes are applied after the list.
+            let tracks = &self.queue.tracks;
+            let queue_drag = &mut self.queue_drag;
+            let dragging_any = queue_drag.is_some();
             egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 28.).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
                 for (index, track) in tracks.iter().enumerate() {
                     if Some(index) == cursor.map(|c| c + 1) || (index == 0 && cursor.is_none()) {
-                        ui.add_space(space::S);
-                        ui.label(text("Next up", Type::Overline));
-                        ui.add_space(space::XS);
+                        queue_heading(ui, "Up next", index > 0);
                     }
-                    if Some(index) == cursor && index == 0 || (Some(index) == cursor && index > 0) {
-                        if index > 0 { ui.add_space(space::S); }
-                        ui.label(text("Now playing", Type::Overline));
-                        ui.add_space(space::XS);
+                    if Some(index) == cursor {
+                        queue_heading(ui, "Now playing", index > 0);
                     }
-                    let current = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id);
+                    let current = current_id == Some(track.id.as_str());
                     let played = cursor.is_some_and(|c| index < c);
+                    let dragged = *queue_drag == Some(index);
                     let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::ROW), egui::Sense::click_and_drag());
-                    buttons::surface(ui, r, &response, current, radius::M);
-                    if response.drag_started() { self.queue_drag = Some(index); }
-                    if self.queue_drag.is_some() && ctx.input(|i| i.pointer.any_released()) && ctx.pointer_hover_pos().is_some_and(|p| r.contains(p)) { drop_at = Some(index); }
-                    if self.queue_drag.is_some() && response.contains_pointer() { ui.painter().hline(r.x_range(), r.top(), egui::Stroke::new(2_f32, theme::accent(ui.ctx()))); }
-                    let cover = Rect::from_min_size(Pos2::new(r.left() + 8., r.center().y - 20.), Vec2::splat(40.));
+                    let pointer_in = ui.rect_contains_pointer(r);
+                    buttons::surface(ui, r, &response, current || dragged, radius::M);
+                    if response.drag_started() { *queue_drag = Some(index); }
+                    if dragging_any && ctx.input(|i| i.pointer.any_released()) && ctx.pointer_hover_pos().is_some_and(|p| r.contains(p)) { drop_at = Some(index); }
+                    // Drop indicator on the edge the dragged song will land on.
+                    if let Some(from) = *queue_drag {
+                        if from != index && response.contains_pointer() {
+                            let y = if from < index { r.bottom() + 1. } else { r.top() - 1. };
+                            ui.painter().hline(egui::Rangef::new(r.left() + 6., r.right() - 6.), y, egui::Stroke::new(2_f32, accent));
+                            ui.painter().circle_filled(Pos2::new(r.left() + 6., y), 3.5, accent);
+                        }
+                    }
+                    // Grip: always present as a faint mark, brightening on hover so reordering is discoverable.
+                    let grip_hover = ui.ctx().animate_bool_with_time(response.id.with("grip"), pointer_in || dragged, ui.style().animation_time);
+                    let grip = Rect::from_center_size(Pos2::new(r.left() + 14., r.center().y), Vec2::new(12., 18.));
+                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(Color32::from_white_alpha(40), color::TEXT_2, grip_hover));
+                    let cover = Rect::from_min_size(Pos2::new(r.left() + 28., r.center().y - 20.), Vec2::splat(40.));
                     ui.painter().rect_filled(cover, radius::S, color::SKELETON);
                     Self::cover(track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
                     if current {
                         ui.painter().rect_filled(cover, radius::S, Color32::from_black_alpha(130));
-                        buttons::equalizer(ui.painter(), Rect::from_center_size(cover.center(), Vec2::new(12., 11.)), theme::accent(ui.ctx()), time, self.snapshot.playing && self.live);
+                        buttons::equalizer(ui.painter(), Rect::from_center_size(cover.center(), Vec2::new(12., 11.)), accent, time, animate);
                     }
                     let x = cover.right() + space::M;
                     let max_w = r.right() - 44. - x;
-                    let dim = if played { 0.55 } else { 1. };
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), if current { theme::accent(ui.ctx()) } else { color::TEXT.gamma_multiply(dim) }, max_w);
+                    let dim = if played || dragged { 0.55 } else { 1. };
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), if current { accent } else { color::TEXT.gamma_multiply(dim) }, max_w);
                     theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption), color::TEXT_2.gamma_multiply(dim), max_w);
-                    let mut close = ui.new_child(egui::UiBuilder::new().id_salt(("queue-remove", index)).max_rect(Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::splat(size::HIT))).layout(Layout::left_to_right(Align::Center)));
-                    if (response.hovered() || close.rect_contains_pointer(close.max_rect())) && icons::sized(&mut close, Icon::Close, "Remove from queue", false, size::HIT, 14.).clicked() { remove = Some(index); }
+                    if pointer_in && !dragging_any {
+                        let mut close = ui.new_child(egui::UiBuilder::new().id_salt(("queue-remove", index)).max_rect(Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::splat(size::HIT))).layout(Layout::left_to_right(Align::Center)));
+                        if icons::sized(&mut close, Icon::Close, "Remove from queue", false, size::HIT, 14.).clicked() { remove = Some(index); }
+                    }
+                    let response = if dragged { response.on_hover_cursor(egui::CursorIcon::Grabbing) } else if ui.rect_contains_pointer(grip.expand(8.)) { response.on_hover_cursor(egui::CursorIcon::Grab) } else { response };
                     egui::Popup::context_menu(&response).show(|ui| {
-                        ui.set_min_width(160.);
-                        if ui.button("Play now").clicked() { play = Some(index); ui.close(); }
-                        if ui.button("Move up").clicked() { drop_at = Some(index.saturating_sub(1)); self.queue_drag = Some(index); ui.close(); }
-                        if ui.button("Remove").clicked() { remove = Some(index); ui.close(); }
+                        ui.set_min_width(180.);
+                        if buttons::menu_item(ui, Some(Icon::Play), "Play now").clicked() { play = Some(index); ui.close(); }
+                        if index > 0 && buttons::menu_item(ui, Some(Icon::ChevronUp), "Move up").clicked() { drop_at = Some(index - 1); *queue_drag = Some(index); ui.close(); }
+                        if index + 1 < tracks.len() && buttons::menu_item(ui, Some(Icon::ChevronDown), "Move down").clicked() { drop_at = Some(index + 1); *queue_drag = Some(index); ui.close(); }
+                        buttons::menu_separator(ui);
+                        if buttons::menu_row(ui, Some(Icon::Close), "Remove from queue", buttons::Accessory::None, true).clicked() { remove = Some(index); ui.close(); }
                     });
                     if response.double_clicked() { play = Some(index); }
                 }
@@ -249,7 +290,7 @@ impl Nigtube {
             let mut open = self.audio_settings;
             let anchor = if self.full_player { egui::Align2::RIGHT_TOP } else { egui::Align2::LEFT_TOP };
             let offset = if self.full_player { [-28., 88.] } else { [(ctx.content_rect().width() * 0.16).clamp(212., 248.) + 24., 88.] };
-            egui::Window::new("Online audio").title_bar(false).anchor(anchor, offset).default_width(360.).resizable(false).collapsible(false).show(ctx, |ui| {
+            egui::Window::new("Online audio").order(egui::Order::Foreground).title_bar(false).anchor(anchor, offset).default_width(360.).resizable(false).collapsible(false).show(ctx, |ui| {
                 dialog_title(ui, "Online audio", "Streaming uses the embedded player", &mut open);
                 ui.label("Streaming uses your browser player and its Windows sound output.");
                 ui.add_space(space::S);
@@ -271,9 +312,11 @@ impl Nigtube {
             let default = status.devices.iter().find(|d| d.is_default).map(|d| d.name.as_str()).unwrap_or("No device");
             let selected_name = if selected.is_empty() { format!("System default · {default}") } else { status.devices.iter().find(|d| d.id == selected).map(|d| d.name.clone()).unwrap_or("Disconnected output".into()) };
             ui.horizontal(|ui| {
-                egui::ComboBox::from_id_salt("audio_output").width(360.).selected_text(selected_name).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut selected, String::new(), format!("System default · {default}"));
-                    for device in &status.devices { ui.selectable_value(&mut selected, device.id.clone(), &device.name); }
+                buttons::select(ui, 360., &selected_name, "Output device", |ui| {
+                    if buttons::select_option(ui, selected.is_empty(), &format!("System default · {default}")).clicked() { selected = String::new(); }
+                    for device in &status.devices {
+                        if buttons::select_option(ui, selected == device.id, &device.name).clicked() { selected = device.id.clone(); }
+                    }
                 });
                 if icons::button(ui, Icon::Refresh, "Refresh devices").clicked() {
                     #[cfg(feature = "desktop")] native::refresh_outputs();
@@ -296,9 +339,12 @@ impl Nigtube {
                 changed |= buttons::switch(ui, &mut self.audio_form.enabled, label).changed();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if buttons::link(ui, "Reset").clicked() { self.audio_form = audio::Effects::default(); changed = true; }
-                    egui::ComboBox::from_id_salt("audio_preset").width(170.).selected_text(&self.audio_form.preset).show_ui(ui, |ui| {
-                        for name in audio::PRESETS { if ui.selectable_label(self.audio_form.preset == name, name).clicked() { self.audio_form = audio::Effects::preset(name); changed = true; } }
+                    let preset = self.audio_form.preset.clone();
+                    let mut pick = None;
+                    buttons::select(ui, 170., &preset, "Preset", |ui| {
+                        for name in audio::PRESETS { if buttons::select_option(ui, preset == name, name).clicked() { pick = Some(name); } }
                     });
+                    if let Some(name) = pick { self.audio_form = audio::Effects::preset(name); changed = true; }
                     ui.label(text("Preset", Type::Caption));
                 });
             });
@@ -362,7 +408,15 @@ impl Nigtube {
     pub(crate) fn appearance_dialog(&mut self, ctx: &egui::Context) {
         if !self.settings { return; }
         let mut open = self.settings;
-        egui::Window::new("Appearance").title_bar(false).anchor(egui::Align2::RIGHT_TOP, [-24., 76.]).fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
+        // A popover under its toolbar button, which sits left of the rail: never over the
+        // embedded player's artwork area.
+        let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(APPEARANCE_ANCHOR))).filter(|_| !self.full_player);
+        let window = egui::Window::new("Appearance").order(egui::Order::Foreground).title_bar(false);
+        let window = match anchor {
+            Some(button) => window.pivot(egui::Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + Vec2::new(0., space::M)),
+            None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
+        };
+        window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
             dialog_title(ui, "Appearance", "Liquid glass and ambient artwork light", &mut open);
             buttons::switch(ui, &mut self.live, "Animate background and controls");
             ui.add_space(space::S);
@@ -408,7 +462,7 @@ impl Nigtube {
             ui.add_space(space::XS);
             ui.add(egui::Label::new(text("Google sign-in alone does not connect Music Home. Your saved Music connection is reused automatically while it is valid. The advanced setup below is only needed to add or reconnect it.", Type::Label)).wrap());
             ui.add_space(space::S);
-            egui::CollapsingHeader::new(text("Advanced Music connection", Type::BodyStrong)).id_salt("advanced-music").show(ui, |ui| {
+            buttons::disclosure(ui, egui::Id::new("advanced-music"), "Advanced Music connection", |ui| {
                 if buttons::link(ui, "Open YouTube Music ↗").clicked() { let _ = webbrowser_open("https://music.youtube.com/"); }
                 ui.label("1. Sign in to the right account at music.youtube.com.\n2. Press F12, open Network, filter for browse, then reload Home.\n3. Select a browse request: right-click → Copy → Copy as cURL (bash).\n4. Paste the headers below. Don't send them in chat.");
                 ui.add_space(space::S);

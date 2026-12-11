@@ -127,7 +127,9 @@ impl Player {
             loading: None,
         })
     }
-    pub fn frame(&mut self, bounds: Option<eframe::egui::Rect>, pixels_per_point: f32) {
+    /// Positions the player over `bounds` (egui points). `parked` keeps it playing but moves it
+    /// out of view while an egui overlay covers those bounds.
+    pub fn frame(&mut self, bounds: Option<eframe::egui::Rect>, parked: bool, pixels_per_point: f32) {
         while let Ok(command) = self.rx.try_recv() {
             if command["kind"] == "load" {
                 self.loading = Some(std::time::Instant::now());
@@ -174,12 +176,20 @@ impl Player {
         // A native child window must use physical pixels to track egui's
         // bounds at both Windows DPI scaling and user-selected UI zoom.
         if let Some(bounds) = bounds.filter(|_| active()) {
-            let r = [
+            let mut r = [
                 (bounds.left() * pixels_per_point) as f64,
                 (bounds.top() * pixels_per_point) as f64,
                 (bounds.width() * pixels_per_point) as f64,
                 (bounds.height() * pixels_per_point) as f64,
             ];
+            if parked {
+                // Child windows paint above all egui content, so while a menu or dialog overlaps
+                // the player it moves outside the parent's client area (clipped away) instead of
+                // being hidden: size and visibility stay the same, so the page is not throttled
+                // and playback continues uninterrupted.
+                r[0] = -(r[2] + 64.);
+                r[1] = -(r[3] + 64.);
+            }
             if self.last != Some(r) {
                 let _ = self.view.set_bounds(wry::Rect {
                     position: wry::dpi::PhysicalPosition::new(

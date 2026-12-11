@@ -118,7 +118,9 @@ impl Nigtube {
                 if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if icons::button(ui, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
-                    if icons::toggle(ui, Icon::Appearance, "Appearance", self.settings).clicked() { self.settings = !self.settings; }
+                    let appearance = icons::toggle(ui, Icon::Appearance, "Appearance", self.settings);
+                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(super::overlays::APPEARANCE_ANCHOR), appearance.rect));
+                    if appearance.clicked() { self.settings = !self.settings; }
                     if ui.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
                 });
             });
@@ -190,26 +192,29 @@ impl Nigtube {
     }
 
     pub(crate) fn account_menu_contents(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(space::XS);
-        ui.label(text(if self.snapshot.connected { "Account connected" } else { "Bring your music along" }, Type::Caption));
-        ui.add_space(space::XS);
-        if ui.button(if self.snapshot.connected { "Switch account ↗" } else { "Sign in with Google ↗" }).clicked() {
+        let connected = self.snapshot.connected;
+        buttons::menu_heading(ui, if connected { "Account connected" } else { "Bring your music along" });
+        let sign_in = buttons::menu_row(ui, Some(if connected { Icon::Refresh } else { Icon::Music }), if connected { "Switch account" } else { "Sign in with Google" }, buttons::Accessory::External, false);
+        if sign_in.clicked() {
             ui.close();
             self.login();
         }
-        if self.snapshot.connected && ui.button("Connect your library…").clicked() {
+        if connected && buttons::menu_item(ui, Some(Icon::Library), "Connect your library…").clicked() {
             ui.close();
             self.music_consent = true;
             self.browser_focus = true;
         }
-        if self.snapshot.connected && ui.button("Disconnect").clicked() {
-            ui.close();
-            #[cfg(feature = "desktop")]
-            {
-                let tx = self.tx.clone();
-                std::thread::spawn(move || {
-                    let _ = tx.send(crate::Message::Login(native::disconnect()));
-                });
+        if connected {
+            buttons::menu_separator(ui);
+            if buttons::menu_row(ui, Some(Icon::SignOut), "Disconnect", buttons::Accessory::None, true).clicked() {
+                ui.close();
+                #[cfg(feature = "desktop")]
+                {
+                    let tx = self.tx.clone();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::Message::Login(native::disconnect()));
+                    });
+                }
             }
         }
     }
@@ -274,7 +279,7 @@ impl Nigtube {
             let side = width.min((rect.height() * 0.4).max(160.));
             let art_pos = ui.cursor().min;
             let art_rect = Rect::from_min_size(art_pos, Vec2::splat(side));
-            ui.painter().rect_filled(art_rect.translate(Vec2::new(0., 10.)).shrink(10.), radius::L, Color32::from_black_alpha(80));
+            theme::art_shadow(ui.painter(), art_rect, radius::L, 16.);
             ui.painter().rect_filled(art_rect, radius::L, color::SKELETON);
             if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open full-screen player").clicked() { self.open_full_player(ctx); }
             ui.add_space(space::L);
@@ -299,34 +304,38 @@ impl Nigtube {
                 if icons::button(ui, Icon::Lyrics, "Lyrics").clicked() { self.open_lyrics(ctx); }
                 if icons::toggle(ui, Icon::Queue, "Queue", self.queue_open).clicked() { self.queue_open = !self.queue_open; }
             });
-            // Up next from the session queue.
-            let upcoming: Vec<(usize, Track)> = match self.queue.cursor {
-                Some(c) if current.is_some() => self.queue.tracks.iter().enumerate().skip(c + 1).map(|(i, t)| (i, t.clone())).collect(),
-                _ => Vec::new(),
-            };
+            // Up next from the session queue, read in place: only the rows that fit are visited.
+            let start = match self.queue.cursor { Some(c) if current.is_some() => c + 1, _ => self.queue.tracks.len() };
+            let upcoming = self.queue.tracks.len().saturating_sub(start);
+            let current_id = current.as_ref().map(|c| c.id.clone());
+            let has_recent = self.recent.iter().any(|r| Some(&r.track.id) != current_id.as_ref());
             let row = 52.;
             let mut room = ((ui.available_height() - 60.) / row).floor().max(0.) as usize;
-            if !upcoming.is_empty() && room > 0 {
+            // Leave space for a few recently played songs when there is history and a tall rail.
+            let next_rows = if has_recent && room >= 7 { 3 } else { 5 };
+            if upcoming > 0 && room > 0 {
                 ui.add_space(space::XL);
                 let mut open_queue = false;
                 rail_heading(ui, "Up next", if self.queue.shuffle { Some("Shuffle on") } else { None }, Some(("Open queue", &mut open_queue)));
                 if open_queue { self.queue_open = true; }
                 ui.add_space(space::XS);
                 let mut play = None;
-                for (index, track) in upcoming.iter().take(room.min(5)) {
-                    if compact_row(ui, track, row, false, ("rail-next", *index)).clicked() { play = Some(*index); }
+                for (index, track) in self.queue.tracks.iter().enumerate().skip(start).take(room.min(next_rows)) {
+                    if compact_row(ui, track, row, false, ("rail-next", index)).clicked() { play = Some(index); }
                 }
-                room = room.saturating_sub(upcoming.len().min(5) + 1);
+                room = room.saturating_sub(upcoming.min(next_rows) + 1);
                 if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
             }
-            let recent: Vec<Track> = self.recent.iter().map(|r| r.track.clone()).filter(|t| Some(&t.id) != current.as_ref().map(|c| &c.id)).collect();
-            if !recent.is_empty() && room > 1 {
+            let recent = || self.recent.iter().map(|r| &r.track).filter(|t| Some(&t.id) != current_id.as_ref());
+            if room > 1 && has_recent {
                 ui.add_space(space::XL);
                 rail_heading(ui, "Recently played", None, None);
                 ui.add_space(space::XS);
-                for (i, track) in recent.iter().take((room - 1).min(4)).enumerate() {
-                    if compact_row(ui, track, row, false, ("rail-recent", i)).clicked() { self.play_selection(track.clone()); }
+                let mut pick = None;
+                for (i, track) in recent().take((room - 1).min(4)).enumerate() {
+                    if compact_row(ui, track, row, false, ("rail-recent", i)).clicked() { pick = Some(track.clone()); }
                 }
+                if let Some(track) = pick { self.play_selection(track); }
             }
         });
     }
@@ -363,9 +372,12 @@ impl Nigtube {
             // Transport
             let cluster_w = 2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::M;
             let cluster = Rect::from_center_size(Pos2::new(middle.center().x, middle.top() + 22.), Vec2::new(cluster_w, size::PLAY + 4.));
+            // With nothing playing, controls that act on a song or a queue are shown disabled.
+            let has_track = self.snapshot.current.is_some();
+            let has_queue = has_track || !self.queue.tracks.is_empty();
             let mut controls = ui.new_child(egui::UiBuilder::new().id_salt("transport").max_rect(cluster).layout(Layout::left_to_right(Align::Center)));
             controls.spacing_mut().item_spacing.x = space::M;
-            if icons::toggle(&mut controls, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle).clicked() {
+            if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
                 self.queue.toggle_shuffle();
                 #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
             }
@@ -376,25 +388,27 @@ impl Nigtube {
                 } else if let Some(t) = self.featured() { self.play_selection(t); }
             }
             if transport(&mut controls, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
-            if icons::toggle(&mut controls, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off).clicked() {
+            if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
                 self.queue.repeat = self.queue.repeat.next();
                 #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
             }
             let seek_y = middle.bottom() - 9.;
             let time_w = 40.;
-            ui.painter().text(Pos2::new(middle.left() + time_w, seek_y), egui::Align2::RIGHT_CENTER, crate::fmt(self.snapshot.position), font(Type::Caption), color::TEXT_3);
-            ui.painter().text(Pos2::new(middle.right() - time_w, seek_y), egui::Align2::LEFT_CENTER, if self.snapshot.duration > 0. { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), color::TEXT_3);
+            let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
+            ui.painter().text(Pos2::new(middle.left() + time_w, seek_y), egui::Align2::RIGHT_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
+            ui.painter().text(Pos2::new(middle.right() - time_w, seek_y), egui::Align2::LEFT_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
             let seek = Rect::from_min_max(Pos2::new(middle.left() + time_w + space::S, seek_y - 9.), Pos2::new(middle.right() - time_w - space::S, seek_y + 9.));
             let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
             let mut pos = self.snapshot.position as f32;
-            let seek_resp = seek_ui.add_enabled_ui(self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
+            if !has_track { pos = 0.; }
+            let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
             if seek_resp.changed() {
                 #[cfg(feature = "desktop")] native::seek(pos as f64);
             }
             // Actions
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("player-actions").max_rect(right).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = space::XS;
-            if icons::button(&mut actions, if self.full_player { Icon::Collapse } else { Icon::Expand }, if self.full_player { "Return to library" } else { "Full-screen player" }).clicked() {
+            if actions.add_enabled_ui(self.full_player || has_track || self.snapshot.pending.is_some(), |ui| icons::button(ui, if self.full_player { Icon::Collapse } else { Icon::Expand }, if self.full_player { "Return to library" } else { "Full-screen player" })).inner.clicked() {
                 if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); }
             }
             let mut percent = crate::audio::volume_percent(self.snapshot.volume);
@@ -423,10 +437,10 @@ impl Nigtube {
             icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
             actions.add_space(space::S);
             if show_audio && icons::button(&mut actions, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
-            if icons::toggle(&mut actions, Icon::Lyrics, if self.full_lyrics && self.full_player { "Show album artwork" } else { "Full-screen lyrics" }, self.full_player && self.full_lyrics).clicked() {
+            if actions.add_enabled_ui(has_track || self.full_player, |ui| icons::toggle(ui, Icon::Lyrics, if self.full_lyrics && self.full_player { "Show album artwork" } else { "Full-screen lyrics" }, self.full_player && self.full_lyrics)).inner.clicked() {
                 if self.full_player && self.full_lyrics { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
             }
-            if icons::toggle(&mut actions, Icon::Queue, "Queue", self.queue_open).clicked() { self.queue_open = !self.queue_open; }
+            if actions.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
         });
     }
 

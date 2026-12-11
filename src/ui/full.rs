@@ -28,10 +28,16 @@ impl Nigtube {
                     if self.full_lyrics {
                         let more = icons::button(ui, Icon::More, "Lyrics settings");
                         egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| {
-                            ui.set_min_width(260.);
-                            buttons::switch(ui, &mut self.follow, "Follow playback");
-                            ui.add(egui::Slider::new(&mut self.lyrics_offset, -90.0..=90.0).text("Timing offset").suffix(" s").step_by(0.1));
-                            if ui.button("Refresh lyrics").clicked() { self.fetch_lyrics(); ui.close(); }
+                            ui.set_min_width(280.);
+                            buttons::menu_heading(ui, "Lyrics");
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
+                            ui.horizontal(|ui| {
+                                ui.add_space(space::S);
+                                ui.label(text("Timing offset", Type::Label));
+                                ui.add(egui::Slider::new(&mut self.lyrics_offset, -90.0..=90.0).suffix(" s").step_by(0.1));
+                            });
+                            buttons::menu_separator(ui);
+                            if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(); ui.close(); }
                         });
                         if self.follow && ui.input(|i| i.time) < self.lyrics_manual_until && buttons::pill(ui, None, "Resume follow", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
                             self.lyrics_manual_until = 0.;
@@ -63,8 +69,9 @@ impl Nigtube {
         let total = side + gap + info_w;
         let left = area.center().x - total * 0.5;
         let cover = Rect::from_min_size(Pos2::new(left, area.center().y - side * 0.5), Vec2::splat(side));
-        Self::region(ctx, "full-artwork", cover.expand(24.), super::margins::DEFAULT, |ui| {
-            ui.painter().rect_filled(cover.translate(Vec2::new(0., 22.)).shrink(16.), radius::XXL, Color32::from_black_alpha(120));
+        // The region keeps 40 pt around the artwork for its shadow without reaching the info column.
+        Self::region(ctx, "full-artwork", cover.expand(40.), egui::Margin::same(40), |ui| {
+            theme::art_shadow(ui.painter(), cover, radius::XXL, 40.);
             ui.painter().rect_filled(cover, radius::XXL, color::SKELETON);
             self.featured_art(ui, &track, side, radius::XXL);
         });
@@ -101,7 +108,12 @@ impl Nigtube {
             if !current && ui.add_enabled_ui(!self.snapshot.preparing, |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, h)).inner.clicked() {
                 self.play_selection(track.clone());
             }
-            if buttons::pill(ui, Some(Icon::Lyrics), "Lyrics", Kind::Secondary, h).clicked() { self.open_lyrics(ui.ctx()); }
+            // Lyrics already has the Artwork | Lyrics switch above; offer the queue instead.
+            if current {
+                if buttons::pill(ui, Some(Icon::Queue), if self.queue_open { "Hide queue" } else { "Queue" }, Kind::Secondary, h).clicked() { self.queue_open = !self.queue_open; }
+            } else if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Queue), "Add to queue", Kind::Secondary, h).clicked() {
+                self.queue_add(track.clone(), false);
+            }
             if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Download), "Download MP3", Kind::Secondary, h).clicked() { self.download(track.clone()); }
         });
         for error in [self.snapshot.error.clone(), self.snapshot.audio.error.clone()] {
@@ -111,13 +123,10 @@ impl Nigtube {
             }
         }
         // Up next, as a quiet glass card filling the remaining height.
-        let upcoming: Vec<(usize, Track)> = match self.queue.cursor {
-            Some(c) if current => self.queue.tracks.iter().enumerate().skip(c + 1).map(|(i, t)| (i, t.clone())).collect(),
-            _ => Vec::new(),
-        };
+        let start = match self.queue.cursor { Some(c) if current => c + 1, _ => self.queue.tracks.len() };
         let used = ui.cursor().top() - ui.max_rect().top();
         let room = ((height - used - 100.) / 52.).floor().max(0.) as usize;
-        if upcoming.is_empty() || room == 0 { return; }
+        if start >= self.queue.tracks.len() || room == 0 { return; }
         ui.add_space(space::XXL);
         let mut play = None;
         let mut open_queue = false;
@@ -135,8 +144,8 @@ impl Nigtube {
                         if buttons::link(ui, "Open queue").clicked() { open_queue = true; }
                     });
                 });
-                for (index, t) in upcoming.iter().take(room.min(4)) {
-                    if super::shell::compact_row(ui, t, 52., false, ("full-next", *index)).clicked() { play = Some(*index); }
+                for (index, t) in self.queue.tracks.iter().enumerate().skip(start).take(room.min(4)) {
+                    if super::shell::compact_row(ui, t, 52., false, ("full-next", index)).clicked() { play = Some(index); }
                 }
             });
         if open_queue { self.queue_open = true; }
@@ -156,7 +165,7 @@ impl Nigtube {
             let side = (left_width - 48.).min((area.height() - 240.).clamp(140., 352.));
             if let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) {
                 let r = Rect::from_min_size(ui.cursor().min, Vec2::splat(side));
-                ui.painter().rect_filled(r.translate(Vec2::new(0., 14.)).shrink(12.), radius::XL, Color32::from_black_alpha(100));
+                theme::art_shadow(ui.painter(), r, radius::XL, 24.);
                 self.featured_art(ui, &track, side, radius::XL);
                 ui.add_space(space::XL);
                 let (title, _) = lyrics::clean(&track);
@@ -171,8 +180,8 @@ impl Nigtube {
         });
         let words = Rect::from_min_max(Pos2::new(left.right() + 40., area.top()), area.max);
         Self::region(ctx, "immersive-lyrics", words, super::margins::DEFAULT, |ui| {
+            // No leading space: the first line (the "Live lyrics" overline) shares the artwork's top edge.
             egui::ScrollArea::vertical().id_salt(("immersive-lyrics", &self.lyrics_key)).auto_shrink([false, false]).show(ui, |ui| {
-                ui.add_space(space::XL);
                 self.lyrics_content(ui, true);
                 ui.add_space(words.height() * 0.4);
             });

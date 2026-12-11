@@ -18,6 +18,15 @@ trap 'kill $SRV 2>/dev/null; rm -rf "$TMP"' EXIT
 for f in "$ROOT"/tests/fixtures/preview-*.json; do sed "s/__PORT__/$PORT/g" "$f" > "$TMP/$(basename "$f")"; done
 # Hover variant: the pointer rests on the second Home card.
 python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));d["pointer"]=[700,330];json.dump(d,open(sys.argv[2],"w"))' "$TMP/preview-home.json" "$TMP/preview-hover.json"
+# Interaction variants: a fixture may place the pointer and click once to open a menu.
+variant() { # base out json-patch
+  python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));d.update(json.loads(sys.argv[3]));json.dump(d,open(sys.argv[2],"w"))' "$TMP/$1" "$TMP/$2" "$3"
+}
+variant preview-home.json preview-menu-account.json '{"click":[116,812],"pointer":[116,812]}'
+variant preview-home.json preview-menu-card.json '{"click":[570,330],"secondary":true}'
+variant preview-home.json preview-queue-hover.json '{"pointer":[1200,460]}'
+variant preview-home.json preview-audio-select.json '{"click":[600,273]}'
+variant preview-home.json preview-appearance.json '{"click":[1047,38]}' 
 sleep 1
 BIN="$ROOT/target/debug/nigtube"
 FX="$TMP"
@@ -35,10 +44,16 @@ render home-compact preview-home.json 1040x700
 render home-wide preview-home.json 1920x1080
 render home-hover preview-hover.json 1460x960
 render home-loading preview-loading.json 1460x960
+render nothing-playing preview-idle.json 1460x960
 render player preview-home.json 1460x960 --preview-full
 render player-compact preview-home.json 1040x700 --preview-full
 render lyrics preview-home.json 1460x960 --preview-lyrics
 render queue preview-home.json 1460x960 --preview-queue
+render queue-hover preview-queue-hover.json 1460x960 --preview-queue
+render menu-account preview-menu-account.json 1460x960
+render menu-card preview-menu-card.json 1460x960
+render audio-select preview-audio-select.json 1460x960 --preview-audio
+render appearance preview-appearance.json 1460x960
 render search preview-search.json 1460x960
 render search-results preview-search-results.json 1460x960
 render audio preview-home.json 1460x960 --preview-audio

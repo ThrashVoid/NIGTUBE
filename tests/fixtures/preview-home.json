@@ -336,5 +336,43 @@
   "synced": true,
   "title": "Golden Hours",
   "artist": "Lumen Park"
- }
+ },
+ "recent": [
+  {
+   "track": {
+    "id": "fx011",
+    "title": "Slow Summer",
+    "artist": "The Low Parade",
+    "image": "http://127.0.0.1:__PORT__/art/11.png"
+   },
+   "played_at": 1700000000
+  },
+  {
+   "track": {
+    "id": "fx012",
+    "title": "Neon Rivers",
+    "artist": "Saffron Skies",
+    "image": "http://127.0.0.1:__PORT__/art/0.png"
+   },
+   "played_at": 1699999400
+  },
+  {
+   "track": {
+    "id": "fx013",
+    "title": "Neon Summer",
+    "artist": "Echo Valley",
+    "image": "http://127.0.0.1:__PORT__/art/1.png"
+   },
+   "played_at": 1699998800
+  },
+  {
+   "track": {
+    "id": "fx014",
+    "title": "Electric Satellites",
+    "artist": "Mira Okonkwo",
+    "image": "http://127.0.0.1:__PORT__/art/2.png"
+   },
+   "played_at": 1699998200
+  }
+ ]
 }

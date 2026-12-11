@@ -5,7 +5,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
-    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, Queue, Library, Check, Collapse, Folder,
+    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, External, Grip, SignOut,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -44,6 +44,25 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Back => poly(&[(0.62, 0.18), (0.3, 0.5), (0.62, 0.82)]),
         Icon::Forward => poly(&[(0.38, 0.18), (0.7, 0.5), (0.38, 0.82)]),
         Icon::ChevronUp => poly(&[(0.22, 0.62), (0.5, 0.34), (0.78, 0.62)]),
+        Icon::ChevronDown => poly(&[(0.22, 0.38), (0.5, 0.66), (0.78, 0.38)]),
+        Icon::External => {
+            // Arrow leaving a box: opens in the browser or another app.
+            poly(&[(0.44, 0.2), (0.2, 0.2), (0.2, 0.8), (0.8, 0.8), (0.8, 0.56)]);
+            line((0.5, 0.5), (0.84, 0.16));
+            poly(&[(0.58, 0.16), (0.84, 0.16), (0.84, 0.42)]);
+        }
+        Icon::Grip => {
+            for x in [0.36, 0.64] {
+                for y in [0.24, 0.5, 0.76] {
+                    p.circle_filled(at(x, y), r.width() * 0.075, color);
+                }
+            }
+        }
+        Icon::SignOut => {
+            poly(&[(0.5, 0.16), (0.18, 0.16), (0.18, 0.84), (0.5, 0.84)]);
+            line((0.38, 0.5), (0.86, 0.5));
+            poly(&[(0.68, 0.32), (0.86, 0.5), (0.68, 0.68)]);
+        }
         Icon::Refresh => {
             arc(0.5, 0.5, 0.33, -0.9, 4.3);
             poly(&[(0.82, 0.12), (0.8, 0.34), (0.58, 0.32)]);

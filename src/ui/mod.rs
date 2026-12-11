@@ -117,9 +117,29 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
 /// Number of grid columns and card width for a given content width.
 pub(crate) fn grid(width: f32) -> (usize, f32) {
     let gutter = space::GUTTER;
-    let columns = ((width + gutter) / (crate::theme::size::CARD_MIN + gutter)).floor().clamp(2., 8.) as usize;
+    // The minimum card grows with the column so very wide windows get fewer, larger cards
+    // instead of many small ones.
+    let card_min = (width * 0.155).clamp(crate::theme::size::CARD_MIN, 236.);
+    let columns = ((width + gutter) / (card_min + gutter)).floor().clamp(2., 8.) as usize;
     let card = (width - gutter * (columns - 1) as f32) / columns as f32;
     (columns, card)
+}
+
+/// Rows of a fixed-stride list (starting at the cursor) that intersect the visible clip rect.
+/// Callers reserve `start * stride` before and [`rows_after`] after, so the scroll extent is unchanged.
+pub(crate) fn visible_rows(ui: &egui::Ui, count: usize, stride: f32) -> std::ops::Range<usize> {
+    let top = ui.cursor().top();
+    let clip = ui.clip_rect();
+    let first = (((clip.top() - top) / stride).floor().max(0.) as usize).min(count);
+    let last = ((((clip.bottom() - top) / stride).ceil().max(0.) as usize) + 1).clamp(first, count);
+    first..last
+}
+
+/// Space to reserve after the last laid-out row: the skipped rows, minus the trailing item
+/// spacing egui does not count after the final widget. Skip `add_space` when this is zero:
+/// even an empty space would extend the list by that spacing.
+pub(crate) fn rows_after(count: usize, end: usize, stride: f32, gap: f32) -> f32 {
+    if end < count { (count - end) as f32 * stride - gap } else { 0. }
 }
 
 /// Small leading icon in a circle; used by empty states and dialogs.
@@ -138,9 +158,43 @@ pub(crate) fn divider(ui: &mut egui::Ui) {
 
 #[cfg(test)]
 mod tests {
+    use eframe::egui;
+    #[test]
+    fn visible_rows_cover_the_viewport_and_keep_the_scroll_extent() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(800., 600.));
+        let mut extents = Vec::new();
+        for offset in [0_f32, 130., 2000., 5100.] {
+            let mut seen = 0..0;
+            let mut height = 0.;
+            for _ in 0..2 {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let out = egui::ScrollArea::vertical().vertical_scroll_offset(offset).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 8.;
+                            let stride = 58.;
+                            let rows = super::visible_rows(ui, 100, stride);
+                            ui.add_space(rows.start as f32 * stride);
+                            for _ in rows.clone() { ui.allocate_exact_size(egui::Vec2::new(100., 50.), egui::Sense::hover()); }
+                            seen = rows.clone();
+                            let after = super::rows_after(100, rows.end, stride, 8.);
+                            if after > 0. { ui.add_space(after); }
+                        });
+                        height = out.content_size.y;
+                    });
+                });
+            }
+            let first_visible = (offset / 58.).floor() as usize;
+            assert!(seen.start <= first_visible.min(99) && seen.end >= (((offset + 500.) / 58.) as usize).min(100), "{offset}: {seen:?}");
+            assert!(seen.len() <= 14, "only the visible rows are laid out: {seen:?}");
+            extents.push(height);
+        }
+        assert!(extents.windows(2).all(|w| (w[0] - w[1]).abs() < 0.5), "scroll extent must not depend on the offset: {extents:?}");
+        assert!((extents[0] - (100. * 58. - 8.)).abs() < 0.5, "rows keep their full height: {extents:?}");
+    }
     #[test]
     fn grid_fills_width_with_comfortable_cards() {
-        for width in [700., 834., 1292.] {
+        for width in [700., 834., 1292., 1800.] {
             let (columns, card) = super::grid(width);
             let used = card * columns as f32 + super::space::GUTTER * (columns - 1) as f32;
             assert!((used - width).abs() < 0.5);

@@ -179,7 +179,8 @@ pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
-/// On/off switch with a trailing label.
+/// On/off switch with a trailing label. The off track is hollow and the on track is filled
+/// with the accent, so the state stays readable even while the switch is disabled.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT);
     let track = Vec2::new(34., 20.);
@@ -192,17 +193,149 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let t = ui.ctx().animate_bool_with_time(response.id.with("switch"), *on, ui.style().animation_time * 1.2);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
     let tr = Rect::from_min_size(Pos2::new(r.left(), r.center().y - track.y * 0.5), track);
-    let off = Color32::from_white_alpha((34. + 14. * hover) as u8);
-    let on_c = crate::theme::accent(ui.ctx());
-    let fill = icons::lerp(off, on_c, t);
-    ui.painter().rect_filled(tr, track.y * 0.5, if enabled { fill } else { fill.gamma_multiply(0.4) });
+    let accent = crate::theme::accent(ui.ctx());
+    let dim = if enabled { 1. } else { 0.7 };
+    let off_fill = Color32::from_white_alpha((10. + 10. * hover) as u8);
+    let fill = icons::lerp(off_fill, accent, t).gamma_multiply(dim);
+    ui.painter().rect_filled(tr, track.y * 0.5, fill);
+    // Off: an outlined track, so "off" never reads as a dim "on".
+    ui.painter().rect_stroke(tr, track.y * 0.5, Stroke::new(1.5_f32, Color32::from_white_alpha((60. * (1. - t) * dim) as u8)), egui::StrokeKind::Inside);
     let knob = Pos2::new(tr.left() + 10. + t * (track.x - 20.), tr.center().y);
-    ui.painter().circle_filled(knob + Vec2::new(0., 1.), 8., Color32::from_black_alpha(60));
-    ui.painter().circle_filled(knob, 8., if enabled { Color32::WHITE } else { Color32::from_gray(140) });
+    let radius_k = 6. + 1.5 * t;
+    // A dark knob on a very light (greyscale artwork) accent keeps contrast.
+    let light_accent = accent.r().min(accent.g()).min(accent.b()) > 200;
+    let knob_on = if light_accent { color::ON_PRIMARY } else { Color32::WHITE };
+    let knob_c = icons::lerp(Color32::from_gray(200), knob_on, t).gamma_multiply(if enabled { 1. } else { 0.8 });
+    if t > 0.5 { ui.painter().circle_filled(knob + Vec2::new(0., 1.), radius_k, Color32::from_black_alpha((60. * dim) as u8)); }
+    ui.painter().circle_filled(knob, radius_k, knob_c);
     focus_ring(ui, &response, tr, track.y * 0.5);
     ui.painter().galley(Pos2::new(tr.right() + space::S + 2., r.center().y - galley.size().y * 0.5), galley, if enabled { color::TEXT } else { color::TEXT_DISABLED });
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// Trailing mark on a menu row.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Accessory {
+    #[default]
+    None,
+    /// Opens a browser or another app.
+    External,
+    /// The current choice in a select menu.
+    Selected,
+}
+
+/// Height of one row in every popup, context menu and select menu.
+pub const MENU_ROW: f32 = 34.;
+
+/// Menu rows sit 2 pt apart, so their hover fills read as one list.
+fn compact_menu(ui: &mut egui::Ui) {
+    ui.spacing_mut().item_spacing.y = 2.;
+}
+
+/// A row in a popup or context menu: optional leading icon, label and trailing accessory.
+/// Rows fill the menu width; every menu in the app is built from these so they share one style.
+pub fn menu_item(ui: &mut egui::Ui, icon: Option<Icon>, label: &str) -> egui::Response {
+    menu_row(ui, icon, label, Accessory::None, false)
+}
+
+pub fn menu_row(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, accessory: Accessory, danger: bool) -> egui::Response {
+    compact_menu(ui);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT);
+    let lead = if icon.is_some() { 36. } else { 12. };
+    let trail = if accessory == Accessory::None { 12. } else { 36. };
+    let desired = Vec2::new(lead + galley.size().x + trail, MENU_ROW);
+    let response = ui.allocate_response(desired, egui::Sense::click());
+    let r = response.rect;
+    let (enabled, hover, _) = states(ui, &response);
+    if hover > 0.01 || response.has_focus() {
+        ui.painter().rect_filled(r, radius::S, Color32::from_white_alpha((12. + 6. * hover) as u8).gamma_multiply(hover.max(0.6)));
+    }
+    let fg = if !enabled { color::TEXT_DISABLED } else if danger { color::DANGER } else { color::TEXT };
+    let icon_fg = if !enabled { color::TEXT_DISABLED } else if danger { color::DANGER } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
+    if let Some(icon) = icon {
+        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 18., r.center().y), Vec2::splat(size::ICON_S)), icon, icon_fg);
+    }
+    let max_w = r.width() - lead - trail;
+    crate::theme::paint_line(ui.painter(), Pos2::new(r.left() + lead, r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Body), fg, max_w);
+    match accessory {
+        Accessory::External => icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(13.)), Icon::External, color::TEXT_3),
+        Accessory::Selected => icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(14.)), Icon::Check, crate::theme::accent(ui.ctx())),
+        Accessory::None => {}
+    }
+    focus_ring(ui, &response, r, radius::S);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// A caption heading inside a menu ("Account connected").
+pub fn menu_heading(ui: &mut egui::Ui, label: &str) {
+    compact_menu(ui);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3);
+    let response = ui.allocate_response(Vec2::new(galley.size().x + 24., 26.), egui::Sense::hover());
+    ui.painter().galley(Pos2::new(response.rect.left() + 12., response.rect.center().y + 1. - galley.size().y * 0.5), galley, color::TEXT_3);
+}
+
+/// Thin separator between groups of menu rows.
+pub fn menu_separator(ui: &mut egui::Ui) {
+    compact_menu(ui);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(1., 9.), egui::Sense::hover());
+    let x = ui.max_rect().x_range();
+    ui.painter().hline(egui::Rangef::new(x.min + 4., x.max - 4.), r.center().y, Stroke::new(1_f32, color::STROKE));
+}
+
+/// Dropdown field with a chevron; opens a menu built from [`select_option`] rows.
+pub fn select(ui: &mut egui::Ui, width: f32, selected: &str, label: &str, add_options: impl FnOnce(&mut egui::Ui)) -> egui::Response {
+    let (r, response) = ui.allocate_exact_size(Vec2::new(width, size::HIT_L - 2.), egui::Sense::click());
+    let popup_id = egui::Popup::default_response_id(&response);
+    let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
+    let (enabled, hover, _) = states(ui, &response);
+    let fill = Color32::from_black_alpha(60).blend(Color32::from_white_alpha((8. + 10. * hover) as u8));
+    ui.painter().rect_filled(r, radius::M, fill);
+    let stroke = if open { color::STROKE_STRONG.gamma_multiply(1.6) } else { icons::lerp(color::STROKE_STRONG, color::STROKE_STRONG.gamma_multiply(1.6), hover) };
+    ui.painter().rect_stroke(r, radius::M, Stroke::new(1_f32, stroke), egui::StrokeKind::Inside);
+    let fg = if enabled { color::TEXT } else { color::TEXT_DISABLED };
+    crate::theme::paint_line(ui.painter(), Pos2::new(r.left() + space::M, r.center().y), egui::Align2::LEFT_CENTER, selected, font(Type::Body), fg, r.width() - space::M - 36.);
+    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(14.)), if open { Icon::ChevronUp } else { Icon::ChevronDown }, if enabled { color::TEXT_2 } else { color::TEXT_DISABLED });
+    focus_ring(ui, &response, r, radius::M);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, enabled, label));
+    let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
+    egui::Popup::menu(&response).width(width).gap(space::XS).align(egui::RectAlign::BOTTOM_START).show(|ui| {
+        ui.set_min_width(width - 12.);
+        egui::ScrollArea::vertical().max_height(280.).show(ui, add_options);
+    });
+    response
+}
+
+/// One choice inside a [`select`] menu. Closes the menu when clicked.
+pub fn select_option(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    let response = menu_row(ui, None, label, if selected { Accessory::Selected } else { Accessory::None }, false);
+    if response.clicked() { ui.close(); }
+    response
+}
+
+/// Disclosure row ("Advanced …"): a rotating chevron and label that reveals `add_body`.
+pub fn disclosure(ui: &mut egui::Ui, id: egui::Id, label: &str, add_body: impl FnOnce(&mut egui::Ui)) {
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let openness = state.openness(ui.ctx());
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT);
+    let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28. + space::M, size::HIT), egui::Sense::click());
+    let (_, hover, _) = states(ui, &response);
+    if hover > 0.01 { ui.painter().rect_filled(r.expand2(Vec2::new(4., 0.)), radius::S, Color32::from_white_alpha((10. * hover) as u8)); }
+    // Chevron pointing right, turning down as the body opens.
+    let c = Pos2::new(r.left() + 12., r.center().y);
+    let angle = openness * std::f32::consts::FRAC_PI_2;
+    let rot = egui::emath::Rot2::from_angle(angle);
+    let pts: Vec<Pos2> = [Vec2::new(-2.5, -5.), Vec2::new(2.5, 0.), Vec2::new(-2.5, 5.)].iter().map(|v| c + rot * *v).collect();
+    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6_f32, icons::lerp(color::TEXT_2, color::TEXT, hover))));
+    ui.painter().galley(Pos2::new(r.left() + 28., r.center().y - galley.size().y * 0.5), galley, color::TEXT);
+    focus_ring(ui, &response, r, radius::S);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, state.is_open(), label));
+    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { state.toggle(ui); }
+    state.show_body_unindented(ui, |ui| {
+        ui.add_space(space::XS);
+        add_body(ui);
+    });
 }
 
 /// Labelled horizontal effect slider: label, bar and formatted value on one row.
