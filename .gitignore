@@ -3,3 +3,4 @@
 /oauth-client.json
 .env*
 !.env.example
+/dist/
