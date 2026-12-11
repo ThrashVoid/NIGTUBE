@@ -7,6 +7,7 @@ mod icons;
 mod lyrics;
 mod model;
 mod music;
+mod oauth_config;
 #[cfg(feature = "desktop")]
 mod native;
 #[cfg(feature="desktop")]
@@ -337,6 +338,7 @@ impl Nigtube {
         }
     }
     fn login(&mut self) {
+        if !google_sign_in_available() { self.error=GOOGLE_UNAVAILABLE.into(); return; }
         self.busy=true;
         #[cfg(feature="desktop")]{let tx=self.tx.clone();std::thread::spawn(move||{let _=tx.send(Message::Login(native::login()));});}
         #[cfg(not(feature="desktop"))]{self.busy=false;self.error="Use the Windows app to sign in.".into();}
@@ -924,4 +926,10 @@ fn fmt(seconds: f64) -> String {
         seconds.max(0.) as u64 / 60,
         seconds.max(0.) as u64 % 60
     )
+}
+
+pub(crate) const GOOGLE_UNAVAILABLE: &str = "Google sign-in isn't configured in this build. Use Connect your library to sign in with your YouTube Music browser session.";
+pub(crate) fn google_sign_in_available() -> bool {
+    #[cfg(feature = "desktop")] { native::google_sign_in_available() }
+    #[cfg(not(feature = "desktop"))] { false }
 }

@@ -111,21 +111,21 @@ fn http() -> Result<reqwest::blocking::Client> {
         .map_err(|e| e.to_string())?;
     Ok(CLIENT.get_or_init(|| client).clone())
 }
-fn client() -> Value {
-    serde_json::from_str(include_str!("../oauth-client.json")).expect("desktop OAuth config")
+#[cfg(google_oauth)]
+const OAUTH_CLIENT: &str = include_str!(concat!(env!("OUT_DIR"), "/oauth-client.json"));
+#[cfg(not(google_oauth))]
+const OAUTH_CLIENT: &str = "";
+/// True when this build embeds a plausible Desktop OAuth client.
+pub fn google_sign_in_available() -> bool {
+    crate::oauth_config::plausible(OAUTH_CLIENT).is_some()
+}
+fn client() -> Result<(String, String)> {
+    crate::oauth_config::plausible(OAUTH_CLIENT)
+        .ok_or_else(|| crate::GOOGLE_UNAVAILABLE.to_string())
 }
 fn exchange(fields: &[(&str, String)]) -> Result<Value> {
-    let config = client();
-    let mut form = vec![
-        (
-            "client_id",
-            config["client_id"].as_str().unwrap().to_string(),
-        ),
-        (
-            "client_secret",
-            config["client_secret"].as_str().unwrap().to_string(),
-        ),
-    ];
+    let (client_id, client_secret) = client()?;
+    let mut form = vec![("client_id", client_id), ("client_secret", client_secret)];
     form.extend_from_slice(fields);
     let response = http()?
         .post("https://oauth2.googleapis.com/token")
@@ -168,18 +168,9 @@ pub(crate) fn access_token() -> Result<String> {
         .to_string())
 }
 pub fn login() -> Result<()> {
-    let music = tokens()
-        .ok()
-        .and_then(|v| {
-            v["scope"].as_str().map(|s| {
-                s.split_whitespace()
-                    .any(|s| s == "https://www.googleapis.com/auth/youtube")
-            })
-        })
-        .unwrap_or(false);
-    login_with_scope(music)
+    login_with_scope()
 }
-fn login_with_scope(music: bool) -> Result<()> {
+fn login_with_scope() -> Result<()> {
     let server = tiny_http::Server::http("127.0.0.1:0").map_err(|e| e.to_string())?;
     let address = server.server_addr().to_string();
     let redirect = format!("http://{address}/callback");
@@ -189,20 +180,13 @@ fn login_with_scope(music: bool) -> Result<()> {
     rand::thread_rng().fill_bytes(&mut random);
     let state = URL_SAFE_NO_PAD.encode(random);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-    let config = client();
+    let (client_id, _) = client()?;
     let mut url = reqwest::Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
     url.query_pairs_mut().extend_pairs([
-        ("client_id", config["client_id"].as_str().unwrap()),
+        ("client_id", client_id.as_str()),
         ("redirect_uri", &redirect),
         ("response_type", "code"),
-        (
-            "scope",
-            if music {
-                "https://www.googleapis.com/auth/youtube"
-            } else {
-                "https://www.googleapis.com/auth/youtube.readonly"
-            },
-        ),
+        ("scope", "https://www.googleapis.com/auth/youtube.readonly"),
         ("access_type", "offline"),
         ("prompt", "select_account consent"),
         ("state", &state),

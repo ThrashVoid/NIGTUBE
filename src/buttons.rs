@@ -316,7 +316,12 @@ pub fn select_option(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Re
 
 /// Disclosure row ("Advanced …"): a rotating chevron and label that reveals `add_body`.
 pub fn disclosure(ui: &mut egui::Ui, id: egui::Id, label: &str, add_body: impl FnOnce(&mut egui::Ui)) {
-    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    disclosure_with_default(ui, id, label, false, add_body)
+}
+
+/// A disclosure that starts expanded when `default_open` is true.
+pub fn disclosure_with_default(ui: &mut egui::Ui, id: egui::Id, label: &str, default_open: bool, add_body: impl FnOnce(&mut egui::Ui)) {
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
     let openness = state.openness(ui.ctx());
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT);
     let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28. + space::M, size::HIT), egui::Sense::click());

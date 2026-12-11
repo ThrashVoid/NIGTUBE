@@ -191,7 +191,7 @@ impl Nigtube {
                         self.music_consent = true;
                         self.browser_focus = true;
                     }
-                    if !self.snapshot.connected && buttons::pill(ui, None, "Sign in with Google", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
+                    if !self.snapshot.connected && crate::google_sign_in_available() && buttons::pill(ui, None, "Sign in with Google", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
                         self.login();
                     }
                 });

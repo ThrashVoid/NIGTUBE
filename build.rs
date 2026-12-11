@@ -1,6 +1,23 @@
 #[path = "src/brand_pixels.rs"]
 mod brand_pixels;
+#[path = "src/oauth_config.rs"]
+mod oauth_config;
+fn embed_oauth_client() {
+    println!("cargo:rerun-if-changed=oauth-client.json");
+    println!("cargo:rustc-check-cfg=cfg(google_oauth)");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let found = std::fs::read_to_string("oauth-client.json").ok().and_then(|text| oauth_config::plausible(&text));
+    match found {
+        Some((id, secret)) => {
+            let canonical = format!("{{\"client_id\":{},\"client_secret\":{}}}", serde_json::json!(id), serde_json::json!(secret));
+            std::fs::write(out.join("oauth-client.json"), canonical).unwrap();
+            println!("cargo:rustc-cfg=google_oauth");
+        }
+        None => println!("cargo:warning=oauth-client.json is missing or not a real Desktop OAuth client: Google sign-in is disabled in this build"),
+    }
+}
 fn main() {
+    embed_oauth_client();
     println!("cargo:rerun-if-changed=src/brand_pixels.rs");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") { return; }

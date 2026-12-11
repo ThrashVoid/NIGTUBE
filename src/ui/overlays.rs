@@ -440,10 +440,12 @@ impl Nigtube {
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(500.);
             dialog_title(ui, "Connect your music library", "Sign in securely in your browser", &mut open);
-            ui.add(egui::Label::new(text("NIGTUBE remembers your Google connection for search and your YouTube playlists.", Type::Body)).wrap());
+            let google = crate::google_sign_in_available();
+            let intro = if google { "NIGTUBE remembers your Google connection for search and your YouTube playlists." } else { "Google sign-in isn't configured in this build. Connect your YouTube Music browser session below to load Home, search and playlists." };
+            ui.add(egui::Label::new(text(intro, Type::Body)).wrap());
             ui.add_space(space::L);
             ui.horizontal(|ui| {
-                if ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Continue with Google ↗", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.music_consent = false; self.login(); }
+                if google && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Continue with Google ↗", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.music_consent = false; self.login(); }
                 #[cfg(feature = "desktop")]
                 if crate::music::has_browser_session() && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Use saved Music connection", Kind::Secondary, Vec2::new(0., size::HIT_L))).inner.clicked() {
                     self.busy = true;
@@ -457,12 +459,12 @@ impl Nigtube {
                 ui.add_space(space::XS);
                 ui.label(text("A Music connection is already saved on this PC.", Type::Caption));
             }
-            ui.add_space(space::XL);
+            ui.add_space(if google { space::XL } else { space::S });
             ui.label(text("Personal Music recommendations", Type::Subhead));
             ui.add_space(space::XS);
-            ui.add(egui::Label::new(text("Google sign-in alone does not connect Music Home. Your saved Music connection is reused automatically while it is valid. The advanced setup below is only needed to add or reconnect it.", Type::Label)).wrap());
+            if google { ui.add(egui::Label::new(text("Google sign-in alone does not connect Music Home. Your saved Music connection is reused automatically while it is valid. The advanced setup below is only needed to add or reconnect it.", Type::Label)).wrap()); }
             ui.add_space(space::S);
-            buttons::disclosure(ui, egui::Id::new("advanced-music"), "Advanced Music connection", |ui| {
+            buttons::disclosure_with_default(ui, egui::Id::new("advanced-music"), "Advanced Music connection", !google, |ui| {
                 if buttons::link(ui, "Open YouTube Music ↗").clicked() { let _ = webbrowser_open("https://music.youtube.com/"); }
                 ui.label("1. Sign in to the right account at music.youtube.com.\n2. Press F12, open Network, filter for browse, then reload Home.\n3. Select a browse request: right-click → Copy → Copy as cURL (bash).\n4. Paste the headers below. Don't send them in chat.");
                 ui.add_space(space::S);

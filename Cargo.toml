@@ -3,6 +3,9 @@ name = "nigtube"
 version = "4.0.0"
 edition = "2021"
 
+[build-dependencies]
+serde_json = "1"
+
 [features]
 default = ["desktop"]
 desktop = [ "dep:reqwest", "dep:dirs", "dep:keyring", "dep:webbrowser", "dep:tiny_http", "dep:sha2", "dep:base64", "dep:rand", "dep:rodio", "dep:sha1", "dep:shlex", "dep:stream-download", "dep:tokio", "dep:souvlaki", "dep:raw-window-handle", "dep:windows", "dep:symphonia", "dep:wry"]
