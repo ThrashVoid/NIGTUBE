@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Usage: scripts/render-previews.sh <outdir> [name ...]
+# Renders the app's own OpenGL frame from JSON fixtures (no desktop capture, no audio).
+# With names, only those previews are rendered (e.g. `home player`).
+set -euo pipefail
+[ $# -ge 1 ] || { echo "usage: $0 <outdir> [name ...]" >&2; exit 2; }
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="$(mkdir -p "$1" && cd "$1" && pwd)"; shift
+ONLY=" $* "
+cd "$ROOT"
+cargo build
+# Artwork: serve tests/fixtures/art over localhost (the app only loads http(s) images).
+PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])')
+(cd "$ROOT/tests/fixtures" && exec python3 -m http.server "$PORT" --bind 127.0.0.1 >/dev/null 2>&1) &
+SRV=$!
+TMP="$(mktemp -d)"
+trap 'kill $SRV 2>/dev/null; rm -rf "$TMP"' EXIT
+for f in "$ROOT"/tests/fixtures/preview-*.json; do sed "s/__PORT__/$PORT/g" "$f" > "$TMP/$(basename "$f")"; done
+# Hover variant: the pointer rests on the second Home card.
+python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));d["pointer"]=[700,330];json.dump(d,open(sys.argv[2],"w"))' "$TMP/preview-home.json" "$TMP/preview-hover.json"
+sleep 1
+BIN="$ROOT/target/debug/nigtube"
+FX="$TMP"
+render() { # name fixture size [extra flags]
+  local name=$1 fixture=$2 size=$3; shift 3
+  [ "$ONLY" = "  " ] || [[ "$ONLY" == *" $name "* ]] || return 0
+  rm -f "$OUT/$name.png"
+  LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 2000x1200x24" "$BIN" \
+    --render-preview "$OUT/$name.png" --preview-size "$size" \
+    --preview-fixture "$FX/$fixture" "$@" >/dev/null 2>&1 || true
+  [ -s "$OUT/$name.png" ] && echo "wrote $OUT/$name.png" || { echo "FAILED $name" >&2; return 1; }
+}
+render home preview-home.json 1460x960
+render home-compact preview-home.json 1040x700
+render home-wide preview-home.json 1920x1080
+render home-hover preview-hover.json 1460x960
+render home-loading preview-loading.json 1460x960
+render player preview-home.json 1460x960 --preview-full
+render player-compact preview-home.json 1040x700 --preview-full
+render lyrics preview-home.json 1460x960 --preview-lyrics
+render queue preview-home.json 1460x960 --preview-queue
+render search preview-search.json 1460x960
+render search-results preview-search-results.json 1460x960
+render audio preview-home.json 1460x960 --preview-audio
+render collection preview-collection.json 1460x960
+render downloads preview-downloads.json 1460x960
+render home-disconnected preview-disconnected.json 1460x960
+render connect preview-disconnected.json 1460x960 --connect-music

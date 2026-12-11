@@ -1,0 +1,551 @@
+//! App chrome: window layout, floating toolbar, sidebar, now-playing rail and the player bar.
+use crate::buttons::{self, Kind};
+use crate::icons::{self, Icon};
+use crate::model::Track;
+use crate::theme::{self, color, font, radius, size, space, text, Type};
+use crate::{lyrics, presentation, queue, Nigtube};
+#[cfg(all(windows, feature = "desktop"))]
+use crate::embedded;
+#[cfg(feature = "desktop")]
+use crate::native;
+use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
+
+/// Window regions for the library layout.
+#[derive(Clone, Copy, Debug)]
+pub struct Shell {
+    pub sidebar: Rect,
+    pub main: Rect,
+    pub rail: Rect,
+    pub toolbar: Rect,
+    pub player: Rect,
+}
+
+/// Space reserved under the content for the floating player bar (bar + margins).
+pub const PLAYER_ZONE: f32 = size::PLAYER + 14. + 10.;
+
+pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
+    let w = screen.width();
+    let side = (w * 0.16).clamp(212., 248.);
+    let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
+    let top_h = screen.height() - PLAYER_ZONE;
+    let sidebar = Rect::from_min_size(screen.min, Vec2::new(side, top_h));
+    let rail = Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top()), Pos2::new(screen.right(), screen.top() + top_h));
+    let toolbar = Rect::from_min_max(Pos2::new(sidebar.right() + 22., screen.top() + 12.), Pos2::new(rail.left() - 30., screen.top() + 12. + size::TOOLBAR));
+    let main = Rect::from_min_max(Pos2::new(sidebar.right(), toolbar.bottom() + 4.), Pos2::new(rail.left(), screen.top() + top_h));
+    let player = Rect::from_min_size(Pos2::new(screen.left() + 14., screen.bottom() - 14. - size::PLAYER), Vec2::new(w - 28., size::PLAYER));
+    Shell { sidebar, main, rail, toolbar, player }
+}
+
+/// Song column, centred transport column and action column of the player bar.
+pub fn player_layout(bounds: Rect) -> [Rect; 3] {
+    let side = (bounds.width() * 0.25).clamp(238., 310.);
+    let right_width = (bounds.width() * 0.27).clamp(250., 330.);
+    let center_width = (bounds.width() - 2. * side.max(right_width) - 32.).min(620.);
+    let middle = Rect::from_center_size(bounds.center(), Vec2::new(center_width, bounds.height()));
+    [Rect::from_min_max(bounds.min, Pos2::new(bounds.left() + side, bounds.bottom())), middle, Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max)]
+}
+
+impl Nigtube {
+    pub(crate) fn open_full_player(&mut self, ctx: &egui::Context) {
+        self.full_lyrics = false;
+        self.full_player = true;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+    }
+    pub(crate) fn close_full_player(&mut self, ctx: &egui::Context) {
+        self.full_player = false;
+        self.full_lyrics = false;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+    }
+
+    pub(crate) fn toolbar(&mut self, ctx: &egui::Context, rect: Rect) {
+        let search_id = egui::Id::new("music-search");
+        let mut submit = false;
+        let mut search_bounds = None;
+        if ctx.memory(|m| m.has_focus(search_id)) {
+            if self.suggestions.open {
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) { self.suggestions.step(false); }
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp)) { self.suggestions.step(true); }
+                if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.suggestions.open = false; }
+            }
+            if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+                if self.suggestions.open { if let Some(value) = self.suggestions.chosen() { self.query = value; } }
+                submit = true;
+            }
+        }
+        Self::region(ctx, "toolbar", rect, |ui| {
+            ui.spacing_mut().item_spacing.x = space::XS;
+            ui.horizontal_centered(|ui| {
+                if ui.add_enabled_ui(!self.nav_back.is_empty(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() {
+                    if let Some(page) = self.nav_back.pop() {
+                        self.nav_forward.push(self.page.clone());
+                        self.page = page.clone();
+                        self.observed_page = page;
+                    }
+                }
+                if ui.add_enabled_ui(!self.nav_forward.is_empty(), |ui| icons::button(ui, Icon::Forward, "Forward")).inner.clicked() {
+                    if let Some(page) = self.nav_forward.pop() {
+                        self.nav_back.push(self.page.clone());
+                        self.page = page.clone();
+                        self.observed_page = page;
+                    }
+                }
+                ui.add_space(space::M);
+                // The right cluster is three icon buttons; search takes the remaining width up to a comfortable measure.
+                let right_cluster = 3. * size::HIT + 2. * space::XS + space::L;
+                let search_width = (ui.available_width() - right_cluster).clamp(160., 560.);
+                let (field, field_response) = ui.allocate_exact_size(Vec2::new(search_width, size::HIT_L), egui::Sense::click());
+                let focused = ctx.memory(|m| m.has_focus(search_id));
+                let hover = ui.ctx().animate_bool_with_time(field_response.id.with("hover"), field_response.hovered() || focused, ui.style().animation_time);
+                ui.painter().rect_filled(field, field.height() * 0.5, Color32::from_black_alpha((70. + 40. * hover) as u8));
+                ui.painter().rect_stroke(field, field.height() * 0.5, egui::Stroke::new(1_f32, if focused { color::STROKE_STRONG.gamma_multiply(1.6) } else { icons::lerp(color::STROKE, color::STROKE_STRONG, hover) }), egui::StrokeKind::Inside);
+                icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 20., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
+                let show_hint = !focused && self.query.is_empty();
+                let input_rect = Rect::from_min_max(Pos2::new(field.left() + 38., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 64. } else { 14. }, field.center().y + 11.));
+                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new("Search songs, artists, albums").color(color::TEXT_3)));
+                if show_hint {
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 60., field.top()), Pos2::new(field.right() - 10., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
+                    buttons::keycap(&mut child, "Ctrl K");
+                }
+                if field_response.clicked() { input.request_focus(); }
+                search_bounds = Some(field);
+                let focus_requested = self.search_focus;
+                if focus_requested { input.request_focus(); self.search_focus = false; }
+                if input.changed() || input.gained_focus() || focus_requested {
+                    let local = self.suggestion_terms();
+                    self.suggestions.edit(&self.query, local, std::time::Instant::now());
+                }
+                if input.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
+                if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if icons::button(ui, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
+                    if icons::toggle(ui, Icon::Appearance, "Appearance", self.settings).clicked() { self.settings = !self.settings; }
+                    if ui.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
+                });
+            });
+        });
+        if submit { self.search(false); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
+        if let Some(bounds) = search_bounds { self.suggestions_popup(ctx, bounds); }
+        #[cfg(feature = "desktop")]
+        if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.snapshot.connected && self.preview_path.is_none()) {
+            let tx = self.tx.clone();
+            let ctx = ctx.clone();
+            std::thread::spawn(move || {
+                let result = crate::music::suggestions(&query);
+                let _ = tx.send(crate::Message::Suggestions(generation, result));
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect) {
+        Self::region(ctx, "sidebar", rect, |ui| {
+            // Brand, vertically aligned with the toolbar.
+            let (brand, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::TOOLBAR), egui::Sense::hover());
+            let logo = Rect::from_center_size(Pos2::new(brand.left() + 4. + 13., brand.center().y), Vec2::splat(26.));
+            egui::Image::new(&self.logo).paint_at(ui, logo);
+            let mut job = egui::text::LayoutJob::default();
+            job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT, extra_letter_spacing: 2.2, ..Default::default() });
+            let galley = ui.painter().layout_job(job);
+            ui.painter().galley(Pos2::new(logo.right() + space::M, brand.center().y - galley.size().y * 0.5), galley, color::TEXT);
+            ui.add_space(space::XL);
+            section_label(ui, "Browse");
+            for (id, label) in [("home", "Home"), ("search", "Search"), ("library", "Playlists")] {
+                self.nav_item(ui, id, label, rect);
+            }
+            ui.add_space(space::XL);
+            section_label(ui, "Your library");
+            for (id, label) in [("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects")] {
+                self.nav_item(ui, id, label, rect);
+            }
+            let card_h = 56.;
+            ui.add_space((ui.available_height() - card_h - space::S).max(space::L));
+            self.account_card(ui, card_h);
+        });
+    }
+
+    fn account_card(&mut self, ui: &mut egui::Ui, height: f32) {
+        let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
+        buttons::surface(ui, r, &response, false, radius::L);
+        ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        let connected = self.snapshot.connected;
+        let name = if connected && !self.home_profile.is_empty() { self.home_profile.clone() } else if connected { "Your account".into() } else { "Sign in".into() };
+        let centre = Pos2::new(r.left() + 12. + 16., r.center().y);
+        if connected {
+            buttons::avatar(ui.painter(), centre, 32., &name, theme::accent(ui.ctx()));
+        } else {
+            ui.painter().circle_filled(centre, 16., Color32::from_white_alpha(14));
+            icons::paint(ui.painter(), Rect::from_center_size(centre, Vec2::splat(16.)), Icon::Music, color::TEXT_2);
+        }
+        let text_x = centre.x + 16. + space::M;
+        let max_w = r.right() - 36. - text_x;
+        theme::paint_line(ui.painter(), Pos2::new(text_x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &name, font(Type::BodyStrong), color::TEXT, max_w);
+        let status = if !connected { "Connect your music" } else if self.home_error.is_empty() { "YouTube Music" } else { "Needs reconnecting" };
+        theme::paint_line(ui.painter(), Pos2::new(text_x, r.center().y + 2.), egui::Align2::LEFT_TOP, status, font(Type::Caption), if !self.home_error.is_empty() && connected { color::DANGER } else { color::TEXT_3 }, max_w);
+        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 20., r.center().y), Vec2::splat(14.)), Icon::ChevronUp, color::TEXT_3);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Account"));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).gap(space::S).width(r.width()).show(|ui| {
+            self.account_menu_contents(ui);
+        });
+    }
+
+    pub(crate) fn account_menu_contents(&mut self, ui: &mut egui::Ui) {
+        ui.add_space(space::XS);
+        ui.label(text(if self.snapshot.connected { "Account connected" } else { "Bring your music along" }, Type::Caption));
+        ui.add_space(space::XS);
+        if ui.button(if self.snapshot.connected { "Switch account ↗" } else { "Sign in with Google ↗" }).clicked() {
+            ui.close();
+            self.login();
+        }
+        if self.snapshot.connected && ui.button("Connect your library…").clicked() {
+            ui.close();
+            self.music_consent = true;
+            self.browser_focus = true;
+        }
+        if self.snapshot.connected && ui.button("Disconnect").clicked() {
+            ui.close();
+            #[cfg(feature = "desktop")]
+            {
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let _ = tx.send(crate::Message::Login(native::disconnect()));
+                });
+            }
+        }
+    }
+
+    pub(crate) fn nav_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, _rect: Rect) {
+        let selected = self.page == id;
+        let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::NAV_ROW), egui::Sense::click());
+        buttons::surface(ui, r, &response, selected, radius::M);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("nav-hover"), response.hovered(), ui.style().animation_time);
+        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
+        if selected {
+            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.left() + 1.5, r.center().y), Vec2::new(3., 16.)), 1.5, theme::accent(ui.ctx()));
+        }
+        icons::paint(ui.painter(), Rect::from_center_size(r.left_center() + Vec2::new(22., 0.), Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
+        ui.painter().text(r.left_center() + Vec2::new(44., 0.), egui::Align2::LEFT_CENTER, label, font(if selected { Type::BodyStrong } else { Type::Body }), fg);
+        if id == "downloads" {
+            let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
+            if active > 0 {
+                let badge = Rect::from_center_size(Pos2::new(r.right() - 20., r.center().y), Vec2::new(22., 18.));
+                ui.painter().rect_filled(badge, 9., theme::accent(ui.ctx()).gamma_multiply(0.9));
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), egui::FontId::new(11., theme::strong()), color::ON_PRIMARY);
+            }
+        }
+        if id == "audio" {
+            icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(12.)), Icon::Forward, color::TEXT_3);
+        }
+        if response.clicked() {
+            if id == "audio" { self.open_audio(); return; }
+            if id == "lyrics" { self.open_lyrics(ui.ctx()); return; }
+            self.page = id.into();
+            if id == "home" {
+                self.playlists = false;
+                if self.home.is_empty() { self.refresh_home(); }
+            }
+            if id == "search" {
+                self.search_focus = true;
+                self.tracks.clear();
+                self.playlists = false;
+            }
+            if id == "library" { self.search(true); }
+        }
+    }
+
+    /// The right rail: current song (and the embedded player area), then the queue and history.
+    pub(crate) fn now_panel(&mut self, ctx: &egui::Context, rect: Rect) {
+        Self::region(ctx, "now", rect, |ui| {
+            let width = ui.available_width();
+            let current = self.snapshot.current.clone();
+            let (head, _) = ui.allocate_exact_size(Vec2::new(width, size::TOOLBAR), egui::Sense::hover());
+            ui.painter().text(head.left_center(), egui::Align2::LEFT_CENTER, if current.is_some() || self.featured().is_none() { "Now playing" } else { "Ready to play" }, font(Type::Headline), color::TEXT);
+            let mut head_ui = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)));
+            if icons::button(&mut head_ui, Icon::Expand, "Open full-screen player").clicked() { self.open_full_player(ctx); }
+            ui.add_space(space::XS);
+            let Some(track) = current.clone().or_else(|| self.featured()) else {
+                ui.add_space(space::XXL);
+                empty_note(ui, Icon::Music, "Nothing playing", "Pick a song from Home or search to start listening.");
+                return;
+            };
+            let side = width.min((rect.height() * 0.4).max(160.));
+            let art_pos = ui.cursor().min;
+            let art_rect = Rect::from_min_size(art_pos, Vec2::splat(side));
+            ui.painter().rect_filled(art_rect.translate(Vec2::new(0., 10.)).shrink(10.), radius::L, Color32::from_black_alpha(80));
+            ui.painter().rect_filled(art_rect, radius::L, color::SKELETON);
+            if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open full-screen player").clicked() { self.open_full_player(ctx); }
+            ui.add_space(space::L);
+            let (title, _) = lyrics::clean(&track);
+            let mut job = egui::text::LayoutJob::simple(title, egui::FontId::new(19., theme::strong()), color::TEXT, width);
+            job.wrap.max_rows = 2;
+            ui.add(egui::Label::new(job).selectable(false));
+            ui.add_space(space::XXS);
+            ui.add(egui::Label::new(text(presentation::artist(&track), Type::Label).size(14.)).truncate().selectable(false));
+            if self.snapshot.preparing {
+                ui.add_space(space::XS);
+                ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); ui.label(text("Preparing audio…", Type::Caption)); });
+            }
+            ui.add_space(space::M);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                if current.is_none() {
+                    if buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.play_selection(track.clone()); }
+                    ui.add_space(space::XS);
+                }
+                if !track.id.starts_with("browse:") && icons::button(ui, Icon::Download, "Download MP3").clicked() { self.download(track.clone()); }
+                if icons::button(ui, Icon::Lyrics, "Lyrics").clicked() { self.open_lyrics(ctx); }
+                if icons::toggle(ui, Icon::Queue, "Queue", self.queue_open).clicked() { self.queue_open = !self.queue_open; }
+            });
+            // Up next from the session queue.
+            let upcoming: Vec<(usize, Track)> = match self.queue.cursor {
+                Some(c) if current.is_some() => self.queue.tracks.iter().enumerate().skip(c + 1).map(|(i, t)| (i, t.clone())).collect(),
+                _ => Vec::new(),
+            };
+            let row = 52.;
+            let mut room = ((ui.available_height() - 60.) / row).floor().max(0.) as usize;
+            if !upcoming.is_empty() && room > 0 {
+                ui.add_space(space::XL);
+                let mut open_queue = false;
+                rail_heading(ui, "Up next", if self.queue.shuffle { Some("Shuffle on") } else { None }, Some(("Open queue", &mut open_queue)));
+                if open_queue { self.queue_open = true; }
+                ui.add_space(space::XS);
+                let mut play = None;
+                for (index, track) in upcoming.iter().take(room.min(5)) {
+                    if compact_row(ui, track, row, false, ("rail-next", *index)).clicked() { play = Some(*index); }
+                }
+                room = room.saturating_sub(upcoming.len().min(5) + 1);
+                if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
+            }
+            let recent: Vec<Track> = self.recent.iter().map(|r| r.track.clone()).filter(|t| Some(&t.id) != current.as_ref().map(|c| &c.id)).collect();
+            if !recent.is_empty() && room > 1 {
+                ui.add_space(space::XL);
+                rail_heading(ui, "Recently played", None, None);
+                ui.add_space(space::XS);
+                for (i, track) in recent.iter().take((room - 1).min(4)).enumerate() {
+                    if compact_row(ui, track, row, false, ("rail-recent", i)).clicked() { self.play_selection(track.clone()); }
+                }
+            }
+        });
+    }
+
+    pub(crate) fn player(&mut self, ctx: &egui::Context, rect: Rect) {
+        Self::region(ctx, "player", rect, |ui| {
+            let bounds = ui.available_rect_before_wrap();
+            let [left, middle, right] = player_layout(bounds);
+            // Song
+            let cover = Rect::from_min_size(Pos2::new(left.left(), left.center().y - 28.), Vec2::splat(56.));
+            let text_x = cover.right() + space::M;
+            let max_w = left.right() - text_x - space::S;
+            if let Some(track) = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()) {
+                ui.painter().rect_filled(cover, radius::M, color::SKELETON);
+                Self::cover(&track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
+                ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+                let response = ui.interact(cover, egui::Id::new("player-cover"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if self.full_player { "Return to library" } else { "Open full-screen player" });
+                let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
+                if hover > 0.01 {
+                    ui.painter().rect_filled(cover, radius::M, Color32::from_black_alpha((120. * hover) as u8));
+                    icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), if self.full_player { Icon::Collapse } else { Icon::Expand }, Color32::WHITE.gamma_multiply(hover));
+                }
+                if response.clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
+                let (title, _) = lyrics::clean(&track);
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
+                let sub = if self.snapshot.preparing { if self.snapshot.current.is_some() { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(&track) };
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
+            } else {
+                ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
+                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, "Nothing playing", font(Type::BodyStrong), color::TEXT, max_w);
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, "Pick a song to get started", font(Type::Label), color::TEXT_2, max_w);
+            }
+            // Transport
+            let cluster_w = 2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::M;
+            let cluster = Rect::from_center_size(Pos2::new(middle.center().x, middle.top() + 22.), Vec2::new(cluster_w, size::PLAY + 4.));
+            let mut controls = ui.new_child(egui::UiBuilder::new().id_salt("transport").max_rect(cluster).layout(Layout::left_to_right(Align::Center)));
+            controls.spacing_mut().item_spacing.x = space::M;
+            if icons::toggle(&mut controls, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle).clicked() {
+                self.queue.toggle_shuffle();
+                #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+            }
+            if transport(&mut controls, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
+            if transport(&mut controls, 0, self.featured().is_some(), self.snapshot.playing).clicked() {
+                if self.snapshot.current.is_some() {
+                    #[cfg(feature = "desktop")] native::toggle();
+                } else if let Some(t) = self.featured() { self.play_selection(t); }
+            }
+            if transport(&mut controls, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
+            if icons::toggle(&mut controls, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off).clicked() {
+                self.queue.repeat = self.queue.repeat.next();
+                #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+            }
+            let seek_y = middle.bottom() - 9.;
+            let time_w = 40.;
+            ui.painter().text(Pos2::new(middle.left() + time_w, seek_y), egui::Align2::RIGHT_CENTER, crate::fmt(self.snapshot.position), font(Type::Caption), color::TEXT_3);
+            ui.painter().text(Pos2::new(middle.right() - time_w, seek_y), egui::Align2::LEFT_CENTER, if self.snapshot.duration > 0. { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), color::TEXT_3);
+            let seek = Rect::from_min_max(Pos2::new(middle.left() + time_w + space::S, seek_y - 9.), Pos2::new(middle.right() - time_w - space::S, seek_y + 9.));
+            let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
+            let mut pos = self.snapshot.position as f32;
+            let seek_resp = seek_ui.add_enabled_ui(self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
+            if seek_resp.changed() {
+                #[cfg(feature = "desktop")] native::seek(pos as f64);
+            }
+            // Actions
+            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("player-actions").max_rect(right).layout(Layout::right_to_left(Align::Center)));
+            actions.spacing_mut().item_spacing.x = space::XS;
+            if icons::button(&mut actions, if self.full_player { Icon::Collapse } else { Icon::Expand }, if self.full_player { "Return to library" } else { "Full-screen player" }).clicked() {
+                if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); }
+            }
+            let mut percent = crate::audio::volume_percent(self.snapshot.volume);
+            let number = actions.scope(|ui| {
+                let v = ui.visuals_mut();
+                v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                v.widgets.inactive.fg_stroke.color = color::TEXT_2;
+                ui.style_mut().override_font_id = Some(font(Type::Caption));
+                ui.add_sized([40., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
+            }).inner;
+            let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
+            let show_audio = right.width() >= 300.;
+            let fixed = 40. + 20. + space::S + size::HIT * if show_audio { 4. } else { 3. } + space::XS * if show_audio { 8. } else { 7. };
+            let slider_w = (right.width() - fixed).clamp(56., 110.);
+            let mut volume = percent as f32;
+            let slider = buttons::bar_slider(&mut actions, egui::Id::new("volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume));
+            if slider.changed() { percent = volume.round() as _; }
+            if number_changed || slider.changed() {
+                let volume = crate::audio::volume_from_percent(percent.round());
+                self.snapshot.volume = volume;
+                #[cfg(feature = "desktop")] native::volume(volume);
+            }
+            let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
+            let (vr, _) = actions.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
+            icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
+            actions.add_space(space::S);
+            if show_audio && icons::button(&mut actions, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
+            if icons::toggle(&mut actions, Icon::Lyrics, if self.full_lyrics && self.full_player { "Show album artwork" } else { "Full-screen lyrics" }, self.full_player && self.full_lyrics).clicked() {
+                if self.full_player && self.full_lyrics { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
+            }
+            if icons::toggle(&mut actions, Icon::Queue, "Queue", self.queue_open).clicked() { self.queue_open = !self.queue_open; }
+        });
+    }
+
+    pub(crate) fn featured_art(&mut self, ui: &mut egui::Ui, track: &Track, side: f32, rounding: f32) -> egui::Response {
+        #[cfg(all(windows, feature = "desktop"))]
+        let online = embedded::active();
+        #[cfg(not(all(windows, feature = "desktop")))]
+        let online = false;
+        let size = if online { side.max(200.) } else { side };
+        let response = ui.add(Self::cover(track, Vec2::splat(size)).corner_radius(rounding).sense(egui::Sense::click()));
+        ui.painter().rect_stroke(response.rect, rounding, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        if online && ui.clip_rect().contains_rect(response.rect) { self.online_bounds = Some(response.rect); }
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    }
+}
+
+pub(crate) fn section_label(ui: &mut egui::Ui, label: &str) {
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), egui::Sense::hover());
+    ui.painter().text(Pos2::new(r.left() + 12., r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Caption), color::TEXT_3);
+    ui.add_space(space::XXS);
+}
+
+fn rail_heading(ui: &mut egui::Ui, title: &str, note: Option<&str>, action: Option<(&str, &mut bool)>) {
+    ui.horizontal(|ui| {
+        ui.set_height(size::HIT - 4.);
+        ui.label(text(title, Type::Headline).size(15.));
+        if let Some(note) = note { ui.label(text(note, Type::Caption)); }
+        if let Some((label, clicked)) = action {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if buttons::link(ui, label).clicked() { *clicked = true; }
+            });
+        }
+    });
+}
+
+/// Compact song row used by the rail and full-screen player (cover, title, artist).
+pub(crate) fn compact_row(ui: &mut egui::Ui, track: &Track, height: f32, active: bool, id: impl std::hash::Hash) -> egui::Response {
+    let _ = id;
+    let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
+    buttons::surface(ui, r.expand2(Vec2::new(6., 0.)), &response, active, radius::M);
+    let c = Rect::from_min_size(Pos2::new(r.left(), r.center().y - size::ROW_COVER * 0.5), Vec2::splat(size::ROW_COVER));
+    ui.painter().rect_filled(c, radius::S, color::SKELETON);
+    Nigtube::cover(track, c.size()).corner_radius(radius::S).paint_at(ui, c);
+    let x = c.right() + space::M;
+    let max_w = r.right() - x - space::S;
+    let (title, _) = lyrics::clean(track);
+    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT }, max_w);
+    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption).clone(), color::TEXT_2, max_w);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// Centered icon + title + description, for empty and error states.
+pub(crate) fn empty_note(ui: &mut egui::Ui, icon: Icon, title: &str, body: &str) {
+    ui.vertical_centered(|ui| {
+        let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), egui::Sense::hover());
+        ui.painter().circle_filled(r.center(), 28., color::SURFACE_STRONG);
+        icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(22.)), icon, color::TEXT_2);
+        ui.add_space(space::M);
+        ui.label(text(title, Type::Headline));
+        ui.add_space(space::XXS);
+        ui.add(egui::Label::new(text(body, Type::Label)).wrap());
+    });
+}
+
+/// Previous / play-pause / next transport buttons.
+pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bool) -> egui::Response {
+    let hit = if kind == 0 { size::PLAY } else { size::HIT_L };
+    let (r, response) = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(Vec2::splat(hit), egui::Sense::click())).inner;
+    let enabled = enabled && ui.is_enabled();
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
+    let down = ui.ctx().animate_bool_with_time(response.id.with("press"), enabled && response.is_pointer_button_down_on(), ui.style().animation_time * 0.6);
+    let c = r.center();
+    let label = if kind < 0 { "Previous" } else if kind > 0 { "Next" } else if playing { "Pause" } else { "Play" };
+    if kind == 0 {
+        let radius = hit * 0.5 * (1. + hover * 0.04 - down * 0.06);
+        ui.painter().circle_filled(c, radius, if enabled { color::PRIMARY } else { Color32::from_white_alpha(30) });
+        let glyph = if playing { Icon::Pause } else { Icon::Play };
+        let g = 16.;
+        let offset = if playing { 0. } else { 1.5 };
+        icons::paint(ui.painter(), Rect::from_center_size(c + Vec2::new(offset, 0.), Vec2::splat(g)), glyph, if enabled { color::ON_PRIMARY } else { color::TEXT_DISABLED });
+        if enabled && response.has_focus() {
+            ui.painter().circle_stroke(c, hit * 0.5 + 2., egui::Stroke::new(1.5_f32, color::FOCUS));
+        }
+    } else {
+        buttons::surface(ui, r, &response, false, hit * 0.5);
+        let tint = if enabled { icons::lerp(Color32::from_gray(214), Color32::WHITE, hover) } else { color::TEXT_DISABLED };
+        icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(15. - down)), if kind < 0 { Icon::Previous } else { Icon::Next }, tint);
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
+    response.on_hover_text(label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn transport_stays_centered_without_overlapping_song_or_actions() {
+        for width in [980., 1081., 1400., 1860., 2500.] {
+            let bounds = Rect::from_min_size(Pos2::new(30., 800.), Vec2::new(width, 64.));
+            let [song, transport, actions] = player_layout(bounds);
+            assert!((transport.center().x - bounds.center().x).abs() < 0.1);
+            assert!(song.right() + 15. <= transport.left());
+            assert!(transport.right() + 15. <= actions.left());
+            assert!(actions.width() >= 238.);
+            assert!(transport.width() >= 320.);
+            assert!(bounds.contains_rect(song) && bounds.contains_rect(actions));
+        }
+    }
+    #[test]
+    fn shell_regions_do_not_overlap_and_keep_content_above_the_player() {
+        for (w, h, rail) in [(1040., 700., false), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
+            let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail);
+            assert!(s.main.bottom() + 8. <= s.player.top(), "content must end above the player bar");
+            assert!(s.sidebar.right() <= s.main.left() && s.main.right() <= s.rail.left() + 0.1);
+            assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
+            assert!(s.player.left() >= 0. && s.player.right() <= w && s.player.bottom() <= h);
+            assert!(s.main.width() >= 560., "main column too narrow at {w}");
+        }
+    }
+}

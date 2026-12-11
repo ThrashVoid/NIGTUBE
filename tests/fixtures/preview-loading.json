@@ -1,0 +1,110 @@
+{
+ "home": [],
+ "home_profile": "Alex",
+ "snapshot": {
+  "connected": true,
+  "current": {
+   "id": "fx001",
+   "title": "Golden Hours",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  "playing": true,
+  "position": 83.0,
+  "duration": 214.0,
+  "volume": 0.7
+ },
+ "page": "home",
+ "queue": [
+  {
+   "id": "fx001",
+   "title": "Golden Hours",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  {
+   "id": "fx036",
+   "title": "Paper Echoes",
+   "artist": "Mira Okonkwo",
+   "image": "http://127.0.0.1:__PORT__/art/0.png"
+  },
+  {
+   "id": "fx037",
+   "title": "Slow Postcards",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  {
+   "id": "fx038",
+   "title": "Midnight Echoes",
+   "artist": "The Low Parade",
+   "image": "http://127.0.0.1:__PORT__/art/2.png"
+  },
+  {
+   "id": "fx039",
+   "title": "Paper Gardens",
+   "artist": "The Low Parade",
+   "image": "http://127.0.0.1:__PORT__/art/3.png"
+  },
+  {
+   "id": "fx040",
+   "title": "Velvet Echoes",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/4.png"
+  },
+  {
+   "id": "fx041",
+   "title": "Neon Gardens",
+   "artist": "Juno & the Lanterns",
+   "image": "http://127.0.0.1:__PORT__/art/5.png"
+  },
+  {
+   "id": "fx042",
+   "title": "Glass Summer",
+   "artist": "Echo Valley",
+   "image": "http://127.0.0.1:__PORT__/art/6.png"
+  }
+ ],
+ "lyrics": {
+  "lines": [
+   {
+    "time": 60.0,
+    "text": "Streetlights fading down the avenue"
+   },
+   {
+    "time": 68.5,
+    "text": "I count the windows as they flicker on"
+   },
+   {
+    "time": 77.0,
+    "text": "Your voice is a radio in the rain"
+   },
+   {
+    "time": 85.5,
+    "text": "Playing something I almost knew"
+   },
+   {
+    "time": 94.0,
+    "text": "Hold the golden hour a little longer"
+   },
+   {
+    "time": 102.5,
+    "text": "Before the city swallows up the sun"
+   },
+   {
+    "time": 111.0,
+    "text": "We were only ever passing through"
+   },
+   {
+    "time": 119.5,
+    "text": "But the light remembered us"
+   }
+  ],
+  "plain": "Streetlights fading down the avenue\nI count the windows as they flicker on\nYour voice is a radio in the rain\nPlaying something I almost knew\nHold the golden hour a little longer\nBefore the city swallows up the sun\nWe were only ever passing through\nBut the light remembered us",
+  "instrumental": false,
+  "synced": true,
+  "title": "Golden Hours",
+  "artist": "Lumen Park"
+ },
+ "home_loading": true
+}
