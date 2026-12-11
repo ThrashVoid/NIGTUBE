@@ -22,6 +22,7 @@ pub fn enabled() -> bool {
     *ENABLED.get_or_init(|| {
         origin();
         std::env::var("NIGTUBE_TRACE").is_ok_and(|v| !v.is_empty() && v != "0")
+            || std::env::var_os("NIGTUBE_TRACE_FILE").is_some_and(|v| !v.is_empty())
     })
 }
 
