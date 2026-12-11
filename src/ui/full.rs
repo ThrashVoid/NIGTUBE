@@ -3,14 +3,14 @@
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
-use crate::theme::{self, color, radius, size, space, text, Type};
+use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::{lyrics, presentation, Nigtube};
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
 impl Nigtube {
     /// Shared top bar for both full-screen views.
     fn full_toolbar(&mut self, ctx: &egui::Context, top: Rect) {
-        Self::region(ctx, "full-toolbar", top, |ui| {
+        Self::region(ctx, "full-toolbar", top, super::margins::TOOLBAR, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
                 if buttons::pill(ui, Some(Icon::Back), "Library", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Back to library (Esc)").clicked() {
@@ -63,13 +63,13 @@ impl Nigtube {
         let total = side + gap + info_w;
         let left = area.center().x - total * 0.5;
         let cover = Rect::from_min_size(Pos2::new(left, area.center().y - side * 0.5), Vec2::splat(side));
-        Self::region(ctx, "full-artwork", cover.expand(24.), |ui| {
+        Self::region(ctx, "full-artwork", cover.expand(24.), super::margins::DEFAULT, |ui| {
             ui.painter().rect_filled(cover.translate(Vec2::new(0., 22.)).shrink(16.), radius::XXL, Color32::from_black_alpha(120));
             ui.painter().rect_filled(cover, radius::XXL, color::SKELETON);
             self.featured_art(ui, &track, side, radius::XXL);
         });
         let info = Rect::from_min_max(Pos2::new(cover.right() + gap, cover.top()), Pos2::new(cover.right() + gap + info_w, cover.bottom()));
-        Self::region(ctx, "full-song-info", info.expand2(Vec2::new(24., 24.)), |ui| {
+        Self::region(ctx, "full-song-info", info.expand2(Vec2::new(24., 24.)), super::margins::DEFAULT, |ui| {
             self.full_info(ui, &track, info.height());
         });
         self.player(ctx, player);
@@ -89,7 +89,7 @@ impl Nigtube {
         });
         ui.add_space(space::M);
         let (title, _) = lyrics::clean(track);
-        let mut job = egui::text::LayoutJob::simple(title, egui::FontId::new(if width > 440. { 44. } else { 34. }, theme::strong()), color::TEXT, width);
+        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(width, 440.)), color::TEXT, width);
         job.wrap.max_rows = 2;
         ui.add(egui::Label::new(job).selectable(false));
         ui.add_space(space::S);
@@ -151,7 +151,7 @@ impl Nigtube {
         let area = Rect::from_min_max(screen.min + Vec2::new(56., top.bottom() + 40.), Pos2::new(screen.right() - 56., player.top() - 24.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);
         let left = Rect::from_min_size(area.min, Vec2::new(left_width, area.height()));
-        Self::region(ctx, "lyrics-artwork", left, |ui| {
+        Self::region(ctx, "lyrics-artwork", left, super::margins::DEFAULT, |ui| {
             let compact = area.height() < 560.;
             let side = (left_width - 48.).min((area.height() - 240.).clamp(140., 352.));
             if let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) {
@@ -160,17 +160,17 @@ impl Nigtube {
                 self.featured_art(ui, &track, side, radius::XL);
                 ui.add_space(space::XL);
                 let (title, _) = lyrics::clean(&track);
-                let mut job = egui::text::LayoutJob::simple(title, egui::FontId::new(if compact { 22. } else { 26. }, theme::strong()), color::TEXT, side.max(200.));
+                let mut job = egui::text::LayoutJob::simple(title, font(if compact { Type::Title } else { Type::Display }), color::TEXT, side.max(200.));
                 job.wrap.max_rows = 2;
                 ui.add(egui::Label::new(job).selectable(false));
                 ui.add_space(space::XS);
-                ui.label(text(presentation::artist(&track), Type::Label).size(16.));
+                ui.label(text(presentation::artist(&track), Type::Headline).color(color::TEXT_2).family(egui::FontFamily::Proportional));
             }
             ui.add_space(space::XL);
             ui.label(text("Lyrics from LRCLIB · click a line to jump to it", Type::Caption));
         });
         let words = Rect::from_min_max(Pos2::new(left.right() + 40., area.top()), area.max);
-        Self::region(ctx, "immersive-lyrics", words, |ui| {
+        Self::region(ctx, "immersive-lyrics", words, super::margins::DEFAULT, |ui| {
             egui::ScrollArea::vertical().id_salt(("immersive-lyrics", &self.lyrics_key)).auto_shrink([false, false]).show(ui, |ui| {
                 ui.add_space(space::XL);
                 self.lyrics_content(ui, true);

@@ -144,15 +144,14 @@ impl Nigtube {
         if !self.queue_open { return; }
         let screen = ctx.content_rect();
         let width = screen.width();
-        let mut anchor = egui::Align2::RIGHT_BOTTOM;
-        let mut offset = [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)];
         #[cfg(all(windows, feature = "desktop"))]
-        if embedded::active() && !self.full_player {
-            anchor = egui::Align2::LEFT_TOP;
-            offset = [(width * 0.16).clamp(212., 248.) + 24., 76.];
-        }
-        let _ = &mut anchor;
-        let _ = &mut offset;
+        let (anchor, offset) = if embedded::active() && !self.full_player {
+            (egui::Align2::LEFT_TOP, [(width * 0.16).clamp(212., 248.) + 24., 76.])
+        } else {
+            (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)])
+        };
+        #[cfg(not(all(windows, feature = "desktop")))]
+        let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)]);
         let height = (screen.height() - crate::ui::shell::PLAYER_ZONE - 96.).clamp(260., 640.);
         egui::Window::new("Queue").id(egui::Id::new("queue-window")).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([(width - 64.).min(400.), height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {

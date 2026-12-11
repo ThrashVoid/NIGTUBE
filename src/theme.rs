@@ -48,15 +48,12 @@ pub mod color {
     pub const CANVAS: Color32 = Color32::from_rgb(10, 11, 14);
     pub const TEXT: Color32 = Color32::from_rgb(242, 242, 245);
     pub const TEXT_2: Color32 = Color32::from_rgb(166, 168, 178);
-    pub const TEXT_3: Color32 = Color32::from_rgb(112, 115, 126);
+    pub const TEXT_3: Color32 = Color32::from_rgb(142, 145, 156);
     pub const TEXT_DISABLED: Color32 = Color32::from_rgb(92, 94, 104);
     /// Opaque raised surface for popovers, dialogs, menus and toasts.
     pub const RAISED: Color32 = Color32::from_rgb(23, 24, 30);
     pub const SURFACE: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 11);
     pub const SURFACE_STRONG: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-    pub const HOVER: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
-    pub const PRESSED: Color32 = Color32::from_rgba_premultiplied(22, 22, 22, 22);
-    pub const SELECTED: Color32 = Color32::from_rgba_premultiplied(17, 17, 17, 17);
     pub const STROKE: Color32 = Color32::from_rgba_premultiplied(16, 16, 16, 16);
     pub const STROKE_STRONG: Color32 = Color32::from_rgba_premultiplied(34, 34, 34, 34);
     pub const SKELETON: Color32 = Color32::from_rgba_premultiplied(12, 12, 12, 12);
@@ -72,8 +69,10 @@ pub mod color {
 pub enum Type {
     /// Page titles.
     Display,
-    /// Large hero titles (full-screen player).
+    /// Large hero titles (full-screen player, collection header).
     Hero,
+    /// Hero title on narrow layouts.
+    HeroCompact,
     /// Section headings (shelves, panels).
     Title,
     /// Small headings (rail sections, dialogs).
@@ -94,6 +93,7 @@ pub fn strong() -> FontFamily {
 pub fn font(t: Type) -> FontId {
     match t {
         Type::Hero => FontId::new(44., strong()),
+        Type::HeroCompact => FontId::new(34., strong()),
         Type::Display => FontId::new(30., strong()),
         Type::Title => FontId::new(20., strong()),
         Type::Headline => FontId::new(16., strong()),
@@ -103,6 +103,11 @@ pub fn font(t: Type) -> FontId {
         Type::Caption => FontId::proportional(12.),
         Type::Overline => FontId::new(11., strong()),
     }
+}
+
+/// Hero step for the available width: full size when wide, compact otherwise.
+pub fn hero_for(width: f32, wide_from: f32) -> Type {
+    if width > wide_from { Type::Hero } else { Type::HeroCompact }
 }
 
 pub fn default_color(t: Type) -> Color32 {
@@ -119,7 +124,7 @@ pub fn text(s: impl Into<String>, t: Type) -> RichText {
     let f = font(t);
     let rich = if t == Type::Overline { RichText::new(s.to_uppercase()).extra_letter_spacing(0.9) } else { RichText::new(s) };
     let rich = rich.font(f).color(default_color(t));
-    if matches!(t, Type::Display | Type::Hero) { rich.extra_letter_spacing(-0.4) } else { rich }
+    if matches!(t, Type::Display | Type::Hero | Type::HeroCompact) { rich.extra_letter_spacing(-0.4) } else { rich }
 }
 
 /// Paints one line of text, eliding with an ellipsis past `max_width`. Returns the painted rect.

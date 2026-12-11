@@ -10,18 +10,21 @@ use crate::buttons;
 use crate::icons::{self, Icon};
 use crate::theme::{color, radius, space, text, Type};
 use crate::Nigtube;
-use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
+use eframe::egui::{self, Align, Color32, Layout, Rect, Vec2};
+
+/// Inner margins for the fixed window regions.
+pub(crate) mod margins {
+    use eframe::egui::Margin;
+    pub const DEFAULT: Margin = Margin::same(24);
+    pub const PLAYER: Margin = Margin::symmetric(14, 8);
+    pub const TOOLBAR: Margin = Margin::symmetric(10, 8);
+    pub const SIDEBAR: Margin = Margin { left: 16, right: 16, top: 12, bottom: 8 };
+    pub const NOW: Margin = Margin { left: 20, right: 24, top: 12, bottom: 8 };
+}
 
 impl Nigtube {
     /// A fixed-position, clipped region of the window.
-    pub(crate) fn region(ctx: &egui::Context, id: &str, rect: Rect, content: impl FnOnce(&mut egui::Ui)) {
-        let margin = match id {
-            "player" => egui::Margin::symmetric(14, 8),
-            "toolbar" | "full-toolbar" => egui::Margin::symmetric(10, 8),
-            "sidebar" => egui::Margin { left: 16, right: 16, top: 12, bottom: 8 },
-            "now" => egui::Margin { left: 20, right: 24, top: 12, bottom: 8 },
-            _ => egui::Margin::same(24),
-        };
+    pub(crate) fn region(ctx: &egui::Context, id: &str, rect: Rect, margin: egui::Margin, content: impl FnOnce(&mut egui::Ui)) {
         egui::Area::new(egui::Id::new(id))
             .fixed_pos(rect.min)
             .order(egui::Order::Middle)
@@ -40,7 +43,7 @@ impl Nigtube {
     }
 
     pub(crate) fn main_panel(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "main", rect, |ui| {
+        Self::region(ctx, "main", rect, margins::DEFAULT, |ui| {
             ui.spacing_mut().item_spacing.y = space::S;
             if !self.error.is_empty() {
                 let message = self.error.clone();
@@ -131,7 +134,6 @@ pub(crate) fn badge_icon(ui: &mut egui::Ui, icon: Icon, diameter: f32) {
 pub(crate) fn divider(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), egui::Sense::hover());
     ui.painter().hline(r.x_range(), r.center().y, egui::Stroke::new(1_f32, color::STROKE));
-    let _ = Pos2::ZERO;
 }
 
 #[cfg(test)]

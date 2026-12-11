@@ -4,8 +4,8 @@ use crate::theme::{color, radius, size};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
-    Home, Search, Playlist, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
-    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronDown, ChevronUp, Queue, Library, Plus, Check, Collapse, Folder,
+    Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
+    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, Queue, Library, Check, Collapse, Folder,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -43,7 +43,6 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         }
         Icon::Back => poly(&[(0.62, 0.18), (0.3, 0.5), (0.62, 0.82)]),
         Icon::Forward => poly(&[(0.38, 0.18), (0.7, 0.5), (0.38, 0.82)]),
-        Icon::ChevronDown => poly(&[(0.22, 0.38), (0.5, 0.66), (0.78, 0.38)]),
         Icon::ChevronUp => poly(&[(0.22, 0.62), (0.5, 0.34), (0.78, 0.62)]),
         Icon::Refresh => {
             arc(0.5, 0.5, 0.33, -0.9, 4.3);
@@ -57,13 +56,6 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Search => {
             p.circle_stroke(at(0.44, 0.44), r.width() * 0.29, stroke);
             line((0.66, 0.66), (0.88, 0.88));
-        }
-        Icon::Playlist => {
-            for y in [0.24, 0.5] {
-                line((0.12, y), (0.72, y));
-            }
-            line((0.12, 0.76), (0.46, 0.76));
-            fill(&[(0.62, 0.62), (0.62, 0.9), (0.9, 0.76)]);
         }
         Icon::Queue => {
             for y in [0.22, 0.44] {
@@ -114,10 +106,6 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             line((0.24, 0.24), (0.76, 0.76));
             line((0.76, 0.24), (0.24, 0.76));
-        }
-        Icon::Plus => {
-            line((0.5, 0.18), (0.5, 0.82));
-            line((0.18, 0.5), (0.82, 0.5));
         }
         Icon::Check => poly(&[(0.18, 0.52), (0.4, 0.74), (0.82, 0.28)]),
         Icon::Play => fill(&[(0.26, 0.14), (0.26, 0.86), (0.86, 0.5)]),

@@ -100,7 +100,7 @@ impl Nigtube {
         let count = tracks.iter().filter(|t| !t.id.starts_with("browse:")).count();
         child.label(text(if self.busy && tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
         child.add_space(space::XS);
-        let mut job = egui::text::LayoutJob::simple(title, egui::FontId::new(if info.width() > 520. { 36. } else { 28. }, theme::strong()), color::TEXT, info.width());
+        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(info.width(), 520.)), color::TEXT, info.width());
         job.wrap.max_rows = 2;
         child.add(egui::Label::new(job).selectable(false));
         child.add_space(space::XS);
@@ -210,15 +210,16 @@ impl Nigtube {
         for job in jobs {
             let active = ["queued", "downloading", "converting"].contains(&job.status.as_str());
             let failed = ["failed", "cancelled"].contains(&job.status.as_str());
-            let height = if !job.error.is_empty() { 92. } else { 76. };
-            let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::hover());
+            let height = if !job.error.is_empty() { 104. } else { 76. };
+            let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
             ui.painter().rect_filled(r, radius::L, color::SURFACE);
             ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
-            let _ = response;
+            if job.status == "completed" && response.double_clicked() { self.play(job.track.clone(), Some(job.file.clone())); }
             let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
             ui.painter().rect_filled(cover, radius::M, color::SKELETON);
             Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
             let actions_width = if job.status == "completed" { 210. } else { 110. };
+            let inset = 16.;
             let x = cover.right() + space::L;
             let max_w = r.right() - actions_width - x - space::L;
             let p = ui.painter();
@@ -239,7 +240,7 @@ impl Nigtube {
                 let rect = theme::paint_line(p, Pos2::new(x, sy + 20.), egui::Align2::LEFT_TOP, &job.error, font(Type::Caption), color::TEXT_3, max_w);
                 ui.interact(rect, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).on_hover_text(&job.error);
             }
-            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(14., 0.))).layout(Layout::right_to_left(Align::Center)));
+            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(inset, 0.))).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT);
             if job.status == "completed" {
@@ -320,7 +321,7 @@ impl Nigtube {
         } else if !lyrics.plain.is_empty() {
             ui.label(text("Timing is unavailable for this version.", Type::Caption));
             ui.add_space(space::L);
-            ui.label(egui::RichText::new(&lyrics.plain).size(22.).color(Color32::from_gray(214)).line_height(Some(32.)));
+            ui.label(text(lyrics.plain.clone(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.)));
         } else {
             ui.label(text("Lyrics are unavailable for this recording.", Type::Label));
         }

@@ -72,7 +72,7 @@ impl Nigtube {
                 submit = true;
             }
         }
-        Self::region(ctx, "toolbar", rect, |ui| {
+        Self::region(ctx, "toolbar", rect, super::margins::TOOLBAR, |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
             ui.horizontal_centered(|ui| {
                 if ui.add_enabled_ui(!self.nav_back.is_empty(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() {
@@ -138,7 +138,7 @@ impl Nigtube {
     }
 
     pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "sidebar", rect, |ui| {
+        Self::region(ctx, "sidebar", rect, super::margins::SIDEBAR, |ui| {
             // Brand, vertically aligned with the toolbar.
             let (brand, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::TOOLBAR), egui::Sense::hover());
             let logo = Rect::from_center_size(Pos2::new(brand.left() + 4. + 13., brand.center().y), Vec2::splat(26.));
@@ -179,7 +179,7 @@ impl Nigtube {
         let text_x = centre.x + 16. + space::M;
         let max_w = r.right() - 36. - text_x;
         theme::paint_line(ui.painter(), Pos2::new(text_x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &name, font(Type::BodyStrong), color::TEXT, max_w);
-        let status = if !connected { "Connect your music" } else if self.home_error.is_empty() { "YouTube Music" } else { "Needs reconnecting" };
+        let status = if !connected { "Not connected" } else if self.home_error.is_empty() { "Signed in" } else { "Needs reconnecting" };
         theme::paint_line(ui.painter(), Pos2::new(text_x, r.center().y + 2.), egui::Align2::LEFT_TOP, status, font(Type::Caption), if !self.home_error.is_empty() && connected { color::DANGER } else { color::TEXT_3 }, max_w);
         icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 20., r.center().y), Vec2::splat(14.)), Icon::ChevronUp, color::TEXT_3);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Account"));
@@ -233,7 +233,7 @@ impl Nigtube {
             if active > 0 {
                 let badge = Rect::from_center_size(Pos2::new(r.right() - 20., r.center().y), Vec2::new(22., 18.));
                 ui.painter().rect_filled(badge, 9., theme::accent(ui.ctx()).gamma_multiply(0.9));
-                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), egui::FontId::new(11., theme::strong()), color::ON_PRIMARY);
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
             }
         }
         if id == "audio" {
@@ -258,7 +258,7 @@ impl Nigtube {
 
     /// The right rail: current song (and the embedded player area), then the queue and history.
     pub(crate) fn now_panel(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "now", rect, |ui| {
+        Self::region(ctx, "now", rect, super::margins::NOW, |ui| {
             let width = ui.available_width();
             let current = self.snapshot.current.clone();
             let (head, _) = ui.allocate_exact_size(Vec2::new(width, size::TOOLBAR), egui::Sense::hover());
@@ -279,7 +279,7 @@ impl Nigtube {
             if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open full-screen player").clicked() { self.open_full_player(ctx); }
             ui.add_space(space::L);
             let (title, _) = lyrics::clean(&track);
-            let mut job = egui::text::LayoutJob::simple(title, egui::FontId::new(19., theme::strong()), color::TEXT, width);
+            let mut job = egui::text::LayoutJob::simple(title, font(Type::Title), color::TEXT, width);
             job.wrap.max_rows = 2;
             ui.add(egui::Label::new(job).selectable(false));
             ui.add_space(space::XXS);
@@ -332,7 +332,7 @@ impl Nigtube {
     }
 
     pub(crate) fn player(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "player", rect, |ui| {
+        Self::region(ctx, "player", rect, super::margins::PLAYER, |ui| {
             let bounds = ui.available_rect_before_wrap();
             let [left, middle, right] = player_layout(bounds);
             // Song

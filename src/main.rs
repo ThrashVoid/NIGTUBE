@@ -156,7 +156,7 @@ struct Nigtube {
     music_consent: bool,
     browser_headers: String,
     browser_focus:bool,
-    shelf_offsets: std::collections::HashMap<String, usize>,
+    shelf_offsets: std::collections::HashMap<usize, usize>,
 }
 impl Nigtube {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -854,7 +854,7 @@ fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui:
             let mut input=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(1280.,840.))),time:Some(frame as f64/30.),..Default::default()};
             if frame==2{input.events.push(egui::Event::Paste("connection-probe".into()));}
             let _=ctx.run(input,|ctx|{
-                Nigtube::region(ctx,"main",Rect::from_min_size(Pos2::new(250.,78.),Vec2::new(700.,620.)),|ui|{ui.button("Home content").clicked();});
+                Nigtube::region(ctx,"main",Rect::from_min_size(Pos2::new(250.,78.),Vec2::new(700.,620.)),crate::ui::margins::DEFAULT,|ui|{ui.button("Home content").clicked();});
                 egui::Window::new("Connect your music library").order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{music_session_input(ui,&mut text,&mut focus);});
             });
         }
@@ -880,7 +880,7 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
             input.events.push(egui::Event::PointerMoved(Pos2::new(500.,300.)));
             if frame==3 {input.events.push(egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,delta:Vec2::new(0.,-260.),modifiers:egui::Modifiers::NONE});}
             let _=ctx.run(input,|ctx|{
-                Nigtube::region(ctx,"main",main,|ui|{
+                Nigtube::region(ctx,"main",main,crate::ui::margins::DEFAULT,|ui|{
                     let out=main_scroll(ui,main,"home",|ui|{
                         let y=ui.cursor().top();
                         for _ in 0..12{ui.allocate_exact_size(Vec2::new(600.,180.),egui::Sense::hover());}
@@ -890,8 +890,8 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
                     assert!(out.content_size.y>out.inner_rect.height());
                     if frame==2{first=out.inner;}if frame==7{last=out.inner;offset=out.state.offset.y;}
                 });
-                Nigtube::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),|ui|{ui.label("Search");});
-                Nigtube::region(ctx,"player",Rect::from_min_size(Pos2::new(20.,720.),Vec2::new(1240.,100.)),|ui|{ui.label("Player");});
+                Nigtube::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),crate::ui::margins::TOOLBAR,|ui|{ui.label("Search");});
+                Nigtube::region(ctx,"player",Rect::from_min_size(Pos2::new(20.,720.),Vec2::new(1240.,100.)),crate::ui::margins::PLAYER,|ui|{ui.label("Player");});
             });
         }
         assert!(offset>100.,"wheel did not move Home: {offset}");

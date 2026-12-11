@@ -50,23 +50,23 @@ impl Nigtube {
         }
         for (index, shelf) in shelves.iter().enumerate() {
             if index > 0 { ui.add_space(space::SECTION); }
-            self.shelf(ui, &shelf.title, &shelf.tracks);
+            self.shelf(ui, index, &shelf.title, &shelf.tracks);
         }
     }
 
     /// One Home shelf: heading, paging controls and a row of cards that exactly fills the width.
-    pub(crate) fn shelf(&mut self, ui: &mut egui::Ui, title: &str, tracks: &[Track]) {
+    pub(crate) fn shelf(&mut self, ui: &mut egui::Ui, index: usize, title: &str, tracks: &[Track]) {
         let (columns, card) = grid(ui.available_width());
         let pages = tracks.len().div_ceil(columns).max(1);
-        let page = (*self.shelf_offsets.get(title).unwrap_or(&0)).min(pages - 1);
+        let page = (*self.shelf_offsets.get(&index).unwrap_or(&0)).min(pages - 1);
         ui.horizontal(|ui| {
             ui.set_height(size::HIT);
             ui.label(text(title, Type::Title));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 if pages > 1 {
-                    if ui.add_enabled_ui(page + 1 < pages, |ui| icons::sized(ui, Icon::Forward, "Next", false, 28., 14.)).inner.clicked() { self.shelf_offsets.insert(title.to_owned(), page + 1); }
-                    if ui.add_enabled_ui(page > 0, |ui| icons::sized(ui, Icon::Back, "Previous", false, 28., 14.)).inner.clicked() { self.shelf_offsets.insert(title.to_owned(), page - 1); }
+                    if ui.add_enabled_ui(page + 1 < pages, |ui| icons::sized(ui, Icon::Forward, "Next", false, 28., 14.)).inner.clicked() { self.shelf_offsets.insert(index, page + 1); }
+                    if ui.add_enabled_ui(page > 0, |ui| icons::sized(ui, Icon::Back, "Previous", false, 28., 14.)).inner.clicked() { self.shelf_offsets.insert(index, page - 1); }
                     ui.add_space(space::S);
                 }
                 if buttons::link(ui, "Show all").clicked() {

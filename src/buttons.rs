@@ -29,10 +29,6 @@ pub fn surface(ui: &egui::Ui, r: Rect, response: &egui::Response, selected: bool
 
 /// The one high-emphasis action on a surface: a light pill with dark text, neutral so it
 /// never fights the artwork colour.
-pub fn primary(ui: &mut egui::Ui, label: &str, size: Vec2) -> egui::Response {
-    pill(ui, None, label, Kind::Primary, size)
-}
-
 #[derive(Clone, Copy, PartialEq)]
 pub enum Kind {
     Primary,
@@ -215,13 +211,13 @@ pub fn value_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std:
     ui.allocate_ui_with_layout(Vec2::new(width, size::HIT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = space::M;
         let (lr, _) = ui.allocate_exact_size(Vec2::new(96., 20.), egui::Sense::hover());
-        crate::theme::paint_line(ui.painter(), lr.left_center(), egui::Align2::LEFT_CENTER, label, font(Type::Label), if ui.is_enabled() { color::TEXT_2 } else { color::TEXT_DISABLED }, 96.);
+        crate::theme::paint_line(ui.painter(), lr.left_center(), egui::Align2::LEFT_CENTER, label, font(Type::Label), color::TEXT_2, 96.);
         let decimals = if (range.end() - range.start()) <= 2. { 2 } else { 1 };
         let readout = format!("{:.*}{}", decimals, *value, suffix);
         let bar_w = (width - 96. - 64. - 2. * space::M).max(60.);
         changed = bar_slider(ui, egui::Id::new(label), value, range, bar_w, label).changed();
         let (vr, _) = ui.allocate_exact_size(Vec2::new(64., 20.), egui::Sense::hover());
-        ui.painter().text(vr.right_center(), egui::Align2::RIGHT_CENTER, readout, font(Type::Caption), if ui.is_enabled() { color::TEXT_2 } else { color::TEXT_DISABLED });
+        ui.painter().text(vr.right_center(), egui::Align2::RIGHT_CENTER, readout, font(Type::Caption), color::TEXT_2);
     });
     changed
 }
@@ -313,7 +309,7 @@ mod tests {
         let run=|events:Vec<egui::Event>| {
             let mut clicked=false;
             let _=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(400.,200.))),events,..Default::default()},|ctx|{
-                egui::CentralPanel::default().show(ctx,|ui|{clicked=ui.add_enabled_ui(false,|ui|primary(ui,"Play",Vec2::new(108.,38.))).inner.clicked();});
+                egui::CentralPanel::default().show(ctx,|ui|{clicked=ui.add_enabled_ui(false,|ui|pill(ui,None,"Play",Kind::Primary,Vec2::new(108.,38.))).inner.clicked();});
             });clicked
         };
         run(vec![egui::Event::PointerMoved(egui::Pos2::new(30.,25.))]);
@@ -330,7 +326,7 @@ mod tests {
             let mut state=(Rect::NOTHING,false,false,false,false);
             let _=ctx.run(egui::RawInput{screen_rect:Some(Rect::from_min_size(egui::Pos2::ZERO,Vec2::new(400.,200.))),events,..Default::default()},|ctx|{
                 egui::CentralPanel::default().show(ctx,|ui|{
-                    let response=primary(ui,"Play",Vec2::new(108.,38.));
+                    let response=pill(ui,None,"Play",Kind::Primary,Vec2::new(108.,38.));
                     if focus{response.request_focus();}
                     state=(response.rect,response.hovered(),response.is_pointer_button_down_on(),response.clicked(),response.has_focus());
                 });
