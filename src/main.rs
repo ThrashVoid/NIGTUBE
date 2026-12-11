@@ -109,6 +109,7 @@ struct Nigtube {
     logo: egui::TextureHandle,
     intro_started: Option<std::time::Instant>,
     intro_finished: bool,
+    intro_freeze: Option<f32>,
     snapshot: Snapshot,
     page: String,
     query: String,
@@ -212,7 +213,8 @@ impl Nigtube {
             full_lyrics: launch_args.iter().any(|a|a=="--preview-lyrics"),
             logo: brand::texture(&cc.egui_ctx),
             intro_started: None,
-            intro_finished: launch_args.iter().any(|a|a=="--render-preview"),
+            intro_finished: launch_args.iter().any(|a|a=="--render-preview") && !launch_args.iter().any(|a|a=="--preview-intro"),
+            intro_freeze: launch_args.iter().position(|a|a=="--preview-intro").and_then(|i|launch_args.get(i+1)).and_then(|v|v.parse().ok()),
             snapshot: Snapshot::default(),
             page: "home".into(),
             query: String::new(),
@@ -827,7 +829,9 @@ impl eframe::App for Nigtube {
         }
         if !self.intro_finished {
             let start = *self.intro_started.get_or_insert_with(std::time::Instant::now);
-            self.intro_finished = !brand::intro(ctx, &self.logo, start.elapsed().as_secs_f32(), self.live);
+            // Previews can freeze the reveal at a moment: --preview-intro <seconds>.
+            let at = self.intro_freeze.unwrap_or_else(|| start.elapsed().as_secs_f32());
+            self.intro_finished = !brand::intro(ctx, &self.logo, at, self.live);
         }
         // Positioned after every overlay is laid out: the native player window would paint over
         // any menu, dialog or panel that overlaps it, so it is parked while one does.
