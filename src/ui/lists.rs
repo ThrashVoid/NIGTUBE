@@ -327,7 +327,7 @@ impl Nigtube {
         }
     }
 
-    /// In-library lyrics page (the dock opens the immersive view; this remains for navigation history).
+    /// In-library lyrics page (the dock's lyrics button opens the immersive view; this remains for navigation history).
     pub(crate) fn lyrics_view(&mut self, ui: &mut egui::Ui) {
         page_header(ui, "Lyrics", Some("Lyrics provided by LRCLIB · matching depends on the recording"), self.lyrics_loading);
         ui.horizontal(|ui| {

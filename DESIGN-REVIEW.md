@@ -10,13 +10,13 @@
 
 ## Direction
 
-A quiet charcoal canvas lets album artwork carry the colour. Glass, blur and refraction were removed: every surface is opaque, panels are separated by a lighter fill and a 1px border, the player is docked full width at the bottom, and the navigation dock sits in its own strip above it. The artwork palette now sets only the accent and the full-screen backdrop, which is mixed into a dark solid so text contrast holds for any cover.
+A quiet charcoal canvas lets album artwork carry the colour. Glass, blur and refraction were removed: every surface is opaque, panels are separated by a lighter fill and a 1px border, and navigation and the player share one full-width dock at the bottom. The artwork palette now sets only the accent and the full-screen backdrop, which is mixed into a dark solid so text contrast holds for any cover.
 
 Accessibility targets: WCAG 2.1 AA contrast for text (4.5:1) and control outlines (3:1) on every surface and state fill, checked by unit tests in theme.rs; a 2px focus ring with a 2px gap on all controls; hit targets of at least 36px; no uppercase letter-spaced labels.
 
 Home preserves the account's shelf and song ordering. Each shelf has a responsive row of covers and a View all action for the complete list. The featured album is shown as an uncropped square. The right rail prioritizes the current/next song, with local listening history beneath it.
 
-Search is in the global toolbar, with Ctrl+K focus. Navigation lives in a dock of labelled icon buttons centred above the player, in place of a side menu, so the content column gets the full width. Dock and player controls use a consistent native vector icon set. The transport and seek bar share one centred column; current-track information and secondary controls occupy fixed side columns.
+Search is in the global toolbar, with Ctrl+K focus. Navigation and the player share one dock along the bottom of the window, in place of a side menu: destinations on the left, then a divider, the current song, the centred transport and seek bar, and the player actions. The content column gets the full width. Destinations drop their labels below 1360px. Dock controls use a consistent native vector icon set. The transport and seek bar share one centred column; current-track information and secondary controls occupy fixed side columns.
 
 Artist names and durations are parsed for presentation, leaving the service records and lyric matching input intact. View counts and release labels no longer compete with artist credits. Unknown durations remain unknown.
 

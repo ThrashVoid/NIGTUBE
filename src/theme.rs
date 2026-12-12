@@ -39,8 +39,6 @@ pub mod size {
     pub const ROW_COVER: f32 = 40.;
     pub const TOOLBAR: f32 = 56.;
     pub const PLAYER: f32 = 88.;
-    /// Height of the navigation dock: icon, label and padding.
-    pub const DOCK: f32 = 64.;
     pub const PLAY: f32 = 44.;
     pub const CARD_MIN: f32 = 164.;
 }

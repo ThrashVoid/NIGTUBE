@@ -666,7 +666,7 @@ impl Nigtube {
         }
     }
     /// Paints the window's flat backdrop: opaque regions separated by 1 px hairlines.
-    /// Library: canvas for content and the dock strip, chrome for the rail and docked player bar.
+    /// Library: canvas for content, chrome for the rail and the dock along the bottom.
     /// Full screen: a deep solid shade of the artwork colour with the same player bar.
     fn background(&self, ctx: &egui::Context, screen: Rect, rail: Rect, player: Rect) {
         let painter = ctx.layer_painter(egui::LayerId::background());
@@ -847,7 +847,6 @@ impl eframe::App for Nigtube {
             self.background(ctx, screen, layout.rail, player);
             self.toolbar(ctx, layout.toolbar);
             self.main_panel(ctx, layout.main);
-            self.dock(ctx, layout.dock);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
             self.player(ctx, player);
         }

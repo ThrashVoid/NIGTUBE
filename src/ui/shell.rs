@@ -1,4 +1,4 @@
-//! App chrome: window layout, toolbar, navigation dock, now-playing rail and the player bar.
+//! App chrome: window layout, toolbar, now-playing rail and the dock (navigation and player in one bar).
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -14,53 +14,50 @@ use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 #[derive(Clone, Copy, Debug)]
 pub struct Shell {
     pub main: Rect,
-    /// Strip between the content and the player that holds the centred navigation dock.
-    pub dock: Rect,
     pub rail: Rect,
     pub toolbar: Rect,
     pub player: Rect,
 }
 
-/// Height of the player bar, docked edge to edge along the bottom of the window.
+/// Height of the dock: navigation and player in one bar, edge to edge along the bottom of the window.
 pub const PLAYER_ZONE: f32 = size::PLAYER;
 
-/// Height of the strip that holds the navigation dock, above the player bar.
-pub const DOCK_ZONE: f32 = size::DOCK + 2. * space::S;
-
-/// Opaque regions: the toolbar runs along the top of the content column, the rail runs from
-/// the top of the window down to the docked player bar, and the navigation dock sits centred
-/// in its own strip just above the player, so content never scrolls underneath it.
+/// Opaque regions: the toolbar runs along the top of the content column and the rail runs
+/// from the top of the window down to the dock, which spans the full width at the bottom.
 pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
     let w = screen.width();
     let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
     let top_h = screen.height() - PLAYER_ZONE;
     let rail = Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top()), Pos2::new(screen.right(), screen.top() + top_h));
     let toolbar = Rect::from_min_max(Pos2::new(screen.left() + 16., screen.top() + 8.), Pos2::new(rail.left() - 16., screen.top() + 8. + size::TOOLBAR));
-    let dock = Rect::from_min_max(Pos2::new(screen.left(), screen.top() + top_h - DOCK_ZONE), Pos2::new(rail.left(), screen.top() + top_h));
-    let main = Rect::from_min_max(Pos2::new(screen.left(), toolbar.bottom()), Pos2::new(rail.left(), dock.top()));
+    let main = Rect::from_min_max(Pos2::new(screen.left(), toolbar.bottom()), Pos2::new(rail.left(), screen.top() + top_h - 8.));
     let player = Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - size::PLAYER), Vec2::new(w, size::PLAYER));
-    Shell { main, dock, rail, toolbar, player }
+    Shell { main, rail, toolbar, player }
 }
 
-/// Destinations in the navigation dock, in order: id, label.
-pub const DOCK_ITEMS: [(&str, &str); 6] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio")];
+/// Destinations at the start of the dock, in order: id, label.
+pub const DOCK_ITEMS: [(&str, &str); 5] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("audio", "Audio")];
 
-/// Width of one dock button; wide enough for the longest label at the caption size.
-pub const DOCK_ITEM: f32 = 80.;
+/// Width of one labelled dock button, and of one icon-only button in narrow windows.
+pub const DOCK_ITEM: f32 = 72.;
+pub const DOCK_ITEM_COMPACT: f32 = 44.;
 
-/// The dock's own rectangle, centred in its strip.
-pub fn dock_rect(zone: Rect) -> Rect {
-    let width = DOCK_ITEMS.len() as f32 * DOCK_ITEM + 2. * space::S;
-    Rect::from_center_size(zone.center(), Vec2::new(width.min(zone.width() - 2. * space::L), size::DOCK))
-}
+/// Below this window width the dock's destinations drop their labels to give the player room.
+pub const DOCK_LABELS_FROM: f32 = 1360.;
 
-/// Song column, centred transport column and action column of the player bar.
-pub fn player_layout(bounds: Rect) -> [Rect; 3] {
-    let side = (bounds.width() * 0.25).clamp(238., 310.);
-    let right_width = (bounds.width() * 0.27).clamp(250., 330.);
-    let center_width = (bounds.width() - 2. * side.max(right_width) - 32.).min(620.);
-    let middle = Rect::from_center_size(bounds.center(), Vec2::new(center_width, bounds.height()));
-    [Rect::from_min_max(bounds.min, Pos2::new(bounds.left() + side, bounds.bottom())), middle, Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max)]
+/// The dock's columns, left to right: destinations, song, transport (centred in the space
+/// between the song and the actions), and player actions.
+pub fn player_layout(bounds: Rect) -> [Rect; 4] {
+    let w = bounds.width();
+    let item = if w >= DOCK_LABELS_FROM { DOCK_ITEM } else { DOCK_ITEM_COMPACT };
+    let nav = Rect::from_min_size(bounds.min, Vec2::new(DOCK_ITEMS.len() as f32 * item, bounds.height()));
+    let song_w = (w * 0.16).clamp(150., 260.);
+    let song = Rect::from_min_size(Pos2::new(nav.right() + space::L + 1. + space::L, bounds.top()), Vec2::new(song_w, bounds.height()));
+    let right_width = (w * 0.24).clamp(250., 330.);
+    let right = Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max);
+    let gap = Rect::from_min_max(Pos2::new(song.right() + space::L, bounds.top()), Pos2::new(right.left() - space::L, bounds.bottom()));
+    let middle = Rect::from_center_size(gap.center(), Vec2::new(gap.width().min(620.), bounds.height()));
+    [nav, song, middle, right]
 }
 
 impl Nigtube {
@@ -173,37 +170,23 @@ impl Nigtube {
         ui.painter().galley(Pos2::new(logo.right() + space::M, r.center().y - galley.size().y * 0.5), galley, color::TEXT);
     }
 
-    /// The navigation dock: one row of labelled icon buttons, centred above the player bar.
-    pub(crate) fn dock(&mut self, ctx: &egui::Context, zone: Rect) {
-        let bar = dock_rect(zone);
-        Self::region(ctx, "dock", bar, egui::Margin::symmetric(space::S as i8, space::XS as i8), |ui| {
-            let painter = ui.painter();
-            painter.rect_filled(bar, radius::XL, color::RAISED);
-            painter.rect_stroke(bar, radius::XL, egui::Stroke::new(1_f32, color::STROKE_STRONG), egui::StrokeKind::Inside);
-            ui.spacing_mut().item_spacing.x = 0.;
-            let item = Vec2::new((ui.available_width() / DOCK_ITEMS.len() as f32).min(DOCK_ITEM), bar.height() - 2. * space::XS);
-            ui.horizontal(|ui| {
-                for (id, label) in DOCK_ITEMS {
-                    self.dock_item(ui, id, label, item);
-                }
-            });
-        });
-    }
-
     fn dock_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, item: Vec2) {
-        let selected = self.page == id;
+        let selected = !self.full_player && self.page == id;
         let (r, response) = ui.allocate_exact_size(item, egui::Sense::click());
         buttons::surface(ui, r, &response, selected, radius::L);
         let name = if id == "audio" { "Audio & effects" } else { label };
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let response = if id == "audio" { response.on_hover_text("Audio output & effects") } else { response };
-        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
+                let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
         let hover = ui.ctx().animate_bool_with_time(response.id.with("dock-hover"), response.hovered(), ui.style().animation_time);
         let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
-        let icon_at = Pos2::new(r.center().x, r.top() + 19.);
+        let labelled = r.width() >= DOCK_ITEM - 0.5;
+        let icon_at = if labelled { Pos2::new(r.center().x, r.top() + 19.) } else { r.center() };
         icons::paint(ui.painter(), Rect::from_center_size(icon_at, Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
-        ui.painter().text(Pos2::new(r.center().x, r.bottom() - 15.), egui::Align2::CENTER_CENTER, label, font(if selected { Type::Label } else { Type::Caption }), fg);
+        let response = if labelled { response } else { response.on_hover_text(name) };
+        if labelled {
+            ui.painter().text(Pos2::new(r.center().x, r.bottom() - 15.), egui::Align2::CENTER_CENTER, label, font(if selected { Type::Label } else { Type::Caption }), fg);
+        }
         if selected {
             // A short bar under the label marks the current page as well as the colour change.
             ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 4.), Vec2::new(16., 3.)), 1.5, theme::accent(ui.ctx()));
@@ -275,6 +258,7 @@ impl Nigtube {
     /// Opens a destination from the dock.
     pub(crate) fn go_to(&mut self, ctx: &egui::Context, id: &str) {
         if id == "audio" { self.open_audio(); return; }
+        if self.full_player { self.close_full_player(ctx); }
         if id == "lyrics" { self.open_lyrics(ctx); return; }
         self.page = id.into();
         if id == "home" {
@@ -371,7 +355,16 @@ impl Nigtube {
     pub(crate) fn player(&mut self, ctx: &egui::Context, rect: Rect) {
         Self::region(ctx, "player", rect, super::margins::PLAYER, |ui| {
             let bounds = ui.available_rect_before_wrap();
-            let [left, middle, right] = player_layout(bounds);
+            let [nav, left, middle, right] = player_layout(bounds);
+            // Destinations
+            let item = Vec2::new(nav.width() / DOCK_ITEMS.len() as f32, 56.);
+            let mut nav_ui = ui.new_child(egui::UiBuilder::new().id_salt("dock-nav").max_rect(nav).layout(Layout::left_to_right(Align::Center)));
+            nav_ui.spacing_mut().item_spacing.x = 0.;
+            for (id, label) in DOCK_ITEMS {
+                self.dock_item(&mut nav_ui, id, label, item);
+            }
+            let divider = nav.right() + space::L + 0.5;
+            ui.painter().vline(divider, (bounds.center().y - 22.)..=(bounds.center().y + 22.), egui::Stroke::new(1_f32, color::STROKE_STRONG));
             // Song
             let cover = Rect::from_min_size(Pos2::new(left.left(), left.center().y - 28.), Vec2::splat(56.));
             let text_x = cover.right() + space::M;
@@ -449,8 +442,7 @@ impl Nigtube {
                 ui.add_sized([40., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
             }).inner;
             let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
-            let show_audio = right.width() >= 300.;
-            let fixed = 40. + 20. + space::S + size::HIT * if show_audio { 4. } else { 3. } + space::XS * if show_audio { 8. } else { 7. };
+            let fixed = 40. + 20. + space::S + size::HIT * 3. + space::XS * 7.;
             let slider_w = (right.width() - fixed).clamp(56., 110.);
             let mut volume = percent as f32;
             let slider = buttons::bar_slider(&mut actions, egui::Id::new("volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume));
@@ -464,7 +456,6 @@ impl Nigtube {
             let (vr, _) = actions.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
             icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
             actions.add_space(space::S);
-            if show_audio && icons::button(&mut actions, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
             if actions.add_enabled_ui(has_track || self.full_player, |ui| icons::toggle(ui, Icon::Lyrics, if self.full_lyrics && self.full_player { "Show album artwork" } else { "Full-screen lyrics" }, self.full_player && self.full_lyrics)).inner.clicked() {
                 if self.full_player && self.full_lyrics { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
             }
@@ -562,27 +553,25 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
 mod tests {
     use super::*;
     #[test]
-    fn transport_stays_centered_without_overlapping_song_or_actions() {
-        for width in [980., 1081., 1400., 1860., 2500.] {
+    fn dock_columns_do_not_overlap_and_keep_room_for_the_transport() {
+        for width in [1040., 1081., 1400., 1860., 2500.] { // 1040 is the smallest window size
             let bounds = Rect::from_min_size(Pos2::new(30., 800.), Vec2::new(width, 64.));
-            let [song, transport, actions] = player_layout(bounds);
-            assert!((transport.center().x - bounds.center().x).abs() < 0.1);
+            let [nav, song, transport, actions] = player_layout(bounds);
+            assert!(nav.right() + 15. <= song.left());
             assert!(song.right() + 15. <= transport.left());
             assert!(transport.right() + 15. <= actions.left());
-            assert!(actions.width() >= 238.);
-            assert!(transport.width() >= 320.);
-            assert!(bounds.contains_rect(song) && bounds.contains_rect(actions));
+            assert!(actions.width() >= 250.);
+            assert!(transport.width() >= 300., "transport too narrow at {width}");
+            assert!(nav.width() / DOCK_ITEMS.len() as f32 >= size::HIT_L, "dock buttons keep a comfortable hit size");
+            assert!(bounds.contains_rect(nav) && bounds.contains_rect(song) && bounds.contains_rect(actions));
         }
     }
     #[test]
     fn shell_regions_do_not_overlap_and_keep_content_above_the_player() {
         for (w, h, rail) in [(1040., 700., false), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
             let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail);
-            assert!(s.main.bottom() <= s.dock.top() && s.dock.bottom() <= s.player.top(), "content must end above the dock and the dock above the player");
+            assert!(s.main.bottom() + 8. <= s.player.top(), "content must end above the dock");
             assert!(s.main.right() <= s.rail.left() + 0.1);
-            let dock = dock_rect(s.dock);
-            assert!(s.dock.contains_rect(dock) && (dock.center().x - s.main.center().x).abs() < 0.1, "dock is centred under the content");
-            assert!(dock.width() / DOCK_ITEMS.len() as f32 >= size::HIT_L, "dock buttons keep a comfortable hit size");
             assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
             assert!(s.player.left() >= 0. && s.player.right() <= w && s.player.bottom() <= h);
             assert!(s.main.width() >= 560., "main column too narrow at {w}");
