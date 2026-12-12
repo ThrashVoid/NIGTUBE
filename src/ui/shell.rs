@@ -1,4 +1,4 @@
-//! App chrome: window layout, floating toolbar, sidebar, now-playing rail and the player bar.
+//! App chrome: window layout, toolbar, navigation dock, now-playing rail and the player bar.
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -13,8 +13,9 @@ use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 /// Window regions for the library layout.
 #[derive(Clone, Copy, Debug)]
 pub struct Shell {
-    pub sidebar: Rect,
     pub main: Rect,
+    /// Strip between the content and the player that holds the centred navigation dock.
+    pub dock: Rect,
     pub rail: Rect,
     pub toolbar: Rect,
     pub player: Rect,
@@ -23,19 +24,34 @@ pub struct Shell {
 /// Height of the player bar, docked edge to edge along the bottom of the window.
 pub const PLAYER_ZONE: f32 = size::PLAYER;
 
-/// Opaque regions: sidebar and rail run from the top of the window down to the docked
-/// player bar; the toolbar sits at the top of the content column, not floating over it.
+/// Height of the strip that holds the navigation dock, above the player bar.
+pub const DOCK_ZONE: f32 = size::DOCK + 2. * space::S;
+
+/// Opaque regions: the toolbar runs along the top of the content column, the rail runs from
+/// the top of the window down to the docked player bar, and the navigation dock sits centred
+/// in its own strip just above the player, so content never scrolls underneath it.
 pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
     let w = screen.width();
-    let side = (w * 0.16).clamp(220., 256.);
     let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
     let top_h = screen.height() - PLAYER_ZONE;
-    let sidebar = Rect::from_min_size(screen.min, Vec2::new(side, top_h));
     let rail = Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top()), Pos2::new(screen.right(), screen.top() + top_h));
-    let toolbar = Rect::from_min_max(Pos2::new(sidebar.right() + 16., screen.top() + 8.), Pos2::new(rail.left() - 16., screen.top() + 8. + size::TOOLBAR));
-    let main = Rect::from_min_max(Pos2::new(sidebar.right(), toolbar.bottom()), Pos2::new(rail.left(), screen.top() + top_h - 8.));
+    let toolbar = Rect::from_min_max(Pos2::new(screen.left() + 16., screen.top() + 8.), Pos2::new(rail.left() - 16., screen.top() + 8. + size::TOOLBAR));
+    let dock = Rect::from_min_max(Pos2::new(screen.left(), screen.top() + top_h - DOCK_ZONE), Pos2::new(rail.left(), screen.top() + top_h));
+    let main = Rect::from_min_max(Pos2::new(screen.left(), toolbar.bottom()), Pos2::new(rail.left(), dock.top()));
     let player = Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - size::PLAYER), Vec2::new(w, size::PLAYER));
-    Shell { sidebar, main, rail, toolbar, player }
+    Shell { main, dock, rail, toolbar, player }
+}
+
+/// Destinations in the navigation dock, in order: id, label.
+pub const DOCK_ITEMS: [(&str, &str); 6] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio")];
+
+/// Width of one dock button; wide enough for the longest label at the caption size.
+pub const DOCK_ITEM: f32 = 80.;
+
+/// The dock's own rectangle, centred in its strip.
+pub fn dock_rect(zone: Rect) -> Rect {
+    let width = DOCK_ITEMS.len() as f32 * DOCK_ITEM + 2. * space::S;
+    Rect::from_center_size(zone.center(), Vec2::new(width.min(zone.width() - 2. * space::L), size::DOCK))
 }
 
 /// Song column, centred transport column and action column of the player bar.
@@ -77,6 +93,8 @@ impl Nigtube {
         Self::region(ctx, "toolbar", rect, super::margins::TOOLBAR, |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
             ui.horizontal_centered(|ui| {
+                self.brand(ui);
+                ui.add_space(space::L);
                 if ui.add_enabled_ui(!self.nav_back.is_empty(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() {
                     if let Some(page) = self.nav_back.pop() {
                         self.nav_forward.push(self.page.clone());
@@ -92,7 +110,7 @@ impl Nigtube {
                     }
                 }
                 ui.add_space(space::M);
-                // The right cluster is three icon buttons; search takes the remaining width up to a comfortable measure.
+                // The right cluster is two icon buttons and the account button; search takes the remaining width up to a comfortable measure.
                 let right_cluster = 3. * size::HIT + 2. * space::XS + space::L + 2. * theme::FOCUS_GAP;
                 let search_width = (ui.available_width() - right_cluster).clamp(160., 560.);
                 let (field, field_response) = ui.allocate_exact_size(Vec2::new(search_width, size::HIT_L), egui::Sense::click());
@@ -122,7 +140,7 @@ impl Nigtube {
                 if input.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
                 if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if icons::button(ui, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
+                    self.account_button(ui);
                     let appearance = icons::toggle(ui, Icon::Appearance, "Appearance", self.settings);
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(super::overlays::APPEARANCE_ANCHOR), appearance.rect));
                     if appearance.clicked() { self.settings = !self.settings; }
@@ -144,55 +162,83 @@ impl Nigtube {
         }
     }
 
-    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "sidebar", rect, super::margins::SIDEBAR, |ui| {
-            // Brand, vertically aligned with the toolbar.
-            let (brand, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::TOOLBAR), egui::Sense::hover());
-            let logo = Rect::from_center_size(Pos2::new(brand.left() + 4. + 13., brand.center().y), Vec2::splat(26.));
-            egui::Image::new(&self.logo).paint_at(ui, logo);
-            let mut job = egui::text::LayoutJob::default();
-            job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT, extra_letter_spacing: 2.2, ..Default::default() });
-            let galley = ui.painter().layout_job(job);
-            ui.painter().galley(Pos2::new(logo.right() + space::M, brand.center().y - galley.size().y * 0.5), galley, color::TEXT);
-            ui.add_space(space::XL);
-            section_label(ui, "Browse");
-            for (id, label) in [("home", "Home"), ("search", "Search"), ("library", "Playlists")] {
-                self.nav_item(ui, id, label, rect);
-            }
-            ui.add_space(space::XL);
-            section_label(ui, "Your library");
-            for (id, label) in [("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects")] {
-                self.nav_item(ui, id, label, rect);
-            }
-            let card_h = 56.;
-            ui.add_space((ui.available_height() - card_h - space::S).max(space::L));
-            self.account_card(ui, card_h);
+    /// Logo and word mark at the start of the toolbar.
+    fn brand(&self, ui: &mut egui::Ui) {
+        let mut job = egui::text::LayoutJob::default();
+        job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT, extra_letter_spacing: 2.2, ..Default::default() });
+        let galley = ui.painter().layout_job(job);
+        let (r, _) = ui.allocate_exact_size(Vec2::new(26. + space::M + galley.size().x, size::HIT), egui::Sense::hover());
+        let logo = Rect::from_center_size(Pos2::new(r.left() + 13., r.center().y), Vec2::splat(26.));
+        egui::Image::new(&self.logo).paint_at(ui, logo);
+        ui.painter().galley(Pos2::new(logo.right() + space::M, r.center().y - galley.size().y * 0.5), galley, color::TEXT);
+    }
+
+    /// The navigation dock: one row of labelled icon buttons, centred above the player bar.
+    pub(crate) fn dock(&mut self, ctx: &egui::Context, zone: Rect) {
+        let bar = dock_rect(zone);
+        Self::region(ctx, "dock", bar, egui::Margin::symmetric(space::S as i8, space::XS as i8), |ui| {
+            let painter = ui.painter();
+            painter.rect_filled(bar, radius::XL, color::RAISED);
+            painter.rect_stroke(bar, radius::XL, egui::Stroke::new(1_f32, color::STROKE_STRONG), egui::StrokeKind::Inside);
+            ui.spacing_mut().item_spacing.x = 0.;
+            let item = Vec2::new((ui.available_width() / DOCK_ITEMS.len() as f32).min(DOCK_ITEM), bar.height() - 2. * space::XS);
+            ui.horizontal(|ui| {
+                for (id, label) in DOCK_ITEMS {
+                    self.dock_item(ui, id, label, item);
+                }
+            });
         });
     }
 
-    fn account_card(&mut self, ui: &mut egui::Ui, height: f32) {
-        let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
-        ui.painter().rect_filled(r, radius::L, color::RAISED);
-        buttons::surface(ui, r, &response, false, radius::L);
-        ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE_STRONG), egui::StrokeKind::Inside);
+    fn dock_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, item: Vec2) {
+        let selected = self.page == id;
+        let (r, response) = ui.allocate_exact_size(item, egui::Sense::click());
+        buttons::surface(ui, r, &response, selected, radius::L);
+        let name = if id == "audio" { "Audio & effects" } else { label };
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let response = if id == "audio" { response.on_hover_text("Audio output & effects") } else { response };
+        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("dock-hover"), response.hovered(), ui.style().animation_time);
+        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
+        let icon_at = Pos2::new(r.center().x, r.top() + 19.);
+        icons::paint(ui.painter(), Rect::from_center_size(icon_at, Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
+        ui.painter().text(Pos2::new(r.center().x, r.bottom() - 15.), egui::Align2::CENTER_CENTER, label, font(if selected { Type::Label } else { Type::Caption }), fg);
+        if selected {
+            // A short bar under the label marks the current page as well as the colour change.
+            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 4.), Vec2::new(16., 3.)), 1.5, theme::accent(ui.ctx()));
+        }
+        if id == "downloads" {
+            let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
+            if active > 0 {
+                let badge = Rect::from_center_size(Pos2::new(icon_at.x + 14., icon_at.y - 8.), Vec2::new(20., 16.));
+                ui.painter().rect_filled(badge, 8., theme::accent(ui.ctx()));
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
+            }
+        }
+        if response.clicked() { self.go_to(ui.ctx(), id); }
+    }
+
+    /// Account avatar at the end of the toolbar; opens the account menu.
+    fn account_button(&mut self, ui: &mut egui::Ui) {
+        let (r, response) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::click());
         let connected = self.snapshot.connected;
         let name = if connected && !self.home_profile.is_empty() { self.home_profile.clone() } else if connected { "Your account".into() } else { "Sign in".into() };
-        let centre = Pos2::new(r.left() + 12. + 16., r.center().y);
+        buttons::surface(ui, r, &response, false, size::HIT * 0.5);
         if connected {
-            buttons::avatar(ui.painter(), centre, 32., &name, theme::accent(ui.ctx()));
+            buttons::avatar(ui.painter(), r.center(), 28., &name, theme::accent(ui.ctx()));
         } else {
-            ui.painter().circle_filled(centre, 16., color::SURFACE_STRONG);
-            icons::paint(ui.painter(), Rect::from_center_size(centre, Vec2::splat(16.)), Icon::Music, color::TEXT_2);
+            ui.painter().circle_filled(r.center(), 14., color::SURFACE_STRONG);
+            icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(size::ICON_S)), Icon::Music, color::TEXT_2);
         }
-        let text_x = centre.x + 16. + space::M;
-        let max_w = r.right() - 36. - text_x;
-        theme::paint_line(ui.painter(), Pos2::new(text_x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &name, font(Type::BodyStrong), color::TEXT, max_w);
+        if connected && !self.home_error.is_empty() {
+            ui.painter().circle_filled(r.right_top() + Vec2::new(-6., 6.), 4., color::DANGER);
+        }
         let status = if !connected { "Not connected" } else if self.home_error.is_empty() { "Signed in" } else { "Needs reconnecting" };
-        theme::paint_line(ui.painter(), Pos2::new(text_x, r.center().y + 2.), egui::Align2::LEFT_TOP, status, font(Type::Caption), if !self.home_error.is_empty() && connected { color::DANGER } else { color::TEXT_3 }, max_w);
-        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 20., r.center().y), Vec2::splat(14.)), Icon::ChevronUp, color::TEXT_3);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Account"));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        egui::Popup::menu(&response).align(egui::RectAlign::TOP_START).gap(space::S).width(r.width()).show(|ui| {
+        let label = format!("Account: {name}, {status}");
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{name} · {status}"));
+        egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).gap(space::S).width(240.).show(|ui| {
             self.account_menu_contents(ui);
         });
     }
@@ -226,46 +272,21 @@ impl Nigtube {
         }
     }
 
-    pub(crate) fn nav_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, _rect: Rect) {
-        let selected = self.page == id;
-        let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::NAV_ROW), egui::Sense::click());
-        buttons::surface(ui, r, &response, selected, radius::M);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
-        let hover = ui.ctx().animate_bool_with_time(response.id.with("nav-hover"), response.hovered(), ui.style().animation_time);
-        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
-        if selected {
-            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.left() + 2., r.center().y), Vec2::new(4., 20.)), 2., theme::accent(ui.ctx()));
+    /// Opens a destination from the dock.
+    pub(crate) fn go_to(&mut self, ctx: &egui::Context, id: &str) {
+        if id == "audio" { self.open_audio(); return; }
+        if id == "lyrics" { self.open_lyrics(ctx); return; }
+        self.page = id.into();
+        if id == "home" {
+            self.playlists = false;
+            if self.home.is_empty() { self.refresh_home(); }
         }
-        icons::paint(ui.painter(), Rect::from_center_size(r.left_center() + Vec2::new(22., 0.), Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
-        ui.painter().text(r.left_center() + Vec2::new(44., 0.), egui::Align2::LEFT_CENTER, label, font(if selected { Type::BodyStrong } else { Type::Body }), fg);
-        if id == "downloads" {
-            let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
-            if active > 0 {
-                let badge = Rect::from_center_size(Pos2::new(r.right() - 20., r.center().y), Vec2::new(22., 18.));
-                ui.painter().rect_filled(badge, 9., theme::accent(ui.ctx()).gamma_multiply(0.9));
-                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
-            }
+        if id == "search" {
+            self.search_focus = true;
+            self.tracks.clear();
+            self.playlists = false;
         }
-        if id == "audio" {
-            icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(12.)), Icon::Forward, color::TEXT_3);
-        }
-        if response.clicked() {
-            if id == "audio" { self.open_audio(); return; }
-            if id == "lyrics" { self.open_lyrics(ui.ctx()); return; }
-            self.page = id.into();
-            if id == "home" {
-                self.playlists = false;
-                if self.home.is_empty() { self.refresh_home(); }
-            }
-            if id == "search" {
-                self.search_focus = true;
-                self.tracks.clear();
-                self.playlists = false;
-            }
-            if id == "library" { self.search(true); }
-        }
+        if id == "library" { self.search(true); }
     }
 
     /// The right rail: current song (and the embedded player area), then the queue and history.
@@ -464,11 +485,6 @@ impl Nigtube {
     }
 }
 
-pub(crate) fn section_label(ui: &mut egui::Ui, label: &str) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), egui::Sense::hover());
-    ui.painter().text(Pos2::new(r.left() + 12., r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Overline), color::TEXT_3);
-    ui.add_space(space::XXS);
-}
 
 fn rail_heading(ui: &mut egui::Ui, title: &str, note: Option<&str>, action: Option<(&str, &mut bool)>) {
     ui.horizontal(|ui| {
@@ -562,8 +578,11 @@ mod tests {
     fn shell_regions_do_not_overlap_and_keep_content_above_the_player() {
         for (w, h, rail) in [(1040., 700., false), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
             let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail);
-            assert!(s.main.bottom() + 8. <= s.player.top(), "content must end above the player bar");
-            assert!(s.sidebar.right() <= s.main.left() && s.main.right() <= s.rail.left() + 0.1);
+            assert!(s.main.bottom() <= s.dock.top() && s.dock.bottom() <= s.player.top(), "content must end above the dock and the dock above the player");
+            assert!(s.main.right() <= s.rail.left() + 0.1);
+            let dock = dock_rect(s.dock);
+            assert!(s.dock.contains_rect(dock) && (dock.center().x - s.main.center().x).abs() < 0.1, "dock is centred under the content");
+            assert!(dock.width() / DOCK_ITEMS.len() as f32 >= size::HIT_L, "dock buttons keep a comfortable hit size");
             assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
             assert!(s.player.left() >= 0. && s.player.right() <= w && s.player.bottom() <= h);
             assert!(s.main.width() >= 560., "main column too narrow at {w}");

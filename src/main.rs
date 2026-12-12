@@ -666,16 +666,16 @@ impl Nigtube {
         }
     }
     /// Paints the window's flat backdrop: opaque regions separated by 1 px hairlines.
-    /// Library: canvas for content, chrome for the sidebar, rail and docked player bar.
+    /// Library: canvas for content and the dock strip, chrome for the rail and docked player bar.
     /// Full screen: a deep solid shade of the artwork colour with the same player bar.
-    fn background(&self, ctx: &egui::Context, screen: Rect, sidebar: Rect, rail: Rect, player: Rect) {
+    fn background(&self, ctx: &egui::Context, screen: Rect, rail: Rect, player: Rect) {
         let painter = ctx.layer_painter(egui::LayerId::background());
         let line = egui::Stroke::new(1_f32, theme::color::STROKE);
         if self.full_player {
             painter.rect_filled(screen, 0., theme::stage_from(self.accent));
         } else {
             painter.rect_filled(screen, 0., theme::color::CANVAS);
-            for (panel, edge) in [(sidebar, sidebar.right() - 0.5), (rail, rail.left() + 0.5)] {
+            for (panel, edge) in [(rail, rail.left() + 0.5)] {
                 if panel.width() < 1. { continue; }
                 let full = Rect::from_min_max(Pos2::new(panel.left(), screen.top()), Pos2::new(panel.right(), player.top()));
                 painter.rect_filled(full, 0., theme::color::CHROME);
@@ -844,10 +844,10 @@ impl eframe::App for Nigtube {
         } else if self.full_player {
             self.full_player_view(ctx, screen, player);
         } else {
-            self.background(ctx, screen, layout.sidebar, layout.rail, player);
+            self.background(ctx, screen, layout.rail, player);
             self.toolbar(ctx, layout.toolbar);
-            self.sidebar(ctx, layout.sidebar);
             self.main_panel(ctx, layout.main);
+            self.dock(ctx, layout.dock);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
             self.player(ctx, player);
         }

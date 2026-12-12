@@ -35,11 +35,12 @@ pub mod size {
     pub const HIT_L: f32 = 40.;
     pub const ICON: f32 = 18.;
     pub const ICON_S: f32 = 16.;
-    pub const NAV_ROW: f32 = 40.;
     pub const ROW: f32 = 56.;
     pub const ROW_COVER: f32 = 40.;
     pub const TOOLBAR: f32 = 56.;
     pub const PLAYER: f32 = 88.;
+    /// Height of the navigation dock: icon, label and padding.
+    pub const DOCK: f32 = 64.;
     pub const PLAY: f32 = 44.;
     pub const CARD_MIN: f32 = 164.;
 }
@@ -52,7 +53,7 @@ pub mod color {
     use eframe::egui::Color32;
     /// Main content area.
     pub const CANVAS: Color32 = Color32::from_rgb(18, 20, 24);
-    /// Fixed chrome: sidebar, now-playing rail and the player bar.
+    /// Fixed chrome: now-playing rail and the player bar.
     pub const CHROME: Color32 = Color32::from_rgb(24, 27, 32);
     /// Popovers, dialogs, menus, toasts and cards that sit above the canvas.
     pub const RAISED: Color32 = Color32::from_rgb(32, 36, 43);

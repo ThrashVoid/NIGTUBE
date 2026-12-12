@@ -54,7 +54,7 @@ impl Nigtube {
     pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
         let top = Rect::from_min_size(screen.min + Vec2::new(14., 14.), Vec2::new(screen.width() - 28., size::TOOLBAR));
         let empty = Rect::from_min_size(screen.min, Vec2::ZERO);
-        self.background(ctx, screen, empty, empty, player);
+        self.background(ctx, screen, empty, player);
         self.full_toolbar(ctx, top);
         let area = Rect::from_min_max(Pos2::new(screen.left() + 56., top.bottom() + 32.), Pos2::new(screen.right() - 56., player.top() - 32.));
         let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else {
@@ -154,7 +154,7 @@ impl Nigtube {
     pub(crate) fn full_lyrics_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
         let top = Rect::from_min_size(screen.min + Vec2::new(14., 14.), Vec2::new(screen.width() - 28., size::TOOLBAR));
         let empty = Rect::from_min_size(screen.min, Vec2::ZERO);
-        self.background(ctx, screen, empty, empty, player);
+        self.background(ctx, screen, empty, player);
         self.full_toolbar(ctx, top);
         let area = Rect::from_min_max(screen.min + Vec2::new(56., top.bottom() + 40.), Pos2::new(screen.right() - 56., player.top() - 24.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);
