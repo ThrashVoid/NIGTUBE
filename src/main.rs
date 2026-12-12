@@ -666,7 +666,7 @@ impl Nigtube {
         }
     }
     /// Paints the window's flat backdrop: opaque regions separated by 1 px hairlines.
-    /// Library: canvas for content, chrome for the rail and the dock along the bottom.
+    /// Library: canvas for content; the rail and the dock float on it as rounded panels.
     /// Full screen: a deep solid shade of the artwork colour with the same player bar.
     fn background(&self, ctx: &egui::Context, screen: Rect, rail: Rect, player: Rect) {
         let painter = ctx.layer_painter(egui::LayerId::background());
@@ -675,15 +675,14 @@ impl Nigtube {
             painter.rect_filled(screen, 0., theme::stage_from(self.accent));
         } else {
             painter.rect_filled(screen, 0., theme::color::CANVAS);
-            for (panel, edge) in [(rail, rail.left() + 0.5)] {
-                if panel.width() < 1. { continue; }
-                let full = Rect::from_min_max(Pos2::new(panel.left(), screen.top()), Pos2::new(panel.right(), player.top()));
-                painter.rect_filled(full, 0., theme::color::CHROME);
-                painter.vline(edge, full.y_range(), line);
+            if rail.width() > 1. {
+                painter.rect_filled(rail, theme::radius::XL, theme::color::CHROME);
+                painter.rect_stroke(rail, theme::radius::XL, line, egui::StrokeKind::Inside);
             }
         }
-        painter.rect_filled(player, 0., theme::color::CHROME);
-        painter.hline(player.x_range(), player.top() + 0.5, line);
+        // The dock floats as a rounded bar with a clear border on every backdrop.
+        painter.rect_filled(player, theme::radius::XXL, theme::color::CHROME);
+        painter.rect_stroke(player, theme::radius::XXL, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
     }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
@@ -813,7 +812,7 @@ impl eframe::App for Nigtube {
             if let Some(query)=fixture["suggestion_query"].as_str(){if self.query!=query{self.query=query.into();let local=serde_json::from_value(fixture["suggestion_items"].clone()).unwrap_or_default();self.suggestions.edit(query,local,std::time::Instant::now());self.suggestions.step(false);}}
         }
         self.update_state(ctx);
-        let animation_time=if self.live{0.12}else{0.};
+        let animation_time=if self.live{theme::MOTION}else{0.};
         if ctx.style().animation_time!=animation_time{ctx.style_mut(|s|s.animation_time=animation_time);}
         if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
             self.search_focus=true;

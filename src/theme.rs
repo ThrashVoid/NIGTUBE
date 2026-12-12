@@ -18,14 +18,17 @@ pub mod space {
     pub const SECTION: f32 = 40.;
 }
 
+/// Length of hover, press and state transitions: short enough to feel immediate.
+pub const MOTION: f32 = 0.08;
+
 /// Corner radii. Artwork uses `M`; floating surfaces use `XL`.
 pub mod radius {
     pub const XS: f32 = 4.;
-    pub const S: f32 = 6.;
-    pub const M: f32 = 8.;
-    pub const L: f32 = 12.;
-    pub const XL: f32 = 16.;
-    pub const XXL: f32 = 24.;
+    pub const S: f32 = 8.;
+    pub const M: f32 = 10.;
+    pub const L: f32 = 14.;
+    pub const XL: f32 = 20.;
+    pub const XXL: f32 = 28.;
 }
 
 /// Control and layout dimensions. Every pointer target is at least `HIT` square,
@@ -303,7 +306,7 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
         w.fg_stroke = egui::Stroke::new(1.5_f32, fg);
     }
     style.visuals = v;
-    style.animation_time = if live { 0.12 } else { 0. };
+    style.animation_time = if live { MOTION } else { 0. };
     let sp = &mut style.spacing;
     sp.item_spacing = egui::vec2(space::S, space::S);
     sp.button_padding = egui::vec2(space::M, 6.);

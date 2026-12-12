@@ -20,18 +20,26 @@ pub struct Shell {
 }
 
 /// Height of the dock: navigation and player in one bar, edge to edge along the bottom of the window.
-pub const PLAYER_ZONE: f32 = size::PLAYER;
+pub const PLAYER_ZONE: f32 = size::PLAYER + 2. * FLOAT_GAP;
 
-/// Opaque regions: the toolbar runs along the top of the content column and the rail runs
-/// from the top of the window down to the dock, which spans the full width at the bottom.
+/// Space between the window edge and the floating dock and rail.
+pub const FLOAT_GAP: f32 = 12.;
+
+/// Opaque regions: the toolbar runs along the top of the content column; the rail and the
+/// dock float as rounded panels, inset from the window edge, with the dock along the bottom.
 pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
     let w = screen.width();
     let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
     let top_h = screen.height() - PLAYER_ZONE;
-    let rail = Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top()), Pos2::new(screen.right(), screen.top() + top_h));
-    let toolbar = Rect::from_min_max(Pos2::new(screen.left() + 16., screen.top() + 8.), Pos2::new(rail.left() - 16., screen.top() + 8. + size::TOOLBAR));
-    let main = Rect::from_min_max(Pos2::new(screen.left(), toolbar.bottom()), Pos2::new(rail.left(), screen.top() + top_h - 8.));
-    let player = Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - size::PLAYER), Vec2::new(w, size::PLAYER));
+    let rail = if rail_w > 0. {
+        Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top() + FLOAT_GAP), Pos2::new(screen.right() - FLOAT_GAP, screen.top() + top_h))
+    } else {
+        Rect::from_min_max(Pos2::new(screen.right(), screen.top()), Pos2::new(screen.right(), screen.top() + top_h))
+    };
+    let content_right = if rail_w > 0. { rail.left() - FLOAT_GAP } else { screen.right() };
+    let toolbar = Rect::from_min_max(Pos2::new(screen.left() + 16., screen.top() + 8.), Pos2::new(content_right - 16., screen.top() + 8. + size::TOOLBAR));
+    let main = Rect::from_min_max(Pos2::new(screen.left(), toolbar.bottom()), Pos2::new(content_right, screen.top() + top_h));
+    let player = Rect::from_min_max(Pos2::new(screen.left() + FLOAT_GAP, screen.bottom() - FLOAT_GAP - size::PLAYER), Pos2::new(screen.right() - FLOAT_GAP, screen.bottom() - FLOAT_GAP));
     Shell { main, rail, toolbar, player }
 }
 
@@ -173,7 +181,7 @@ impl Nigtube {
     fn dock_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, item: Vec2) {
         let selected = !self.full_player && self.page == id;
         let (r, response) = ui.allocate_exact_size(item, egui::Sense::click());
-        buttons::surface(ui, r, &response, selected, radius::L);
+        buttons::surface(ui, r, &response, selected, radius::XL);
         let name = if id == "audio" { "Audio & effects" } else { label };
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -276,6 +284,9 @@ impl Nigtube {
     /// The right rail: current song (and the embedded player area), then the queue and history.
     pub(crate) fn now_panel(&mut self, ctx: &egui::Context, rect: Rect) {
         Self::region(ctx, "now", rect, super::margins::NOW, |ui| {
+            // Rows stop at the inner edge so the rounded panel keeps clear padding at its foot.
+            let inner = ui.max_rect();
+            ui.set_clip_rect(Rect::from_min_max(rect.min, Pos2::new(rect.right(), inner.bottom())));
             let width = ui.available_width();
             let current = self.snapshot.current.clone();
             let (head, _) = ui.allocate_exact_size(Vec2::new(width, size::TOOLBAR), egui::Sense::hover());
@@ -363,8 +374,6 @@ impl Nigtube {
             for (id, label) in DOCK_ITEMS {
                 self.dock_item(&mut nav_ui, id, label, item);
             }
-            let divider = nav.right() + space::L + 0.5;
-            ui.painter().vline(divider, (bounds.center().y - 22.)..=(bounds.center().y + 22.), egui::Stroke::new(1_f32, color::STROKE_STRONG));
             // Song
             let cover = Rect::from_min_size(Pos2::new(left.left(), left.center().y - 28.), Vec2::splat(56.));
             let text_x = cover.right() + space::M;
@@ -438,6 +447,7 @@ impl Nigtube {
                 v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
                 v.widgets.inactive.fg_stroke.color = color::TEXT_2;
+                v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
                 ui.style_mut().override_font_id = Some(font(Type::Caption));
                 ui.add_sized([40., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
             }).inner;
@@ -571,6 +581,7 @@ mod tests {
         for (w, h, rail) in [(1040., 700., false), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
             let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail);
             assert!(s.main.bottom() + 8. <= s.player.top(), "content must end above the dock");
+            assert!(!rail || s.main.right() + 8. <= s.rail.left(), "content keeps a gap before the floating rail");
             assert!(s.main.right() <= s.rail.left() + 0.1);
             assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
             assert!(s.player.left() >= 0. && s.player.right() <= w && s.player.bottom() <= h);

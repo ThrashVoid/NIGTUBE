@@ -10,7 +10,7 @@
 
 ## Direction
 
-A quiet charcoal canvas lets album artwork carry the colour. Glass, blur and refraction were removed: every surface is opaque, panels are separated by a lighter fill and a 1px border, and navigation and the player share one full-width dock at the bottom. The artwork palette now sets only the accent and the full-screen backdrop, which is mixed into a dark solid so text contrast holds for any cover.
+A quiet charcoal canvas lets album artwork carry the colour. Glass, blur and refraction were removed: every surface is opaque, panels are separated by a lighter fill and a 1px border, and navigation and the player share one dock at the bottom. The dock and the right rail float as rounded panels inset from the window edge; corner radii run 8, 10, 14, 20 and 28px from small controls to panels, and hover and press feedback takes 80 ms (none when Animations is off). The artwork palette now sets only the accent and the full-screen backdrop, which is mixed into a dark solid so text contrast holds for any cover.
 
 Accessibility targets: WCAG 2.1 AA contrast for text (4.5:1) and control outlines (3:1) on every surface and state fill, checked by unit tests in theme.rs; a 2px focus ring with a 2px gap on all controls; hit targets of at least 36px; no uppercase letter-spaced labels.
 
