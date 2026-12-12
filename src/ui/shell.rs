@@ -19,7 +19,7 @@ pub struct Shell {
     pub player: Rect,
 }
 
-/// Height of the dock: navigation and player in one bar, edge to edge along the bottom of the window.
+/// Height reserved at the bottom of the window for the floating dock (navigation and player in one bar).
 pub const PLAYER_ZONE: f32 = size::PLAYER + 2. * FLOAT_GAP;
 
 /// Space between the window edge and the floating dock and rail.
@@ -55,14 +55,35 @@ pub const DOCK_LABELS_FROM: f32 = 1360.;
 
 /// The dock's columns, left to right: destinations, song, transport (centred in the space
 /// between the song and the actions), and player actions.
+/// In a dock narrower than this the volume slider is left out (the volume number stays, and
+/// can be dragged or typed into), and the room goes to the song title.
+pub const DOCK_SLIDER_FROM: f32 = 1100.;
+
+/// Narrowest the transport column gets: the five transport buttons, and a usable seek bar.
+const TRANSPORT_MIN: f32 = 300.;
+
+/// The actions column without the volume slider: volume number and icon, and three buttons.
+const ACTIONS_MIN: f32 = 200.;
+
+/// Width the volume slider gets in an actions column of `width`, or `None` if it doesn't fit.
+pub fn volume_slider_width(width: f32) -> Option<f32> {
+    let room = width - (40. + 20. + space::S + size::HIT * 3. + space::XS * 7.);
+    (room >= 56.).then(|| room.min(110.))
+}
+
 pub fn player_layout(bounds: Rect) -> [Rect; 4] {
     let w = bounds.width();
     let item = if w >= DOCK_LABELS_FROM { DOCK_ITEM } else { DOCK_ITEM_COMPACT };
     let nav = Rect::from_min_size(bounds.min, Vec2::new(DOCK_ITEMS.len() as f32 * item, bounds.height()));
-    let song_w = (w * 0.16).clamp(150., 260.);
-    let song = Rect::from_min_size(Pos2::new(nav.right() + space::L + 1. + space::L, bounds.top()), Vec2::new(song_w, bounds.height()));
-    let right_width = (w * 0.24).clamp(250., 330.);
+    let song_left = nav.right() + space::L + 1. + space::L;
+    let right_width = if w >= DOCK_SLIDER_FROM { (w * 0.24).clamp(264., 330.) } else { ACTIONS_MIN };
     let right = Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max);
+    // The song column takes its share, but never squeezes the transport below its minimum;
+    // in a compact dock it takes whatever the transport doesn't need, so the title stays legible.
+    let room = right.left() - song_left - 2. * space::L;
+    let transport_ideal = if w >= DOCK_SLIDER_FROM { 360. } else { TRANSPORT_MIN };
+    let song_w = (w * 0.16).max(room - transport_ideal).clamp(120., 260.).min(room - TRANSPORT_MIN);
+    let song = Rect::from_min_size(Pos2::new(song_left, bounds.top()), Vec2::new(song_w, bounds.height()));
     let gap = Rect::from_min_max(Pos2::new(song.right() + space::L, bounds.top()), Pos2::new(right.left() - space::L, bounds.bottom()));
     let middle = Rect::from_center_size(gap.center(), Vec2::new(gap.width().min(620.), bounds.height()));
     [nav, song, middle, right]
@@ -452,12 +473,13 @@ impl Nigtube {
                 ui.add_sized([40., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
             }).inner;
             let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
-            let fixed = 40. + 20. + space::S + size::HIT * 3. + space::XS * 7.;
-            let slider_w = (right.width() - fixed).clamp(56., 110.);
             let mut volume = percent as f32;
-            let slider = buttons::bar_slider(&mut actions, egui::Id::new("volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume));
-            if slider.changed() { percent = volume.round() as _; }
-            if number_changed || slider.changed() {
+            let slider_changed = volume_slider_width(right.width()).is_some_and(|slider_w| {
+                let slider = buttons::bar_slider(&mut actions, egui::Id::new("volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume));
+                slider.changed()
+            });
+            if slider_changed { percent = volume.round() as _; }
+            if number_changed || slider_changed {
                 let volume = crate::audio::volume_from_percent(percent.round());
                 self.snapshot.volume = volume;
                 #[cfg(feature = "desktop")] native::volume(volume);
@@ -564,14 +586,20 @@ mod tests {
     use super::*;
     #[test]
     fn dock_columns_do_not_overlap_and_keep_room_for_the_transport() {
-        for width in [1040., 1081., 1400., 1860., 2500.] { // 1040 is the smallest window size
-            let bounds = Rect::from_min_size(Pos2::new(30., 800.), Vec2::new(width, 64.));
+        // 1040 is the smallest window; the dock's content is inset by the float gap and its margins.
+        for window in [1040., 1081., 1163., 1165., 1400., 1460., 1860., 2500.] {
+            let dock = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(window, 900.)), true).player;
+            let bounds = dock.shrink2(Vec2::new(super::super::margins::PLAYER.left as f32, super::super::margins::PLAYER.top as f32));
+            let width = bounds.width();
             let [nav, song, transport, actions] = player_layout(bounds);
             assert!(nav.right() + 15. <= song.left());
             assert!(song.right() + 15. <= transport.left());
             assert!(transport.right() + 15. <= actions.left());
-            assert!(actions.width() >= 250.);
-            assert!(transport.width() >= 300., "transport too narrow at {width}");
+            assert!(actions.width() >= ACTIONS_MIN);
+            assert!(transport.width() >= TRANSPORT_MIN, "transport too narrow at {window}: {}", transport.width());
+            // Cover (56) and gaps leave at least 110 px for the title: room for "Golden Hours" (about 93 px).
+            assert!(song.width() - 56. - space::M - space::S >= 110., "song title too narrow at {window}: {}", song.width());
+            assert_eq!(volume_slider_width(actions.width()).is_some(), width >= DOCK_SLIDER_FROM, "volume slider at {window}");
             assert!(nav.width() / DOCK_ITEMS.len() as f32 >= size::HIT_L, "dock buttons keep a comfortable hit size");
             assert!(bounds.contains_rect(nav) && bounds.contains_rect(song) && bounds.contains_rect(actions));
         }
