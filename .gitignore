@@ -1,6 +1,7 @@
 /target/
 /tools/
 /oauth-client.json
+/integrations.json
 .env*
 !.env.example
 /dist/

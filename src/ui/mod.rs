@@ -1,7 +1,9 @@
 //! Drawing code for the desktop UI. State handling stays in `main.rs`; these modules only
 //! lay out and paint, then call the existing `Nigtube` actions (play, search, download …).
+pub mod extras;
 pub mod full;
 pub mod home;
+pub mod library;
 pub mod lists;
 pub mod overlays;
 pub mod prefs;

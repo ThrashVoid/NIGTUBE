@@ -19,6 +19,11 @@ Unicode true
 
 Name "${APP}"
 OutFile "${OUTFILE}"
+!ifdef SIGN
+  ; Sign the generated uninstaller and the finished installer (a no-op without a certificate).
+  !uninstfinalize '"${SIGN}" "%1"' = 0
+  !finalize '"${SIGN}" "%1"' = 0
+!endif
 Icon "${STAGE}\nigtube.ico"
 UninstallIcon "${STAGE}\nigtube.ico"
 RequestExecutionLevel user

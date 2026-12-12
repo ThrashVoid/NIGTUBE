@@ -29,6 +29,18 @@ impl Nigtube {
 
     pub(crate) fn playlists_page(&mut self, ui: &mut egui::Ui) {
         page_header(ui, "Playlists", Some("From your YouTube account"), self.busy);
+        if self.snapshot.connected {
+            ui.horizontal(|ui| {
+                let field = ui.add(egui::TextEdit::singleline(&mut self.new_playlist).hint_text("New playlist name").desired_width(240.));
+                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let ready = !self.new_playlist.trim().is_empty();
+                if ui.add_enabled_ui(ready, |ui| buttons::pill(ui, Some(Icon::Plus), "New playlist", Kind::Secondary, Vec2::new(0., size::HIT))).inner.clicked() || (enter && ready) {
+                    let title = std::mem::take(&mut self.new_playlist);
+                    self.create_playlist(title, None);
+                }
+            });
+            ui.add_space(space::L);
+        }
         if self.tracks.is_empty() {
             if self.busy {
                 super::home::skeleton_shelves(ui, self.live, 1, self.layout.cards.scale());
@@ -60,6 +72,9 @@ impl Nigtube {
             CardAction::PlayNext => self.queue_add(track, true),
             CardAction::AddToQueue => self.queue_add(track, false),
             CardAction::Download => self.download(track),
+            CardAction::Like => self.toggle_like(&track),
+            CardAction::AddToPlaylist => self.open_playlist_picker(track),
+            CardAction::RemoveFromPlaylist => self.remove_from_open_playlist(track),
         }
     }
 
@@ -124,6 +139,7 @@ impl Nigtube {
             if ui.add_enabled_ui(count > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
                 start = Some(((ui.input(|i| i.time) * 1000.) as usize % count.max(1), true));
             }
+            self.playlist_owner_controls(ui);
         });
         child.add_space(space::L);
         child.label(text(if self.busy && self.tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
@@ -202,9 +218,9 @@ impl Nigtube {
             actions.set_opacity(if ui.rect_contains_pointer(r) || active { 1. } else { 0. });
             if !collection {
                 let more = icons::button(&mut actions, Icon::More, "More actions");
-                egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| row_menu(ui, &mut chosen, true));
+                egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| row_menu(ui, &mut chosen, true, &track.id));
                 if icons::button(&mut actions, Icon::Download, "Download MP3").clicked() { chosen = Some(CardAction::Download); }
-                egui::Popup::context_menu(&response).show(|ui| row_menu(ui, &mut chosen, true));
+                egui::Popup::context_menu(&response).show(|ui| row_menu(ui, &mut chosen, true, &track.id));
             }
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.clicked() { chosen = Some(CardAction::Open); }
@@ -221,12 +237,14 @@ impl Nigtube {
             ui.vertical(|ui| {
                 ui.label(text("Downloads", Type::Display));
                 ui.add_space(space::XXS);
-                ui.label(text(if saved == 1 { "1 song saved as MP3".to_string() } else { format!("{saved} songs saved as MP3") }, Type::Label));
+                ui.label(text(&format!("{} · plays without an internet connection", if saved == 1 { "1 song saved as MP3".to_string() } else { format!("{saved} songs saved as MP3") }), Type::Label));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if buttons::pill(ui, Some(Icon::Folder), "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
                     #[cfg(feature = "desktop")] native::folder();
                 }
+                if ui.add_enabled_ui(saved > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.play_downloads(true); }
+                if ui.add_enabled_ui(saved > 0, |ui| buttons::pill(ui, Some(Icon::Play), "Play all", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.play_downloads(false); }
             });
         });
         ui.add_space(space::XL);
@@ -250,7 +268,7 @@ impl Nigtube {
         }
         ui.spacing_mut().item_spacing.y = space::S;
         // Rows are drawn from a borrow of the job list; at most one action is applied afterwards.
-        enum JobAction { Play, Reveal, Retry, Cancel }
+        enum JobAction { Play, Reveal, Retry, Cancel, Delete }
         let mut chosen: Option<(JobAction, usize)> = None;
         let gap = ui.spacing().item_spacing.y;
         let last = self.snapshot.jobs.iter().rposition(|j| shown(&j));
@@ -276,7 +294,7 @@ impl Nigtube {
             let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
             ui.painter().rect_filled(cover, radius::M, color::SKELETON());
             Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
-            let actions_width = if job.status == "completed" { 210. } else { 110. };
+            let actions_width = if job.status == "completed" { 256. } else { 110. };
             let inset = 16.;
             let x = cover.right() + space::L;
             let max_w = r.right() - actions_width - x - space::L;
@@ -302,9 +320,11 @@ impl Nigtube {
             actions.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT);
             if job.status == "completed" {
+                if icons::button(&mut actions, Icon::Trash, "Delete download").clicked() { chosen = Some((JobAction::Delete, index)); }
                 if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
                 if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Play, index)); }
             } else if failed {
+                if icons::button(&mut actions, Icon::Close, "Remove from the list").clicked() { chosen = Some((JobAction::Delete, index)); }
                 if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Retry, index)); }
             } else if buttons::pill(&mut actions, None, "Cancel", Kind::Ghost, h).clicked() {
                 chosen = Some((JobAction::Cancel, index));
@@ -323,6 +343,11 @@ impl Nigtube {
             }
             JobAction::Cancel => {
                 #[cfg(feature = "desktop")] native::cancel(job.key.clone());
+            }
+            JobAction::Delete => {
+                if job.status == "completed" { self.confirm_delete_download = Some((job.key.clone(), lyrics::clean(&job.track).0)); } else {
+                    #[cfg(feature = "desktop")] let _ = native::delete_download(job.key.clone());
+                }
             }
         }
     }
@@ -397,10 +422,16 @@ impl Nigtube {
     }
 }
 
-pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, downloadable: bool) {
-    ui.set_min_width(196.);
+pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, downloadable: bool, id: &str) {
+    ui.set_min_width(212.);
     if buttons::menu_item(ui, Some(Icon::Next), "Play next").clicked() { *chosen = Some(CardAction::PlayNext); ui.close(); }
     if buttons::menu_item(ui, Some(Icon::Queue), "Add to queue").clicked() { *chosen = Some(CardAction::AddToQueue); ui.close(); }
+    buttons::menu_separator(ui);
+    let liked = crate::music::library::is_liked(id);
+    if buttons::menu_item(ui, Some(if liked { Icon::HeartFilled } else { Icon::Heart }), if liked { "Remove from Liked music" } else { "Like" }).clicked() { *chosen = Some(CardAction::Like); ui.close(); }
+    if buttons::menu_item(ui, Some(Icon::Plus), "Add to playlist…").clicked() { *chosen = Some(CardAction::AddToPlaylist); ui.close(); }
+    if ui.ctx().data(|d| d.get_temp::<bool>(egui::Id::new(super::library::EDITABLE_COLLECTION))).unwrap_or(false)
+        && buttons::menu_row(ui, Some(Icon::Trash), "Remove from this playlist", buttons::Accessory::None, true).clicked() { *chosen = Some(CardAction::RemoveFromPlaylist); ui.close(); }
     if downloadable {
         buttons::menu_separator(ui);
         if buttons::menu_item(ui, Some(Icon::Download), "Download MP3").clicked() { *chosen = Some(CardAction::Download); ui.close(); }

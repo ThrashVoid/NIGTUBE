@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
     Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut,
+    Heart, HeartFilled, Plus, Moon, MiniPlayer, Keyboard, Update, Trash,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -163,6 +164,68 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
             for x in [0.2, 0.5, 0.8] {
                 p.circle_filled(at(x, 0.5), r.width() * 0.075, color);
             }
+        }
+        Icon::Heart | Icon::HeartFilled => {
+            // Two lobes and a point, as one outline (or a filled shape).
+            let n = 14;
+            let mut pts = Vec::new();
+            for i in 0..=n {
+                let a = std::f32::consts::PI * (1. - i as f32 / n as f32) + 0.1 * (i as f32 / n as f32);
+                pts.push((0.31 + a.cos() * 0.2, 0.36 - a.sin() * 0.2));
+            }
+            for i in 0..=n {
+                let a = std::f32::consts::PI - 0.1 - (std::f32::consts::PI - 0.1) * i as f32 / n as f32;
+                pts.push((0.69 + a.cos() * 0.2, 0.36 - a.sin() * 0.2));
+            }
+            pts.push((0.5, 0.86));
+            pts.push(pts[0]);
+            if icon == Icon::HeartFilled {
+                let centre = at(0.5, 0.5);
+                let ring: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
+                for w in ring.windows(2) {
+                    p.add(egui::Shape::convex_polygon(vec![centre, w[0], w[1]], color, Stroke::NONE));
+                }
+            }
+            poly(&pts);
+        }
+        Icon::Plus => {
+            line((0.5, 0.18), (0.5, 0.82));
+            line((0.18, 0.5), (0.82, 0.5));
+        }
+        Icon::Moon => {
+            // Crescent: an outer arc, closed by a curve bowing toward its centre.
+            let (cx, cy, rad) = (0.48, 0.52, 0.34);
+            let (a0, a1) = (-0.25_f32, 4.93_f32);
+            let n = 24;
+            let mut pts: Vec<(f32, f32)> = (0..=n).map(|i| { let a = a0 + (a1 - a0) * i as f32 / n as f32; (cx + a.cos() * rad, cy + a.sin() * rad) }).collect();
+            let (b, e, c) = (pts[n], pts[0], (0.5, 0.48));
+            for i in 1..=12 {
+                let t = i as f32 / 12.;
+                let u = 1. - t;
+                pts.push((u * u * b.0 + 2. * u * t * c.0 + t * t * e.0, u * u * b.1 + 2. * u * t * c.1 + t * t * e.1));
+            }
+            poly(&pts);
+        }
+        Icon::MiniPlayer => {
+            poly(&[(0.12, 0.2), (0.88, 0.2), (0.88, 0.8), (0.12, 0.8), (0.12, 0.2)]);
+            fill(&[(0.5, 0.5), (0.8, 0.5), (0.8, 0.72), (0.5, 0.72)]);
+        }
+        Icon::Keyboard => {
+            poly(&[(0.08, 0.26), (0.92, 0.26), (0.92, 0.74), (0.08, 0.74), (0.08, 0.26)]);
+            for x in [0.24, 0.42, 0.6, 0.78] {
+                p.circle_filled(at(x, 0.42), r.width() * 0.045, color);
+            }
+            line((0.3, 0.6), (0.7, 0.6));
+        }
+        Icon::Update => {
+            line((0.5, 0.14), (0.5, 0.64));
+            poly(&[(0.28, 0.42), (0.5, 0.64), (0.72, 0.42)]);
+            poly(&[(0.16, 0.66), (0.16, 0.86), (0.84, 0.86), (0.84, 0.66)]);
+        }
+        Icon::Trash => {
+            line((0.16, 0.26), (0.84, 0.26));
+            poly(&[(0.38, 0.26), (0.38, 0.14), (0.62, 0.14), (0.62, 0.26)]);
+            poly(&[(0.24, 0.26), (0.3, 0.86), (0.7, 0.86), (0.76, 0.26)]);
         }
         Icon::Music => {
             poly(&[(0.38, 0.74), (0.38, 0.2), (0.84, 0.12), (0.84, 0.66)]);

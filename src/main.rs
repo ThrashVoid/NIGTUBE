@@ -20,6 +20,8 @@ mod queue;
 mod suggestions;
 mod theme;
 mod ui;
+mod integrations;
+mod updates;
 #[cfg(all(windows,feature="desktop"))]
 mod desktop;
 #[cfg(all(windows,feature="desktop"))]
@@ -81,6 +83,10 @@ enum Message {
     Lyrics(String, Result<lyrics::Lyrics, String>),
     Accent(String, palette::Palette),
     Suggestions(u64,Result<Vec<String>,String>),
+    Library(ui::library::LibraryEvent),
+    /// Update check result, and whether the person asked for it.
+    Update(Result<Option<updates::Release>, String>, bool),
+    LastFm(Result<String, String>),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
 }
@@ -102,6 +108,45 @@ struct Nigtube {
     signin_request: Option<bool>,
     search_focus: bool,
     collection_title: String,
+    /// Browse id of the open collection (e.g. "VLPL…"), for playlist edits.
+    collection_id: String,
+    likes_loaded: bool,
+    like_checked: String,
+    picker: Option<ui::library::Picker>,
+    renaming: Option<String>,
+    new_playlist: String,
+    /// Text size (egui zoom factor) chosen in Settings, and the one last applied.
+    zoom: f32,
+    zoom_applied: f32,
+    sleep_until: Option<std::time::Instant>,
+    sleep_end_of_song: bool,
+    shortcuts_open: bool,
+    update: Option<updates::Release>,
+    update_dismissed: bool,
+    update_checking: bool,
+    update_checked: bool,
+    /// Mini player: a small always-on-top window. Holds the window state to go back to.
+    mini: bool,
+    mini_restore: Option<(bool, egui::Vec2)>,
+    /// Volume before muting with M.
+    muted_volume: Option<f32>,
+    /// Seconds of crossfade between songs; 0 = gapless.
+    crossfade: f32,
+    /// The song an automatic transition was started from, so it starts once per song.
+    transition_from: String,
+    /// Download awaiting delete confirmation: job key and song title.
+    confirm_delete_download: Option<(String, String)>,
+    discord_on: bool,
+    #[cfg(feature = "desktop")]
+    discord: Option<integrations::Discord>,
+    discord_sent: Option<integrations::Presence>,
+    lastfm_on: bool,
+    lastfm_user: Option<String>,
+    lastfm_connecting: bool,
+    /// Listening time of the current song, for Last.fm: song id, start (unix), seconds heard,
+    /// now-playing sent, scrobbled, and when it was last measured.
+    listen: Option<(String, u64, f64, bool, bool, std::time::Instant)>,
+    confirm_delete: bool,
     preview_path: Option<std::path::PathBuf>,
     preview_requested: bool,
     /// Preview fixtures may click once (`"click": [x, y]`, optional `"secondary": true`) to open menus.
@@ -211,6 +256,39 @@ impl Nigtube {
             signin_request: None,
             search_focus: false,
             collection_title: String::new(),
+            collection_id: String::new(),
+            likes_loaded: false,
+            like_checked: String::new(),
+            picker: None,
+            renaming: None,
+            new_playlist: String::new(),
+            zoom: preferences["zoom"].as_f64().map(|z| z as f32).unwrap_or(1.).clamp(ui::extras::ZOOM_MIN, ui::extras::ZOOM_MAX),
+            zoom_applied: 0.,
+            sleep_until: None,
+            sleep_end_of_song: false,
+            shortcuts_open: launch_args.iter().any(|a|a=="--preview-shortcuts"),
+            update: launch_fixture.as_ref().and_then(|f| f["update"].as_str()).and_then(updates::parse_version).map(|version| updates::Release { version, download: String::new(), page: String::new() }),
+            update_dismissed: false,
+            update_checking: false,
+            update_checked: false,
+            mini: launch_args.iter().any(|a|a=="--preview-mini"),
+            mini_restore: None,
+            muted_volume: None,
+            crossfade: preferences["crossfade"].as_f64().map(|v| v as f32).unwrap_or(0.).clamp(0., 12.),
+            transition_from: String::new(),
+            confirm_delete_download: None,
+            discord_on: preferences["discord"].as_bool().unwrap_or(false),
+            #[cfg(feature = "desktop")]
+            discord: None,
+            discord_sent: None,
+            lastfm_on: preferences["lastfm"].as_bool().unwrap_or(true),
+            #[cfg(feature = "desktop")]
+            lastfm_user: if launch_args.iter().any(|a|a=="--render-preview") { None } else { integrations::lastfm_user() },
+            #[cfg(not(feature = "desktop"))]
+            lastfm_user: None,
+            lastfm_connecting: false,
+            listen: None,
+            confirm_delete: false,
             preview_path: launch_args.iter().position(|a| a == "--render-preview").and_then(|i|launch_args.get(i+1)).map(Into::into),
             preview_requested: false,
             preview_click_step: 0,
@@ -336,7 +414,7 @@ impl Nigtube {
         self.audio_form = self.snapshot.audio.effects.clone();
         self.audio_settings = true;
     }
-    fn search(&mut self, playlist: bool) {
+    pub(crate) fn search(&mut self, playlist: bool) {
         self.query=self.query.trim().to_owned();
         if !playlist && self.query.is_empty(){return;}
         if !playlist&&!self.private{self.suggestions.remember(&self.query);}
@@ -434,12 +512,13 @@ impl Nigtube {
             self.error = "Use the Windows app to connect a Music session.".into();
         }
     }
-    fn play(&mut self, track: Track, file: Option<String>) {
+    pub(crate) fn play(&mut self, track: Track, file: Option<String>) {
         self.focus = Some(track.clone());
         if self.snapshot.current.is_none(){self.select_art(&track);}
         if let Some(id) = track.id.strip_prefix("browse:") {
             self.collection_title = track.title.clone();
             let id = id.to_owned();
+            self.collection_id = id.clone();
             let tx = self.tx.clone();
             self.busy = true;
             self.page = "collection".into();
@@ -509,6 +588,9 @@ impl Nigtube {
         while let Ok(message) = self.rx.try_recv() {
             match message {
                 Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
+                Message::Library(event)=>self.library_event(event),
+                Message::Update(result,manual)=>self.update_result(result,manual),
+                Message::LastFm(result)=>{self.lastfm_connecting=false;match result{Ok(name)=>{self.show_notice(&format!("Connected to Last.fm as {name}"));self.lastfm_user=Some(name);self.lastfm_on=true;}Err(e)=>self.show_notice(&format!("Last.fm: {e}"))}},
                 #[cfg(all(windows,feature="desktop"))]
                 Message::Media(event) => match event {
                     desktop::Action::Next=>self.skip(1),desktop::Action::Previous=>self.skip(-1),
@@ -597,12 +679,20 @@ impl Nigtube {
                 }
             }
         }
+        self.follow_transition();
+        self.follow_integrations();
         if self.snapshot.ended!=self.ended_seen {
             self.ended_seen=self.snapshot.ended;
-            if let Some(track)=self.queue.advance(false,true){self.play(track,None);}
+            if self.sleep_end_of_song {
+                // Sleep timer: stop here instead of moving on.
+                self.sleep_end_of_song=false;
+                self.show_notice("Sleep timer: stopped after the song");
+            } else if let Some(track)=self.queue.advance(false,true){self.play(track,None);}
         }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(desktop)=&mut self.desktop {desktop.update(&self.snapshot);}
+        if !self.snapshot.connected && self.likes_loaded { self.likes_loaded=false; self.like_checked.clear(); music::library::forget_likes(); }
+        self.library_follow();
         if self.snapshot.connected != self.home_connected {
             self.suggestions.clear_account();
             self.home_connected = self.snapshot.connected;
@@ -714,7 +804,7 @@ impl Nigtube {
         tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
     }
     pub(crate) fn show_notice(&mut self,message:&str){self.notice=message.into();self.notice_since=std::time::Instant::now();}
-    fn open_lyrics(&mut self, ctx: &egui::Context) {
+    pub(crate) fn open_lyrics(&mut self, ctx: &egui::Context) {
         self.full_player = true;
         self.full_lyrics = true;
         if self.lyrics_key.is_empty() { self.fetch_lyrics(); }
@@ -763,6 +853,11 @@ impl Nigtube {
         });
     }
     fn cover(track: &Track, size: Vec2) -> egui::Image<'static> {
+        #[cfg(feature = "desktop")]
+        if let Some(local) = native::cached_cover(&track.id) {
+            return egui::Image::new(local).show_loading_spinner(false).maintain_aspect_ratio(false).fit_to_exact_size(size)
+                .uv(if track.image.contains("hqdefault") { Rect::from_min_max(Pos2::new(0.21875, 0.125), Pos2::new(0.78125, 0.875)) } else { Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)) });
+        }
         let mut url = track.image.clone();
         if size.max_elem() > 120.
             && url::Url::parse(&url)
@@ -796,7 +891,27 @@ impl Nigtube {
             .map(|j| j.file.clone());
         self.play(track, file);
     }
-    fn skip(&mut self, delta: i32) {
+    /// Starts the next song early enough to crossfade (or play gaplessly) into it. Only for
+    /// songs NIGTUBE plays itself; the YouTube player can't overlap two songs.
+    fn follow_transition(&mut self) {
+        #[cfg(feature = "desktop")]
+        {
+            #[cfg(windows)] let embedded_active = embedded::active();
+            #[cfg(not(windows))] let embedded_active = false;
+            let Some(current) = self.snapshot.current.clone() else { return };
+            let s = &self.snapshot;
+            if embedded_active || !s.playing || s.preparing || s.duration < 20. || self.sleep_end_of_song || self.queue.repeat == queue::Repeat::One || self.transition_from == current.id || self.preview_path.is_some() { return; }
+            // Lead time for finding and buffering the next song before its fade starts.
+            const LEAD: f64 = 8.;
+            if s.duration - s.position > self.crossfade as f64 + LEAD { return; }
+            self.transition_from = current.id.clone();
+            if let Some(next) = self.queue.advance(false, true) {
+                native::warm(self.queue.upcoming());
+                native::play_transition(next);
+            }
+        }
+    }
+    pub(crate) fn skip(&mut self, delta: i32) {
         if delta<0 && self.snapshot.position>3. {#[cfg(feature="desktop")]native::seek(0.);return;}
         if let Some(track)=self.queue.advance(delta<0,false){self.play(track,None);}
     }
@@ -839,6 +954,10 @@ impl eframe::App for Nigtube {
         self.update_state(ctx);
         if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
         self.follow_theme(ctx);
+        self.follow_zoom(ctx);
+        self.handle_shortcuts(ctx);
+        self.sleep_tick(ctx);
+        if !self.update_checked { self.update_checked = true; self.check_for_update(false); }
         if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
             self.search_focus=true;
             if self.full_player{self.full_player=false;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));}
@@ -863,7 +982,9 @@ impl eframe::App for Nigtube {
         let has_session = self.snapshot.current.is_some() || self.snapshot.pending.is_some() || !self.queue.tracks.is_empty();
         let layout = ui::shell::shell_layout(screen, self.layout.show_rail(screen.width(), has_session) || embedded_active);
         let player = layout.player;
-        if self.full_player && self.full_lyrics {
+        if self.mini {
+            self.mini_view(ctx);
+        } else if self.full_player && self.full_lyrics {
             self.full_lyrics_view(ctx, screen, player);
         } else if self.full_player {
             self.full_player_view(ctx, screen, player);
@@ -874,13 +995,19 @@ impl eframe::App for Nigtube {
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
             self.player(ctx, player);
         }
-        self.queue_panel(ctx);
+        if !self.mini { self.queue_panel(ctx); }
         self.notice_toast(ctx);
+        self.shortcuts_dialog(ctx);
+        self.update_banner(ctx);
         self.connect_dialog(ctx);
         if self.audio_settings {
             self.audio_panel(ctx);
         }
         self.appearance_dialog(ctx);
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new(ui::library::EDITABLE_COLLECTION), self.page == "collection" && music::library::editable(&self.collection_id)));
+        self.playlist_picker(ctx);
+        self.playlist_owner_dialogs(ctx);
+        self.delete_download_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]
         self.sign_in_frame(ctx, frame);
         #[cfg(not(all(windows,feature="desktop")))]
@@ -922,7 +1049,7 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"theme":self.theme_mode.key(),"layout":self.layout.to_json()}),
+            serde_json::json!({"live":self.live,"theme":self.theme_mode.key(),"layout":self.layout.to_json(),"zoom":self.zoom,"crossfade":self.crossfade,"discord":self.discord_on,"lastfm":self.lastfm_on}),
         );}
         let _ = gl;
     }

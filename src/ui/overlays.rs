@@ -145,6 +145,7 @@ impl Nigtube {
         if self.notice_since.elapsed().as_secs_f32() > 4. { self.notice.clear(); return; }
         let width = (ctx.content_rect().width() - 48.).min(420.);
         let queue = self.notice.contains("queue") || self.notice.contains("play next");
+        let download = self.notice.to_lowercase().contains("download");
         let mut action = false;
         let mut dismiss = false;
         let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::PLAYER_ZONE + space::M)]).show(ctx, |ui| {
@@ -156,9 +157,9 @@ impl Nigtube {
                     ui.painter().circle_filled(r.center(), 14., theme::accent(ui.ctx()).gamma_multiply(0.2));
                     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(15.)), if queue { Icon::Queue } else { Icon::Check }, theme::accent(ui.ctx()));
                     let label = if queue { "View queue" } else { "View downloads" };
-                    let button_w = buttons::pill_width(ui, false, label, size::HIT);
-                    ui.add_sized([(width - 22. - 28. - button_w - size::HIT - 3. * space::M).max(60.), 30.], egui::Label::new(text(&self.notice, Type::BodyStrong)).truncate().halign(Align::Min));
-                    action = buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
+                    let button_w = if queue || download { buttons::pill_width(ui, false, label, size::HIT) + space::M } else { 0. };
+                    ui.add_sized([(width - 22. - 28. - button_w - size::HIT - 2. * space::M).max(60.), 30.], egui::Label::new(text(&self.notice, Type::BodyStrong)).truncate().halign(Align::Min));
+                    if queue || download { action = buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked(); }
                     dismiss = icons::button(ui, Icon::Close, "Dismiss notification").clicked();
                 });
             });
@@ -443,6 +444,13 @@ impl Nigtube {
                 ui.add_space(space::XS);
                 ui.add(egui::Label::new(text("Turn off to stop playing indicators, loading shimmer and transitions from moving.", Type::Caption)).wrap());
 
+                ui.add_space(space::M);
+                let mut percent = (self.zoom * 100.).round();
+                if buttons::value_slider(ui, "Text size", &mut percent, (super::extras::ZOOM_MIN * 100.)..=(super::extras::ZOOM_MAX * 100.), "%", 320.) {
+                    self.zoom = (percent / 5.).round() * 5. / 100.;
+                }
+                ui.add(egui::Label::new(text("Ctrl + and Ctrl − change it too; Ctrl 0 goes back to 100%.", Type::Caption)).wrap());
+
                 settings_heading(ui, "Layout");
                 use super::prefs::{Cards, Labels, Rail};
                 ui.label(text("Now playing panel", Type::Label));
@@ -472,7 +480,21 @@ impl Nigtube {
                     self.show_notice("Listening and search history cleared");
                 }
 
-                settings_heading(ui, "Intro");
+                settings_heading(ui, "Playback");
+                self.playback_settings(ui);
+
+                settings_heading(ui, "Connections");
+                self.connection_settings(ui);
+
+                settings_heading(ui, "About");
+                ui.label(text(&format!("NIGTUBE {}", env!("CARGO_PKG_VERSION")), Type::BodyStrong));
+                ui.add_space(space::S);
+                ui.horizontal(|ui| {
+                    let label = if self.update_checking { "Checking…" } else { "Check for updates" };
+                    if ui.add_enabled_ui(!self.update_checking, |ui| buttons::pill(ui, Some(Icon::Update), label, Kind::Secondary, Vec2::new(0., size::HIT))).inner.clicked() { self.check_for_update(true); }
+                    if buttons::pill(ui, Some(Icon::Keyboard), "Shortcuts", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.shortcuts_open = true; }
+                });
+                ui.add_space(space::S);
                 if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
                     self.intro_started = None;
                     self.intro_finished = false;

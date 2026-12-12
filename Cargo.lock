@@ -2329,6 +2329,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest",
+]
+
+[[package]]
 name = "mediatype"
 version = "0.19.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2486,7 +2496,7 @@ checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
 
 [[package]]
 name = "nigtube"
-version = "4.2.0"
+version = "4.3.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -2495,6 +2505,7 @@ dependencies = [
  "ehttp 0.5.0",
  "image",
  "keyring",
+ "md-5",
  "rand 0.8.8",
  "raw-window-handle",
  "reqwest",

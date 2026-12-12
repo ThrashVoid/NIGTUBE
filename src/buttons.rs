@@ -368,7 +368,7 @@ pub fn value_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std:
         ui.spacing_mut().item_spacing.x = space::M;
         let (lr, _) = ui.allocate_exact_size(Vec2::new(96., 20.), egui::Sense::hover());
         crate::theme::paint_line(ui.painter(), lr.left_center(), egui::Align2::LEFT_CENTER, label, font(Type::Label), color::TEXT_2(), 96.);
-        let decimals = if (range.end() - range.start()) <= 2. { 2 } else { 1 };
+        let decimals = if suffix == "%" { 0 } else if (range.end() - range.start()) <= 2. { 2 } else { 1 };
         let readout = format!("{:.*}{}", decimals, *value, suffix);
         let bar_w = (width - 96. - 64. - 2. * space::M).max(60.);
         changed = bar_slider(ui, egui::Id::new(label), value, range, bar_w, label).changed();

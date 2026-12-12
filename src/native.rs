@@ -29,6 +29,26 @@ struct State {
     active_key: Mutex<Option<String>>,
     last_local: Mutex<Option<(String,PathBuf)>>,
     volume_edit:Mutex<std::time::Instant>,
+    /// Generation of a song started by an automatic transition (crossfade or gapless):
+    /// the worker holds it until the current song is about to end.
+    transition_generation: std::sync::atomic::AtomicU64,
+}
+/// Crossfade length in milliseconds; 0 means gapless (the next song is queued right behind).
+static CROSSFADE_MS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// Set just before `play_route` when the play is an automatic transition.
+static NEXT_IS_TRANSITION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_crossfade(seconds: f32) {
+    CROSSFADE_MS.store((seconds.clamp(0., 12.) * 1000.) as u32, std::sync::atomic::Ordering::Relaxed);
+}
+fn crossfade_seconds() -> f64 {
+    CROSSFADE_MS.load(std::sync::atomic::Ordering::Relaxed) as f64 / 1000.
+}
+/// Starts preparing `track` to follow the current song: it begins `crossfade` seconds before
+/// the current one ends, or (gapless) straight after its last sample.
+pub fn play_transition(track: Track) {
+    crate::trace::play_requested(&track.id);
+    NEXT_IS_TRANSITION.store(true, std::sync::atomic::Ordering::SeqCst);
+    play_route(track, None, false);
 }
 #[derive(Clone)]
 struct ResolvedStream {
@@ -83,6 +103,54 @@ pub(crate) fn data_dir() -> PathBuf {
     dirs::data_local_dir()
         .unwrap_or_default()
         .join("NIGTUBE-Rust")
+}
+fn covers_dir() -> PathBuf { data_dir().join("covers") }
+static COVERS: Mutex<Option<std::collections::HashMap<String, String>>> = Mutex::new(None);
+fn load_cover_index() {
+    let mut map = std::collections::HashMap::new();
+    for entry in fs::read_dir(covers_dir()).into_iter().flatten().flatten() {
+        let p = entry.path();
+        if let Some(id) = p.file_stem().and_then(|s| s.to_str()) { map.insert(id.to_owned(), format!("file://{}", p.to_string_lossy().replace('\\', "/"))); }
+    }
+    *COVERS.lock().unwrap() = Some(map);
+}
+/// A `file://` URI of the saved cover of a downloaded song, if there is one.
+pub fn cached_cover(id: &str) -> Option<String> {
+    COVERS.lock().ok()?.as_ref()?.get(id).cloned()
+}
+/// Saves a downloaded song's cover next to NIGTUBE's data, for offline use.
+fn cache_cover(track: &Track) {
+    if !valid_id(&track.id) || !track.image.starts_with("https://") { return; }
+    let Ok(client) = http() else { return };
+    let Ok(response) = client.get(&track.image).send() else { return };
+    if !response.status().is_success() { return; }
+    let Ok(bytes) = response.bytes() else { return };
+    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else if bytes.starts_with(b"RIFF") { "webp" } else { "jpg" };
+    let _ = fs::create_dir_all(covers_dir());
+    let path = covers_dir().join(format!("{}.{ext}", track.id));
+    if fs::write(&path, &bytes).is_ok() {
+        if let Ok(mut covers) = COVERS.lock() {
+            covers.get_or_insert_with(Default::default).insert(track.id.clone(), format!("file://{}", path.to_string_lossy().replace('\\', "/")));
+        }
+    }
+}
+/// Deletes a finished download's MP3 and forgets it.
+pub fn delete_download(key: String) -> std::result::Result<(), String> {
+    let state = app();
+    let file = {
+        let data = state.data.lock().unwrap();
+        data.jobs.iter().find(|j| j.key == key).map(|j| j.file.clone())
+    };
+    if let Some(file) = file.filter(|f| !f.is_empty()) {
+        match fs::remove_file(&file) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("Couldn't delete the file: {e}")),
+        }
+    }
+    state.data.lock().unwrap().jobs.retain(|j| j.key != key);
+    save_jobs(state);
+    Ok(())
 }
 fn downloads_dir() -> PathBuf {
     dirs::download_dir().unwrap_or_else(data_dir)
@@ -410,6 +478,10 @@ pub fn init() {
         }
     }
     for job in &mut jobs{if job.track.id.is_empty()&&!job.file.is_empty(){job.track.id=format!("local:{}",job.file);}}
+    // Covers of downloaded songs are kept on disk so the Downloads page looks right offline.
+    load_cover_index();
+    let missing: Vec<Track> = jobs.iter().filter(|j| j.status == "completed" && cached_cover(&j.track.id).is_none() && j.track.image.starts_with("https://")).map(|j| j.track.clone()).collect();
+    if !missing.is_empty() { std::thread::spawn(move || for t in missing { cache_cover(&t); }); }
     let audio_config = audio_preferences();
     let state = Arc::new(State {
         data: Mutex::new(Snapshot {
@@ -438,6 +510,7 @@ pub fn init() {
         active_key: Mutex::new(None),
         last_local: Mutex::new(None),
         volume_edit:Mutex::new(std::time::Instant::now()-Duration::from_secs(1)),
+        transition_generation: std::sync::atomic::AtomicU64::new(0),
     });
     APP.set(state.clone()).ok();
     let download_state = state.clone();
@@ -698,7 +771,9 @@ fn process_download(state: Arc<State>, key: String) {
                     Ok(file) => {
                         j.file = file.to_string_lossy().into();
                         j.progress = 100.;
-                        j.status = "completed".into()
+                        j.status = "completed".into();
+                        let track = j.track.clone();
+                        std::thread::spawn(move || cache_cover(&track));
                     }
                     Err(e) => {
                         j.status = "failed".into();
@@ -714,6 +789,7 @@ fn process_download(state: Arc<State>, key: String) {
 pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&track.id); play_route(track,file,true); }
 #[cfg_attr(not(windows), allow(unused_variables))]
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
+    let transition = NEXT_IS_TRANSITION.swap(false, std::sync::atomic::Ordering::SeqCst);
     #[cfg(windows)]{
         let local=file.is_some()||app().last_local.lock().unwrap().as_ref().is_some_and(|(id,p)|id==&track.id&&p.exists())||app().data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
         if prefer_embed&&!local&&valid_id(&track.id)&&!crate::embedded::prefer_native(&track.id)&&!app().ready.lock().unwrap().contains_key(&track.id){
@@ -737,6 +813,7 @@ fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     let state = app().clone();
     {let d=state.data.lock().unwrap();if d.preparing&&d.pending.as_ref().is_some_and(|t|t.id==track.id){return;}}
     let generation = state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    state.transition_generation.store(if transition { generation } else { 0 }, std::sync::atomic::Ordering::SeqCst);
     {
         let mut data = state.data.lock().unwrap();
         data.pending = Some(track.clone());
@@ -1167,6 +1244,8 @@ fn output_devices() -> Vec<(crate::audio::Device, rodio::cpal::Device)> {
 }
 struct AudioRoute {
     sink: rodio::Sink,
+    /// The previous song while it fades out: its sink, when the fade began, and its length.
+    fading: Option<(rodio::Sink, std::time::Instant, f64)>,
     _stream: rodio::OutputStream,
     device: rodio::cpal::Device,
     failed: Arc<std::sync::atomic::AtomicBool>,
@@ -1283,6 +1362,7 @@ impl AudioRoute {
         sink.set_volume(if std::env::args().any(|a|a=="--online-check"){0.}else{volume});
         Ok(Self {
             sink,
+            fading: None,
             _stream: stream,
             device,
             failed,
@@ -1296,6 +1376,41 @@ impl AudioRoute {
         fx: Arc<Mutex<crate::audio::Effects>>,
     ) -> Result<f64> {
         self.load_prepared(prepare_audio(file)?, pos, playing, fx)
+    }
+    /// Starts `prepared` on a second sink at silence and fades between the two over `fade`
+    /// seconds, with equal-power curves so the loudness stays even.
+    fn crossfade_to(&mut self, prepared: PreparedAudio, fade: f64, volume: f32, fx: Arc<Mutex<crate::audio::Effects>>) -> Result<f64> {
+        self.end_fade(volume);
+        let PreparedAudio { source, duration } = prepared;
+        let next = rodio::Sink::connect_new(self._stream.mixer());
+        next.set_volume(0.);
+        next.append(crate::audio::FxSource::new(source, fx));
+        next.play();
+        let previous = std::mem::replace(&mut self.sink, next);
+        self.fading = Some((previous, std::time::Instant::now(), fade.max(0.05)));
+        Ok(duration)
+    }
+    /// Queues `prepared` right behind the current song on the same sink: no gap at all.
+    fn queue_next(&self, prepared: PreparedAudio, fx: Arc<Mutex<crate::audio::Effects>>) -> f64 {
+        let PreparedAudio { source, duration } = prepared;
+        self.sink.append(crate::audio::FxSource::new(source, fx));
+        duration
+    }
+    /// Advances a running crossfade; `volume` is the player volume.
+    fn fade_tick(&mut self, volume: f32) {
+        let Some((previous, start, fade)) = &self.fading else { return };
+        let t = (start.elapsed().as_secs_f64() / fade).clamp(0., 1.) as f32;
+        let quarter = std::f32::consts::FRAC_PI_2;
+        previous.set_volume(volume * (t * quarter).cos());
+        self.sink.set_volume(volume * (t * quarter).sin());
+        if t >= 1. || previous.empty() { self.end_fade(volume); }
+    }
+    /// Ends any fade at once: the old song stops, the new one plays at full volume.
+    fn end_fade(&mut self, volume: f32) {
+        if let Some((previous, _, _)) = self.fading.take() {
+            previous.stop();
+            self.sink.set_volume(volume);
+        }
     }
     fn load_prepared(&self, prepared: PreparedAudio, pos: f64, playing: bool, fx: Arc<Mutex<crate::audio::Effects>>) -> Result<f64> {
         let PreparedAudio { source, duration } = prepared;
@@ -1327,9 +1442,22 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
     let mut pending_ready: Option<PreparedAudio> = None;
     let mut checked = std::time::Instant::now() - Duration::from_secs(2);
     let mut dirty: Option<std::time::Instant> = None;
+    // An automatic next song waiting for the current one to near its end (crossfade).
+    let mut held: Option<(Media, Track, u64, PreparedAudio)> = None;
+    // A next song queued behind the current one on the same sink (gapless): track, media,
+    // duration, generation, and the sink's queue length when it was added.
+    let mut queued: Option<(Track, Media, f64, u64, usize)> = None;
     loop {
         let mut force = false;
-        match rx.recv_timeout(Duration::from_millis(50)) {
+        let message = rx.recv_timeout(Duration::from_millis(50));
+        // Anything the person does ends a running crossfade straight away.
+        if let (Ok(m), Some(r)) = (&message, route.as_mut()) {
+            let automatic = matches!(m, Audio::Play(_, _, g, _) if *g == state.transition_generation.load(Ordering::SeqCst));
+            if !automatic && matches!(m, Audio::Play(..) | Audio::Stop | Audio::Suspend | Audio::Seek(_) | Audio::Toggle | Audio::Playing(_)) {
+                r.end_fade(config.volume);
+            }
+        }
+        match message {
             Ok(Audio::Suspend)=>{if let Some(r)=&route{r.sink.stop();}file=None;wanted=false;pending_ready=None;pos=0.;}
             Ok(Audio::Preparing(generation)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
@@ -1338,6 +1466,23 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             }
             Ok(Audio::Play(path, track, generation, prepared)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
+                if state.transition_generation.compare_exchange(generation, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+                    // An automatic next song while the current one still plays: crossfade it in
+                    // near the end, or queue it gaplessly right behind.
+                    if let Some(r) = route.as_ref().filter(|r| wanted && file.is_some() && !r.sink.empty() && !r.sink.is_paused()) {
+                        state.data.lock().unwrap().preparing = false;
+                        if crossfade_seconds() < 0.05 {
+                            let length = r.sink.len();
+                            let duration = r.queue_next(prepared, fx.clone());
+                            queued = Some((track, path, duration, generation, length + 1));
+                        } else {
+                            held = Some((path, track, generation, prepared));
+                        }
+                        continue;
+                    }
+                }
+                held = None;
+                queued = None;
                 pending_track = track.id.clone();
                 *state.last_local.lock().unwrap()=match &path{Media::File(p)=>Some((track.id.clone(),p.clone())),_=>None};
                 file = Some(path);
@@ -1372,6 +1517,8 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 }
             }
             Ok(Audio::Stop) => {
+                held = None;
+                queued = None;
                 state.play_generation.fetch_add(1,Ordering::SeqCst);
                 if let Some(r)=&route{r.sink.stop();}wanted=false;file=None;pending_ready=None;pos=0.;
                 let mut d=state.data.lock().unwrap();d.pending=None;d.preparing=false;d.current=None;d.finished=false;d.duration=0.;d.audio.loaded_track.clear();
@@ -1502,6 +1649,51 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 }
             }
         }
+        // Transitions: start a held crossfade when the current song is close enough to its end,
+        // and notice when a gaplessly queued song has taken over.
+        let generation_now = state.play_generation.load(Ordering::SeqCst);
+        if held.as_ref().is_some_and(|h| h.2 != generation_now) { held = None; }
+        if queued.as_ref().is_some_and(|q| q.3 != generation_now) { queued = None; }
+        if let Some(r) = route.as_mut() {
+            let adopt = |track: Track, duration: f64, local: bool| {
+                crate::trace::play_audible(&track.id, if local { "local file" } else { "native stream" });
+                let mut d = state.data.lock().unwrap();
+                d.audio.loaded_track = track.id.clone();
+                d.duration = duration;
+                d.current = Some(track);
+                d.finished = false;
+                d.pending = None;
+                d.preparing = false;
+                d.position = 0.;
+            };
+            if held.is_some() && !r.sink.is_paused() {
+                let remaining = (state.data.lock().unwrap().duration - r.sink.get_pos().as_secs_f64()).max(0.);
+                let fade = crossfade_seconds();
+                if r.sink.empty() || remaining <= fade {
+                    let (path, track, _, prepared) = held.take().unwrap();
+                    let local = matches!(path, Media::File(_));
+                    *state.last_local.lock().unwrap() = match &path { Media::File(p) => Some((track.id.clone(), p.clone())), _ => None };
+                    pending_track = track.id.clone();
+                    file = Some(path);
+                    pos = 0.;
+                    wanted = true;
+                    let volume = if std::env::args().any(|a| a == "--online-check") { 0. } else { config.volume };
+                    match r.crossfade_to(prepared, if r.sink.empty() { 0.05 } else { fade.min(remaining) }, volume, fx.clone()) {
+                        Ok(duration) => adopt(track, duration, local),
+                        Err(e) => state.data.lock().unwrap().audio.error = format!("Playback: {e}"),
+                    }
+                }
+            }
+            if queued.as_ref().is_some_and(|q| r.sink.len() < q.4) {
+                let (track, path, duration, _, _) = queued.take().unwrap();
+                let local = matches!(path, Media::File(_));
+                *state.last_local.lock().unwrap() = match &path { Media::File(p) => Some((track.id.clone(), p.clone())), _ => None };
+                pending_track = track.id.clone();
+                file = Some(path);
+                adopt(track, duration, local);
+            }
+            r.fade_tick(if std::env::args().any(|a| a == "--online-check") { 0. } else { config.volume });
+        }
         {
             let mut d = state.data.lock().unwrap();
             #[cfg(windows)] let online=crate::embedded::active();
@@ -1510,7 +1702,8 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             if let Some(r) = &route {
                 d.audio.applied_volume=r.sink.volume();
                 pos = r.sink.get_pos().as_secs_f64();
-                if r.sink.empty() && wanted && file.is_some() {
+                let next_on_the_way = d.preparing && state.transition_generation.load(Ordering::SeqCst) == generation_now && generation_now != 0;
+                if r.sink.empty() && wanted && file.is_some() && !next_on_the_way {
                     wanted = false;
                     d.finished=true;
                     if !d.preparing { d.ended=d.ended.wrapping_add(1); }

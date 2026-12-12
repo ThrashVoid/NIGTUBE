@@ -16,8 +16,23 @@ fn embed_oauth_client() {
         None => println!("cargo:warning=oauth-client.json is missing or not a real Desktop OAuth client: Google sign-in is disabled in this build"),
     }
 }
+/// Optional app credentials for Discord status and Last.fm scrobbling, from a git-ignored
+/// integrations.json ({"discord_app_id", "lastfm_key", "lastfm_secret"}) or the environment
+/// variables of the same names in capitals. Missing ones turn the feature off in this build.
+fn embed_integrations() {
+    println!("cargo:rerun-if-changed=integrations.json");
+    let file: serde_json::Value = std::fs::read_to_string("integrations.json").ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    for key in ["discord_app_id", "lastfm_key", "lastfm_secret"] {
+        let env = format!("NIGTUBE_{}", key.to_uppercase());
+        println!("cargo:rerun-if-env-changed={env}");
+        let value = file[key].as_str().map(str::to_owned).or_else(|| std::env::var(&env).ok()).unwrap_or_default();
+        let value: String = value.trim().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        println!("cargo:rustc-env={env}={value}");
+    }
+}
 fn main() {
     embed_oauth_client();
+    embed_integrations();
     println!("cargo:rerun-if-changed=src/brand_pixels.rs");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") { return; }

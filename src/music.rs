@@ -1033,3 +1033,169 @@ mod tests {
     }
 }
 
+
+/// Likes and playlist editing for the signed-in account, through the same InnerTube calls
+/// the YouTube Music website makes. Parsing is split out so it can be tested offline.
+pub mod library {
+    use super::{find, renderers, text};
+    use serde_json::{json, Value};
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+
+    static LIKED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+    /// Whether this song is in the account's liked songs, as far as NIGTUBE knows.
+    pub fn is_liked(id: &str) -> bool {
+        LIKED.lock().ok().and_then(|s| s.as_ref().map(|s| s.contains(id))).unwrap_or(false)
+    }
+    pub fn remember_like(id: &str, liked: bool) {
+        if let Ok(mut set) = LIKED.lock() {
+            let set = set.get_or_insert_with(HashSet::new);
+            if liked { set.insert(id.to_owned()); } else { set.remove(id); }
+        }
+    }
+    pub fn forget_likes() {
+        if let Ok(mut set) = LIKED.lock() { *set = None; }
+    }
+
+    /// A playlist the song can be added to.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Target {
+        pub id: String,
+        pub title: String,
+        pub contains: bool,
+    }
+
+    pub fn parse_like_status(v: &Value) -> Option<bool> {
+        find(v, "likeStatus").and_then(Value::as_str).map(|s| s == "LIKE")
+    }
+    pub fn parse_targets(v: &Value) -> Vec<Target> {
+        let mut found = Vec::new();
+        renderers(v, &["playlistAddToOptionRenderer"], &mut found);
+        found
+            .into_iter()
+            .filter_map(|r| {
+                let id = r["playlistId"].as_str()?.to_owned();
+                Some(Target { id, title: text(&r["title"]), contains: r["containsSelectedVideos"].as_str() == Some("ALL") })
+            })
+            .collect()
+    }
+    /// The playlist entry id YouTube needs to remove one song from a playlist.
+    pub fn find_set_video_id(v: &Value, video: &str) -> Option<String> {
+        let mut found = Vec::new();
+        renderers(v, &["musicResponsiveListItemRenderer"], &mut found);
+        found.into_iter().find_map(|r| {
+            let data = &r["playlistItemData"];
+            (data["videoId"].as_str() == Some(video)).then(|| data["playlistSetVideoId"].as_str().map(str::to_owned)).flatten()
+        })
+    }
+    fn succeeded(v: &Value) -> Result<(), String> {
+        match v["status"].as_str() {
+            Some("STATUS_SUCCEEDED") | None => Ok(()),
+            Some(other) => Err(format!("YouTube Music did not save the change ({other}).")),
+        }
+    }
+    /// Playlist ids appear with a "VL" prefix in browse ids; edit calls want them without.
+    pub fn bare(id: &str) -> &str {
+        let id = id.strip_prefix("browse:").unwrap_or(id);
+        id.strip_prefix("VL").unwrap_or(id)
+    }
+    /// Playlists the account can edit: its own ("PL…") and Liked music ("LM").
+    pub fn editable(id: &str) -> bool {
+        let id = bare(id);
+        id.starts_with("PL") || id == "LM"
+    }
+
+    #[cfg(feature = "desktop")]
+    pub fn load_liked() -> Result<usize, String> {
+        let tracks = super::parse_tracks(&super::request("VLLM")?);
+        let ids: HashSet<String> = tracks.into_iter().filter(|t| !t.id.starts_with("browse:")).map(|t| t.id).collect();
+        let n = ids.len();
+        if let Ok(mut set) = LIKED.lock() { *set = Some(ids); }
+        Ok(n)
+    }
+    #[cfg(feature = "desktop")]
+    pub fn like_status(id: &str) -> Result<bool, String> {
+        let v = super::request_with("next", json!({"videoId": id, "isAudioOnly": true}), None)?;
+        let liked = parse_like_status(&v).unwrap_or(false);
+        remember_like(id, liked);
+        Ok(liked)
+    }
+    #[cfg(feature = "desktop")]
+    pub fn set_like(id: &str, liked: bool) -> Result<(), String> {
+        let route = if liked { "like/like" } else { "like/removelike" };
+        super::request_with(route, json!({"target": {"videoId": id}}), None)?;
+        remember_like(id, liked);
+        Ok(())
+    }
+    #[cfg(feature = "desktop")]
+    pub fn targets(id: &str) -> Result<Vec<Target>, String> {
+        let v = super::request_with("playlist/get_add_to_playlist", json!({"videoIds": [id]}), None)?;
+        Ok(parse_targets(&v))
+    }
+    #[cfg(feature = "desktop")]
+    pub fn add(playlist: &str, id: &str) -> Result<(), String> {
+        let v = super::request_with("browse/edit_playlist", json!({"playlistId": bare(playlist), "actions": [{"action": "ACTION_ADD_VIDEO", "addedVideoId": id, "dedupeOption": "DEDUPE_OPTION_SKIP"}]}), None)?;
+        succeeded(&v)
+    }
+    #[cfg(feature = "desktop")]
+    pub fn remove(playlist: &str, id: &str) -> Result<(), String> {
+        if bare(playlist) == "LM" { return set_like(id, false); }
+        let listing = super::request(&format!("VL{}", bare(playlist)))?;
+        let set = find_set_video_id(&listing, id).ok_or("This song is no longer in the playlist, or YouTube Music didn't list it.")?;
+        let v = super::request_with("browse/edit_playlist", json!({"playlistId": bare(playlist), "actions": [{"action": "ACTION_REMOVE_VIDEO", "removedVideoId": id, "setVideoId": set}]}), None)?;
+        succeeded(&v)
+    }
+    #[cfg(feature = "desktop")]
+    pub fn create(title: &str, first: Option<&str>) -> Result<String, String> {
+        let mut body = json!({"title": title, "description": "", "privacyStatus": "PRIVATE"});
+        if let Some(id) = first { body["videoIds"] = json!([id]); }
+        let v = super::request_with("playlist/create", body, None)?;
+        v["playlistId"].as_str().map(str::to_owned).ok_or_else(|| "YouTube Music did not create the playlist.".to_string())
+    }
+    #[cfg(feature = "desktop")]
+    pub fn rename(playlist: &str, title: &str) -> Result<(), String> {
+        let v = super::request_with("browse/edit_playlist", json!({"playlistId": bare(playlist), "actions": [{"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": title}]}), None)?;
+        succeeded(&v)
+    }
+    #[cfg(feature = "desktop")]
+    pub fn delete(playlist: &str) -> Result<(), String> {
+        super::request_with("playlist/delete", json!({"playlistId": bare(playlist)}), None).map(|_| ())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn reads_like_status_targets_and_set_ids() {
+            let next = json!({"playerOverlays": {"playerOverlayRenderer": {"actions": [{"likeButtonRenderer": {"likeStatus": "LIKE"}}]}}});
+            assert_eq!(parse_like_status(&next), Some(true));
+            assert_eq!(parse_like_status(&json!({"likeStatus": "INDIFFERENT"})), Some(false));
+            let add = json!({"contents": [{"addToPlaylistRenderer": {"playlists": [
+                {"playlistAddToOptionRenderer": {"playlistId": "PLa", "title": {"simpleText": "Road trip"}, "containsSelectedVideos": "NONE"}},
+                {"playlistAddToOptionRenderer": {"playlistId": "PLb", "title": {"runs": [{"text": "Gym"}]}, "containsSelectedVideos": "ALL"}}]}}]});
+            assert_eq!(parse_targets(&add), vec![
+                Target { id: "PLa".into(), title: "Road trip".into(), contains: false },
+                Target { id: "PLb".into(), title: "Gym".into(), contains: true },
+            ]);
+            let listing = json!({"contents": [{"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "abc", "playlistSetVideoId": "SET1"}}},
+                {"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "xyz", "playlistSetVideoId": "SET2"}}}]});
+            assert_eq!(find_set_video_id(&listing, "xyz").as_deref(), Some("SET2"));
+            assert_eq!(find_set_video_id(&listing, "nope"), None);
+        }
+        #[test]
+        fn playlist_ids() {
+            assert_eq!(bare("browse:VLPLabc"), "PLabc");
+            assert_eq!(bare("VLLM"), "LM");
+            assert!(editable("browse:VLPLabc") && editable("VLLM"));
+            assert!(!editable("browse:VLRDCLAK5uy") && !editable("browse:MPREb_x"));
+        }
+        #[test]
+        fn local_like_cache() {
+            remember_like("song-a", true);
+            assert!(is_liked("song-a"));
+            remember_like("song-a", false);
+            assert!(!is_liked("song-a"));
+        }
+    }
+}

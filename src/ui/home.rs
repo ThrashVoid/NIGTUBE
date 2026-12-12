@@ -20,6 +20,9 @@ pub(crate) enum CardAction {
     PlayNext,
     AddToQueue,
     Download,
+    Like,
+    AddToPlaylist,
+    RemoveFromPlaylist,
 }
 
 impl Nigtube {
@@ -153,7 +156,7 @@ impl Nigtube {
             ui.painter().circle_filled(more_rect.center(), 14., Color32::from_black_alpha(((if more.hovered() { 200. } else { 150. }) * a) as u8));
             icons::paint(ui.painter(), Rect::from_center_size(more_rect.center(), Vec2::splat(14.)), Icon::More, Color32::WHITE.gamma_multiply(a));
         }
-        let menu = |ui: &mut egui::Ui, action: &mut Option<CardAction>| super::lists::row_menu(ui, action, downloadable);
+        let menu = |ui: &mut egui::Ui, action: &mut Option<CardAction>| super::lists::row_menu(ui, action, downloadable, &track.id);
         let mut more_clicked = false;
         if !collection {
             let more = more.on_hover_text("More actions").on_hover_cursor(egui::CursorIcon::PointingHand);

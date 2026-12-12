@@ -68,15 +68,21 @@ pub const DOCK_SLIDER_FROM: f32 = 1100.;
 /// Narrowest the transport column gets: the five transport buttons, and a usable seek bar.
 const TRANSPORT_MIN: f32 = 300.;
 
+/// The like button joins the song column only when the title keeps at least 110 px beside it.
+pub fn dock_heart(song_width: f32) -> bool {
+    song_width - 56. - space::M - size::HIT - space::XS >= 110.
+}
+
 /// Widest the transport column gets; beyond this a longer seek bar stops helping.
 const TRANSPORT_MAX: f32 = 780.;
 
 /// The actions column without the volume slider: volume number and icon, and three buttons.
+/// In a column this narrow the full-screen button is left out (the cover and F11 open it).
 const ACTIONS_MIN: f32 = 200.;
 
 /// Width the volume slider gets in an actions column of `width`, or `None` if it doesn't fit.
 pub fn volume_slider_width(width: f32) -> Option<f32> {
-    let room = width - (40. + 20. + space::S + size::HIT * 3. + space::XS * 7.);
+    let room = width - (40. + 20. + space::S + size::HIT * 4. + space::XS * 8.);
     (room >= 56.).then(|| room.min(110.))
 }
 
@@ -91,7 +97,7 @@ pub fn player_layout(bounds: Rect, labels: Labels, slider: bool) -> [Rect; 4] {
     let item = if dock_labelled(w, labels) { DOCK_ITEM } else { DOCK_ITEM_COMPACT };
     let nav = Rect::from_min_size(bounds.min, Vec2::new(DOCK_ITEMS.len() as f32 * item, bounds.height()));
     let song_left = nav.right() + space::L + 1. + space::L;
-    let right_width = if slider && w >= DOCK_SLIDER_FROM { (w * 0.24).clamp(264., 330.) } else { ACTIONS_MIN };
+    let right_width = if slider && w >= DOCK_SLIDER_FROM { (w * 0.24).clamp(304., 370.) } else { ACTIONS_MIN };
     let right = Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max);
     // The song column takes its share, but never squeezes the transport below its minimum;
     // in a compact dock it takes whatever the transport doesn't need, so the title stays legible.
@@ -428,7 +434,10 @@ impl Nigtube {
             // Song
             let cover = Rect::from_min_size(Pos2::new(left.left(), left.center().y - 28.), Vec2::splat(56.));
             let text_x = cover.right() + space::M;
-            let max_w = left.right() - text_x - space::S;
+            // The like button sits at the end of the song column.
+            let show_heart = dock_heart(left.width());
+            let heart = Rect::from_center_size(Pos2::new(left.right() - size::HIT * 0.5, left.center().y), Vec2::splat(size::HIT));
+            let max_w = if show_heart { heart.left() - text_x - space::XS } else { left.right() - text_x - space::S };
             if let Some(track) = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()) {
                 // A new song fades and slides its title in instead of snapping.
                 let now = ctx.input(|i| i.time);
@@ -458,6 +467,11 @@ impl Nigtube {
                 theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1. + rise), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT().gamma_multiply(fade), max_w);
                 let sub = if self.snapshot.preparing { if self.snapshot.current.is_some() { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(&track) };
                 theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3. + rise * 1.4), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2().gamma_multiply(fade), max_w);
+                let liked = crate::music::library::is_liked(&track.id);
+                if show_heart {
+                let mut heart_ui = ui.new_child(egui::UiBuilder::new().id_salt("dock-like").max_rect(heart).layout(Layout::left_to_right(Align::Center)));
+                if icons::toggle(&mut heart_ui, if liked { Icon::HeartFilled } else { Icon::Heart }, if liked { "Remove from Liked music (L)" } else { "Like (L)" }, liked).clicked() { self.toggle_like(&track); }
+                }
             } else {
                 ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG());
                 icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3());
@@ -515,7 +529,9 @@ impl Nigtube {
             // Actions
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("player-actions").max_rect(right).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = space::XS;
-            if actions.add_enabled_ui(self.full_player || has_track || self.snapshot.pending.is_some(), |ui| icons::button(ui, if self.full_player { Icon::Collapse } else { Icon::Expand }, if self.full_player { "Return to library" } else { "Full-screen player" })).inner.clicked() {
+            self.dock_more(&mut actions, ctx);
+            let roomy = right.width() >= ACTIONS_MIN + size::HIT + space::XS;
+            if roomy && actions.add_enabled_ui(self.full_player || has_track || self.snapshot.pending.is_some(), |ui| icons::button(ui, if self.full_player { Icon::Collapse } else { Icon::Expand }, if self.full_player { "Return to library" } else { "Full-screen player" })).inner.clicked() {
                 if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); }
             }
             let mut percent = crate::audio::volume_percent(self.snapshot.volume);
