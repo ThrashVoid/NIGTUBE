@@ -114,7 +114,7 @@ impl Nigtube {
         let mut action = None;
         let cover = Rect::from_min_size(r.min, Vec2::splat(r.width()));
         let response = ui.interact(r, ui.id().with(("card", &track.id, r.min.x as i32)), egui::Sense::click());
-        let hover = ui.ctx().animate_bool_with_time(response.id.with("lift"), response.hovered() || response.has_focus(), ui.style().animation_time * 1.4);
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("lift"), response.hovered() || response.has_focus(), ui.style().animation_time);
         super::hover_hint(ui, response.hovered(), track);
         let current = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id);
         let collection = track.id.starts_with("browse:");

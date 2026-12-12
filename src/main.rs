@@ -812,8 +812,7 @@ impl eframe::App for Nigtube {
             if let Some(query)=fixture["suggestion_query"].as_str(){if self.query!=query{self.query=query.into();let local=serde_json::from_value(fixture["suggestion_items"].clone()).unwrap_or_default();self.suggestions.edit(query,local,std::time::Instant::now());self.suggestions.step(false);}}
         }
         self.update_state(ctx);
-        let animation_time=if self.live{theme::MOTION}else{0.};
-        if ctx.style().animation_time!=animation_time{ctx.style_mut(|s|s.animation_time=animation_time);}
+        if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
         if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
             self.search_focus=true;
             if self.full_player{self.full_player=false;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));}

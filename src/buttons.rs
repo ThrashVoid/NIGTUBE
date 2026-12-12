@@ -135,7 +135,7 @@ pub fn segmented(ui: &mut egui::Ui, id: &str, options: &[&str], selected: usize)
     ui.painter().rect_stroke(outer, outer.height() * 0.5, Stroke::new(1_f32, color::CONTROL), egui::StrokeKind::Inside);
     let mut x = outer.left() + 4.;
     let mut chosen = None;
-    let thumb_x = ui.ctx().animate_value_with_time(egui::Id::new((id, "thumb")), outer.left() + 4. + widths[..selected].iter().sum::<f32>(), ui.style().animation_time * 1.5);
+    let thumb_x = ui.ctx().animate_value_with_time(egui::Id::new((id, "thumb")), outer.left() + 4. + widths[..selected].iter().sum::<f32>(), ui.style().animation_time);
     let thumb = Rect::from_min_size(Pos2::new(thumb_x, outer.top() + 4.), Vec2::new(widths[selected], outer.height() - 8.));
     ui.painter().rect_filled(thumb, thumb.height() * 0.5, color::PRIMARY);
     for (i, (label, w)) in options.iter().zip(&widths).enumerate() {
@@ -212,7 +212,7 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
         *on = !*on;
         response.mark_changed();
     }
-    let t = ui.ctx().animate_bool_with_time(response.id.with("switch"), *on, ui.style().animation_time * 1.2);
+    let t = ui.ctx().animate_bool_with_time(response.id.with("switch"), *on, ui.style().animation_time);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
     let tr = Rect::from_min_size(Pos2::new(r.left(), r.center().y - track.y * 0.5), track);
     let accent = crate::theme::accent(ui.ctx());

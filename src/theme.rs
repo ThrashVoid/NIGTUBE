@@ -19,7 +19,16 @@ pub mod space {
 }
 
 /// Length of hover, press and state transitions: short enough to feel immediate.
+/// Every transition in the app is this, or a small multiple of it, so one switch
+/// (Animations) turns them all off.
 pub const MOTION: f32 = 0.08;
+
+/// Applies the motion settings: transition length and scroll-into-view (lyric follow,
+/// keyboard focus). With Animations off, both are instant.
+pub fn set_motion(style: &mut egui::Style, live: bool) {
+    style.animation_time = if live { MOTION } else { 0. };
+    style.scroll_animation = if live { egui::style::ScrollAnimation::new(1600., egui::Rangef::new(0.08, 0.2)) } else { egui::style::ScrollAnimation::none() };
+}
 
 /// Corner radii. Artwork uses `M`; floating surfaces use `XL`.
 pub mod radius {
@@ -306,7 +315,7 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
         w.fg_stroke = egui::Stroke::new(1.5_f32, fg);
     }
     style.visuals = v;
-    style.animation_time = if live { MOTION } else { 0. };
+    set_motion(&mut style, live);
     let sp = &mut style.spacing;
     sp.item_spacing = egui::vec2(space::S, space::S);
     sp.button_padding = egui::vec2(space::M, 6.);

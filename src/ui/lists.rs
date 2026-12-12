@@ -375,7 +375,7 @@ impl Nigtube {
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let focused = active == Some(index);
                 let past = active.is_some_and(|a| index < a);
-                let amount = ui.ctx().animate_bool_with_time(egui::Id::new(("lyric-highlight", &self.lyrics_key, index)), focused, if self.live { 0.25 } else { 0. });
+                let amount = ui.ctx().animate_bool_with_time(egui::Id::new(("lyric-highlight", &self.lyrics_key, index)), focused, ui.style().animation_time * 2.);
                 // Solid greys keep every line readable (≥ 5.9:1); the sung line is brightest.
                 let base = if past { color::TEXT_3 } else { color::TEXT_2 };
                 let line_color = theme::mix(base, color::TEXT, amount);
