@@ -8,7 +8,7 @@ use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::{lyrics, presentation, Nigtube};
 #[cfg(feature = "desktop")]
 use crate::native;
-use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
+use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
 impl Nigtube {
     pub(crate) fn search_page(&mut self, ui: &mut egui::Ui) {
@@ -288,7 +288,7 @@ impl Nigtube {
             let sy = cover.top() + 42.;
             if active {
                 let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new(max_w.min(260.), 4.));
-                p.rect_filled(bar, 2., Color32::from_white_alpha(28));
+                p.rect_filled(bar, 2., color::STROKE_STRONG);
                 p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * (job.progress / 100.).clamp(0., 1.), 4.)), 2., theme::accent(ui.ctx()));
                 p.text(Pos2::new(bar.right() + space::M, bar.center().y), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
             } else {
@@ -376,9 +376,10 @@ impl Nigtube {
                 let focused = active == Some(index);
                 let past = active.is_some_and(|a| index < a);
                 let amount = ui.ctx().animate_bool_with_time(egui::Id::new(("lyric-highlight", &self.lyrics_key, index)), focused, if self.live { 0.25 } else { 0. });
-                let base = if past { 0.32 } else { 0.42 };
-                let alpha = base + (1. - base) * amount;
-                let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(Color32::WHITE.gamma_multiply(alpha)).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
+                // Solid greys keep every line readable (≥ 5.9:1); the sung line is brightest.
+                let base = if past { color::TEXT_3 } else { color::TEXT_2 };
+                let line_color = theme::mix(base, color::TEXT, amount);
+                let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(line_color).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
                 if response.clicked() {

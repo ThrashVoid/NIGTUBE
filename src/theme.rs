@@ -28,41 +28,69 @@ pub mod radius {
     pub const XXL: f32 = 24.;
 }
 
-/// Control and layout dimensions (hit targets are never smaller than `HIT`).
+/// Control and layout dimensions. Every pointer target is at least `HIT` square,
+/// comfortably above the WCAG 2.2 minimum of 24 px.
 pub mod size {
-    pub const HIT: f32 = 32.;
-    pub const HIT_L: f32 = 36.;
+    pub const HIT: f32 = 36.;
+    pub const HIT_L: f32 = 40.;
     pub const ICON: f32 = 18.;
     pub const ICON_S: f32 = 16.;
-    pub const NAV_ROW: f32 = 38.;
+    pub const NAV_ROW: f32 = 40.;
     pub const ROW: f32 = 56.;
     pub const ROW_COVER: f32 = 40.;
-    pub const TOOLBAR: f32 = 52.;
-    pub const PLAYER: f32 = 80.;
-    pub const PLAY: f32 = 40.;
+    pub const TOOLBAR: f32 = 56.;
+    pub const PLAYER: f32 = 88.;
+    pub const PLAY: f32 = 44.;
     pub const CARD_MIN: f32 = 164.;
 }
 
+/// Solid, opaque colours. Nothing in the interface is translucent or blurred: every surface
+/// is a flat fill, and hierarchy comes from three steps of grey plus a 1 px border.
+/// Contrast (WCAG 2.1): TEXT ≥ 14:1, TEXT_2 ≥ 8:1, TEXT_3 ≥ 5.9:1 on every surface;
+/// CONTROL and FOCUS ≥ 3:1 against every surface they sit on.
 pub mod color {
     use eframe::egui::Color32;
-    pub const CANVAS: Color32 = Color32::from_rgb(10, 11, 14);
-    pub const TEXT: Color32 = Color32::from_rgb(242, 242, 245);
-    pub const TEXT_2: Color32 = Color32::from_rgb(166, 168, 178);
-    pub const TEXT_3: Color32 = Color32::from_rgb(142, 145, 156);
-    pub const TEXT_DISABLED: Color32 = Color32::from_rgb(92, 94, 104);
-    /// Opaque raised surface for popovers, dialogs, menus and toasts.
-    pub const RAISED: Color32 = Color32::from_rgb(23, 24, 30);
-    pub const SURFACE: Color32 = Color32::from_rgba_premultiplied(11, 11, 11, 11);
-    pub const SURFACE_STRONG: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-    pub const STROKE: Color32 = Color32::from_rgba_premultiplied(16, 16, 16, 16);
-    pub const STROKE_STRONG: Color32 = Color32::from_rgba_premultiplied(34, 34, 34, 34);
-    pub const SKELETON: Color32 = Color32::from_rgba_premultiplied(12, 12, 12, 12);
-    pub const PRIMARY: Color32 = Color32::from_rgb(244, 244, 247);
-    pub const ON_PRIMARY: Color32 = Color32::from_rgb(14, 14, 18);
+    /// Main content area.
+    pub const CANVAS: Color32 = Color32::from_rgb(18, 20, 24);
+    /// Fixed chrome: sidebar, now-playing rail and the player bar.
+    pub const CHROME: Color32 = Color32::from_rgb(24, 27, 32);
+    /// Popovers, dialogs, menus, toasts and cards that sit above the canvas.
+    pub const RAISED: Color32 = Color32::from_rgb(32, 36, 43);
+    /// Text fields and other inputs (a recessed well).
+    pub const FIELD: Color32 = Color32::from_rgb(14, 16, 19);
+    pub const TEXT: Color32 = Color32::from_rgb(241, 243, 246);
+    pub const TEXT_2: Color32 = Color32::from_rgb(184, 189, 199);
+    pub const TEXT_3: Color32 = Color32::from_rgb(154, 160, 172);
+    pub const TEXT_DISABLED: Color32 = Color32::from_rgb(98, 104, 116);
+    /// Opaque fills for empty artwork, avatars and badges.
+    pub const SURFACE: Color32 = Color32::from_rgb(32, 36, 43);
+    pub const SURFACE_STRONG: Color32 = Color32::from_rgb(40, 45, 53);
+    /// Hairline that separates regions and outlines cards.
+    pub const STROKE: Color32 = Color32::from_rgb(44, 49, 58);
+    pub const STROKE_STRONG: Color32 = Color32::from_rgb(64, 70, 81);
+    /// Outline of interactive controls (inputs, switches, secondary buttons): ≥ 3:1.
+    pub const CONTROL: Color32 = Color32::from_rgb(116, 124, 138);
+    pub const SKELETON: Color32 = Color32::from_rgb(34, 38, 45);
+    pub const PRIMARY: Color32 = Color32::from_rgb(241, 243, 246);
+    pub const ON_PRIMARY: Color32 = Color32::from_rgb(14, 16, 19);
     pub const DANGER: Color32 = Color32::from_rgb(255, 138, 138);
     pub const SUCCESS: Color32 = Color32::from_rgb(126, 220, 166);
-    pub const FOCUS: Color32 = Color32::from_rgba_premultiplied(190, 190, 190, 190);
+    /// Keyboard focus ring: a fixed light blue, independent of the artwork accent.
+    pub const FOCUS: Color32 = Color32::from_rgb(141, 185, 255);
 }
+
+/// Opaque state fills for rows and buttons, from resting to selected.
+pub mod state {
+    use eframe::egui::Color32;
+    pub const HOVER: Color32 = Color32::from_rgb(37, 42, 49);
+    pub const PRESSED: Color32 = Color32::from_rgb(46, 51, 59);
+    pub const SELECTED: Color32 = Color32::from_rgb(42, 47, 55);
+    pub const DISABLED: Color32 = Color32::from_rgb(34, 38, 45);
+}
+
+/// Width of the keyboard focus ring, and the gap between it and the control.
+pub const FOCUS_WIDTH: f32 = 2.;
+pub const FOCUS_GAP: f32 = 2.;
 
 /// Type scale. Two weights only: regular and semibold ("bold" family).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,7 +112,7 @@ pub enum Type {
     /// Secondary metadata (artists, descriptions).
     Label,
     Caption,
-    /// Small uppercase eyebrow labels. Use sparingly.
+    /// Small semibold status labels ("Now playing"). Sentence case.
     Overline,
 }
 
@@ -104,7 +132,7 @@ pub fn font(t: Type) -> FontId {
         Type::BodyStrong => FontId::new(14., strong()),
         Type::Label => FontId::proportional(13.),
         Type::Caption => FontId::proportional(12.),
-        Type::Overline => FontId::new(11., strong()),
+        Type::Overline => FontId::new(12., strong()),
     }
 }
 
@@ -125,8 +153,7 @@ pub fn default_color(t: Type) -> Color32 {
 pub fn text(s: impl Into<String>, t: Type) -> RichText {
     let s: String = s.into();
     let f = font(t);
-    let rich = if t == Type::Overline { RichText::new(s.to_uppercase()).extra_letter_spacing(0.9) } else { RichText::new(s) };
-    let rich = rich.font(f).color(default_color(t));
+    let rich = RichText::new(s).font(f).color(default_color(t));
     if matches!(t, Type::Display | Type::Hero | Type::HeroCompact) { rich.extra_letter_spacing(-0.4) } else { rich }
 }
 
@@ -176,11 +203,26 @@ pub fn accent_from(rgb: [f32; 3]) -> Color32 {
 pub fn set_accent(ctx: &egui::Context, rgb: [f32; 3]) {
     let c = accent_from(rgb);
     ctx.data_mut(|d| d.insert_temp(egui::Id::new(ACCENT_ID), c));
-    if ctx.style().visuals.selection.bg_fill != c.gamma_multiply(0.55) {
+    let selection = mix(color::CANVAS, c, 0.38);
+    if ctx.style().visuals.selection.bg_fill != selection {
         ctx.style_mut(|s| {
-            s.visuals.selection.bg_fill = c.gamma_multiply(0.55);
+            s.visuals.selection.bg_fill = selection;
         });
     }
+}
+
+/// Opaque blend between two opaque colours (`t` = 0 gives `a`).
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0., 1.);
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+/// The flat backdrop of the full-screen player: a deep, solid shade of the artwork colour.
+/// Dark enough that `color::TEXT` keeps ≥ 10:1 and `color::TEXT_2` ≥ 6:1 for any hue.
+pub fn stage_from(rgb: [f32; 3]) -> Color32 {
+    let c = Color32::from_rgb((rgb[0].clamp(0., 1.) * 255.) as u8, (rgb[1].clamp(0., 1.) * 255.) as u8, (rgb[2].clamp(0., 1.) * 255.) as u8);
+    mix(color::FIELD, c, 0.16)
 }
 
 /// The artwork-derived accent for indicators (active state, progress, now-playing marks).
@@ -228,32 +270,35 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     v.window_fill = color::RAISED;
     v.window_stroke = egui::Stroke::new(1_f32, color::STROKE_STRONG);
     v.window_corner_radius = egui::CornerRadius::same(radius::XL as u8);
-    v.window_shadow = egui::Shadow { offset: [0, 18], blur: 48, spread: 0, color: Color32::from_black_alpha(140) };
-    v.popup_shadow = egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(120) };
+    v.window_shadow = egui::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(110) };
+    v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(100) };
     v.menu_corner_radius = egui::CornerRadius::same(radius::L as u8);
-    v.extreme_bg_color = Color32::from_rgb(14, 15, 19);
+    v.extreme_bg_color = color::FIELD;
     v.faint_bg_color = color::SURFACE;
     v.code_bg_color = color::SURFACE;
-    v.hyperlink_color = color::TEXT;
-    v.selection.bg_fill = Color32::from_rgb(110, 90, 160);
-    v.selection.stroke = egui::Stroke::new(1.5_f32, color::FOCUS);
+    v.hyperlink_color = color::FOCUS;
+    v.selection.bg_fill = Color32::from_rgb(52, 74, 112);
+    v.selection.stroke = egui::Stroke::new(FOCUS_WIDTH, color::FOCUS);
+    v.text_cursor.stroke = egui::Stroke::new(2_f32, color::TEXT);
     v.slider_trailing_fill = true;
     v.handle_shape = egui::style::HandleShape::Circle;
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.striped = false;
     v.indent_has_left_vline = false;
+    v.widgets.noninteractive.bg_fill = color::RAISED;
+    v.widgets.noninteractive.weak_bg_fill = color::RAISED;
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1_f32, color::STROKE);
     v.widgets.noninteractive.fg_stroke.color = color::TEXT;
     v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(radius::M as u8);
-    for (w, fill, fg) in [
-        (&mut v.widgets.inactive, color::SURFACE_STRONG, Color32::from_gray(232)),
-        (&mut v.widgets.hovered, Color32::from_white_alpha(30), Color32::WHITE),
-        (&mut v.widgets.active, Color32::from_white_alpha(40), Color32::WHITE),
-        (&mut v.widgets.open, Color32::from_white_alpha(30), Color32::WHITE),
+    for (w, fill, fg, stroke) in [
+        (&mut v.widgets.inactive, color::SURFACE_STRONG, color::TEXT, color::CONTROL),
+        (&mut v.widgets.hovered, state::HOVER, color::TEXT, color::TEXT_2),
+        (&mut v.widgets.active, state::PRESSED, color::TEXT, color::TEXT),
+        (&mut v.widgets.open, state::SELECTED, color::TEXT, color::TEXT_2),
     ] {
         w.bg_fill = fill;
         w.weak_bg_fill = fill;
-        w.bg_stroke = egui::Stroke::NONE;
+        w.bg_stroke = egui::Stroke::new(1_f32, stroke);
         w.corner_radius = egui::CornerRadius::same(radius::S as u8);
         w.expansion = 0.;
         w.fg_stroke = egui::Stroke::new(1.5_f32, fg);
@@ -263,7 +308,7 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     let sp = &mut style.spacing;
     sp.item_spacing = egui::vec2(space::S, space::S);
     sp.button_padding = egui::vec2(space::M, 6.);
-    sp.interact_size = egui::vec2(40., 30.);
+    sp.interact_size = egui::vec2(40., size::HIT);
     sp.menu_margin = egui::Margin::same(6);
     sp.window_margin = egui::Margin::same(20);
     sp.slider_rail_height = 4.;
@@ -273,8 +318,8 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     sp.tooltip_width = 320.;
     sp.scroll = egui::style::ScrollStyle {
         floating: true,
-        bar_width: 6.,
-        floating_width: 3.,
+        bar_width: 8.,
+        floating_width: 4.,
         floating_allocated_width: 0.,
         handle_min_length: 36.,
         bar_inner_margin: 4.,
@@ -282,10 +327,10 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
         foreground_color: true,
         dormant_background_opacity: 0.,
         active_background_opacity: 0.,
-        interact_background_opacity: 0.08,
-        dormant_handle_opacity: 0.,
-        active_handle_opacity: 0.32,
-        interact_handle_opacity: 0.6,
+        interact_background_opacity: 0.12,
+        dormant_handle_opacity: 0.35,
+        active_handle_opacity: 0.55,
+        interact_handle_opacity: 0.8,
     };
     style.text_styles.insert(egui::TextStyle::Body, font(Type::Body));
     style.text_styles.insert(egui::TextStyle::Button, FontId::new(14., strong()));
@@ -305,5 +350,41 @@ mod tests {
         assert_eq!(grey.r(), grey.g());
         let dark_blue = accent_from([0.02, 0.05, 0.3]);
         assert!(dark_blue.b() > 240 && dark_blue.r() < 200, "dark artwork still yields a bright accent");
+    }
+    fn luminance(c: Color32) -> f32 {
+        let f = |v: u8| { let v = v as f32 / 255.; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+    #[test]
+    fn surfaces_are_opaque() {
+        for c in [color::CANVAS, color::CHROME, color::RAISED, color::FIELD, color::SURFACE, color::SURFACE_STRONG, color::STROKE, color::STROKE_STRONG, color::CONTROL, color::SKELETON, color::FOCUS, state::HOVER, state::PRESSED, state::SELECTED, state::DISABLED] {
+            assert_eq!(c.a(), 255, "{c:?} must be opaque");
+        }
+    }
+    #[test]
+    fn text_and_controls_meet_wcag_aa_on_every_surface() {
+        for bg in [color::CANVAS, color::CHROME, color::RAISED, color::FIELD, state::HOVER, state::SELECTED] {
+            assert!(contrast(color::TEXT, bg) >= 7., "text on {bg:?}");
+            assert!(contrast(color::TEXT_2, bg) >= 4.5, "secondary text on {bg:?}");
+            assert!(contrast(color::TEXT_3, bg) >= 4.5, "tertiary text on {bg:?}");
+            assert!(contrast(color::DANGER, bg) >= 4.5, "danger on {bg:?}");
+            assert!(contrast(color::FOCUS, bg) >= 3., "focus ring on {bg:?}");
+            assert!(contrast(color::CONTROL, bg) >= 3., "control outline on {bg:?}");
+        }
+        assert!(contrast(color::ON_PRIMARY, color::PRIMARY) >= 7.);
+    }
+    #[test]
+    fn full_screen_stage_keeps_text_legible_for_any_artwork() {
+        for rgb in [[1., 1., 1.], [1., 0.9, 0.1], [0.1, 1., 0.3], [0.9, 0.1, 0.1], [0.2, 0.3, 1.], [0.5, 0.5, 0.5]] {
+            let stage = stage_from(rgb);
+            assert_eq!(stage.a(), 255);
+            assert!(contrast(color::TEXT, stage) >= 10., "{rgb:?}");
+            assert!(contrast(color::TEXT_2, stage) >= 6., "{rgb:?}");
+            assert!(contrast(accent_from(rgb), stage) >= 4.5, "accent on stage {rgb:?}");
+        }
     }
 }

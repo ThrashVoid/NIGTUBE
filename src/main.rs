@@ -2,7 +2,6 @@
 mod audio;
 mod brand;
 mod buttons;
-mod glass;
 mod icons;
 mod lyrics;
 mod model;
@@ -29,7 +28,7 @@ mod embedded;
 mod signin;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::mpsc;
 /// Home warms only this many first-shelf tracks, once the final feed arrives.
 const HOME_WARM_TRACKS: usize = 4;
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,11 +127,7 @@ struct Nigtube {
     notice_since: std::time::Instant,
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
-    shader: Option<Arc<Mutex<glass::Glass>>>,
-    shader_error: String,
     live: bool,
-    strength: f32,
-    motion: f32,
     accent: [f32; 3],
     target_accent: [f32; 3],
     secondary: [f32; 3],
@@ -188,11 +183,6 @@ impl Nigtube {
                 Ok(value)=>Some(value),Err(error)=>{let args:Vec<_>=std::env::args().collect();if let Some(path)=args.iter().position(|a|a=="--integration-report").and_then(|i|args.get(i+1)){let _=std::fs::write(path,serde_json::json!({"error":error}).to_string());}None}
             }
         };
-        let (shader, shader_error) = match cc.gl.as_ref().map(|gl| glass::Glass::new(gl)) {
-            Some(Ok(s)) => (Some(Arc::new(Mutex::new(s))), String::new()),
-            Some(Err(e)) => (None, e),
-            None => (None, "GPU renderer not available".into()),
-        };
         #[cfg(all(windows,feature="desktop"))]
         let online=if std::env::args().any(|a|a=="--render-preview"){None}else{match embedded::Player::new(cc){Ok(player)=>Some(player),Err(e)=>{eprintln!("Online player unavailable: {e}");None}}};
         let launch_args:Vec<String>=if cfg!(target_arch="wasm32"){Vec::new()}else{std::env::args().collect()};
@@ -236,14 +226,7 @@ impl Nigtube {
             notice_since: std::time::Instant::now(),
             tx,
             rx,
-            shader,
-            shader_error,
             live: preferences["live"].as_bool().unwrap_or(true),
-            strength: preferences["strength"]
-                .as_f64()
-                .unwrap_or(0.45)
-                .clamp(0., 2.) as f32,
-            motion: preferences["motion"].as_f64().unwrap_or(1.).clamp(0.2, 2.) as f32,
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
             secondary: palette::Palette::default().secondary,
@@ -682,42 +665,25 @@ impl Nigtube {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
-    fn background(&self, ctx: &egui::Context, screen: Rect, panels: [Rect; 5]) {
-        if let Some(shader) = &self.shader {
-            let shader = shader.clone();
-            let size = [screen.width(), screen.height()];
-            let pointer = ctx
-                .input(|i| i.pointer.hover_pos())
-                .unwrap_or(screen.center());
-            let pointer = [pointer.x, pointer.y];
-            let time = if self.live && self.preview_path.is_none() {
-                self.started.elapsed().as_secs_f32() * self.motion
-            } else {
-                0.
-            };
-            let accent = self.accent;
-            let secondary = self.secondary;
-            let strength = self.strength;
-            let immersive = if self.full_player { 1. } else { 0. };
-            let panels = panels.map(|r| [r.min.x, r.min.y, r.width(), r.height()]);
-            ctx.layer_painter(egui::LayerId::background())
-                .add(egui::PaintCallback {
-                    rect: screen,
-                    callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| {
-                        shader.lock().unwrap().paint(
-                            painter.gl(),
-                            size,
-                            time,
-                            pointer,
-                            accent,
-                            secondary,
-                            strength,
-                            immersive,
-                            panels,
-                        );
-                    })),
-                });
+    /// Paints the window's flat backdrop: opaque regions separated by 1 px hairlines.
+    /// Library: canvas for content, chrome for the sidebar, rail and docked player bar.
+    /// Full screen: a deep solid shade of the artwork colour with the same player bar.
+    fn background(&self, ctx: &egui::Context, screen: Rect, sidebar: Rect, rail: Rect, player: Rect) {
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let line = egui::Stroke::new(1_f32, theme::color::STROKE);
+        if self.full_player {
+            painter.rect_filled(screen, 0., theme::stage_from(self.accent));
+        } else {
+            painter.rect_filled(screen, 0., theme::color::CANVAS);
+            for (panel, edge) in [(sidebar, sidebar.right() - 0.5), (rail, rail.left() + 0.5)] {
+                if panel.width() < 1. { continue; }
+                let full = Rect::from_min_max(Pos2::new(panel.left(), screen.top()), Pos2::new(panel.right(), player.top()));
+                painter.rect_filled(full, 0., theme::color::CHROME);
+                painter.vline(edge, full.y_range(), line);
+            }
         }
+        painter.rect_filled(player, 0., theme::color::CHROME);
+        painter.hline(player.x_range(), player.top() + 0.5, line);
     }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
@@ -878,7 +844,7 @@ impl eframe::App for Nigtube {
         } else if self.full_player {
             self.full_player_view(ctx, screen, player);
         } else {
-            self.background(ctx, screen, [layout.sidebar, layout.main, layout.rail, layout.player, layout.toolbar]);
+            self.background(ctx, screen, layout.sidebar, layout.rail, player);
             self.toolbar(ctx, layout.toolbar);
             self.sidebar(ctx, layout.sidebar);
             self.main_panel(ctx, layout.main);
@@ -933,11 +899,9 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"strength":self.strength,"motion":self.motion}),
+            serde_json::json!({"live":self.live}),
         );}
-        if let (Some(shader), Some(gl)) = (&self.shader, gl) {
-            shader.lock().unwrap().destroy(gl);
-        }
+        let _ = gl;
     }
 }
 fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui::Response{

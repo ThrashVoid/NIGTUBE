@@ -5,7 +5,7 @@ use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::{lyrics, presentation, Nigtube};
-use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
+use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
 impl Nigtube {
     /// Shared top bar for both full-screen views.
@@ -54,8 +54,7 @@ impl Nigtube {
     pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
         let top = Rect::from_min_size(screen.min + Vec2::new(14., 14.), Vec2::new(screen.width() - 28., size::TOOLBAR));
         let empty = Rect::from_min_size(screen.min, Vec2::ZERO);
-        let content = Rect::from_min_max(screen.min, Pos2::new(screen.right(), player.top() - 20.));
-        self.background(ctx, screen, [empty, content, empty, player, top]);
+        self.background(ctx, screen, empty, empty, player);
         self.full_toolbar(ctx, top);
         let area = Rect::from_min_max(Pos2::new(screen.left() + 56., top.bottom() + 32.), Pos2::new(screen.right() - 56., player.top() - 32.));
         let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else {
@@ -122,7 +121,7 @@ impl Nigtube {
                 ui.add(egui::Label::new(text(error, Type::Label).color(color::DANGER)).wrap());
             }
         }
-        // Up next, as a quiet glass card filling the remaining height.
+        // Up next, as a solid card filling the remaining height.
         let start = match self.queue.cursor { Some(c) if current => c + 1, _ => self.queue.tracks.len() };
         let used = ui.cursor().top() - ui.max_rect().top();
         let room = ((height - used - 100.) / 52.).floor().max(0.) as usize;
@@ -131,7 +130,7 @@ impl Nigtube {
         let mut play = None;
         let mut open_queue = false;
         egui::Frame::NONE
-            .fill(Color32::from_black_alpha(60))
+            .fill(theme::mix(theme::stage_from(self.accent), color::FIELD, 0.6))
             .stroke(egui::Stroke::new(1_f32, color::STROKE))
             .corner_radius(radius::XL)
             .inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 10 })
@@ -155,7 +154,7 @@ impl Nigtube {
     pub(crate) fn full_lyrics_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
         let top = Rect::from_min_size(screen.min + Vec2::new(14., 14.), Vec2::new(screen.width() - 28., size::TOOLBAR));
         let empty = Rect::from_min_size(screen.min, Vec2::ZERO);
-        self.background(ctx, screen, [empty, screen, empty, player, top]);
+        self.background(ctx, screen, empty, empty, player);
         self.full_toolbar(ctx, top);
         let area = Rect::from_min_max(screen.min + Vec2::new(56., top.bottom() + 40.), Pos2::new(screen.right() - 56., player.top() - 24.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);

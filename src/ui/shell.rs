@@ -20,19 +20,21 @@ pub struct Shell {
     pub player: Rect,
 }
 
-/// Space reserved under the content for the floating player bar (bar + margins).
-pub const PLAYER_ZONE: f32 = size::PLAYER + 14. + 10.;
+/// Height of the player bar, docked edge to edge along the bottom of the window.
+pub const PLAYER_ZONE: f32 = size::PLAYER;
 
+/// Opaque regions: sidebar and rail run from the top of the window down to the docked
+/// player bar; the toolbar sits at the top of the content column, not floating over it.
 pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
     let w = screen.width();
-    let side = (w * 0.16).clamp(212., 248.);
+    let side = (w * 0.16).clamp(220., 256.);
     let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
     let top_h = screen.height() - PLAYER_ZONE;
     let sidebar = Rect::from_min_size(screen.min, Vec2::new(side, top_h));
     let rail = Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top()), Pos2::new(screen.right(), screen.top() + top_h));
-    let toolbar = Rect::from_min_max(Pos2::new(sidebar.right() + 22., screen.top() + 12.), Pos2::new(rail.left() - 30., screen.top() + 12. + size::TOOLBAR));
-    let main = Rect::from_min_max(Pos2::new(sidebar.right(), toolbar.bottom() + 4.), Pos2::new(rail.left(), screen.top() + top_h));
-    let player = Rect::from_min_size(Pos2::new(screen.left() + 14., screen.bottom() - 14. - size::PLAYER), Vec2::new(w - 28., size::PLAYER));
+    let toolbar = Rect::from_min_max(Pos2::new(sidebar.right() + 16., screen.top() + 8.), Pos2::new(rail.left() - 16., screen.top() + 8. + size::TOOLBAR));
+    let main = Rect::from_min_max(Pos2::new(sidebar.right(), toolbar.bottom()), Pos2::new(rail.left(), screen.top() + top_h - 8.));
+    let player = Rect::from_min_size(Pos2::new(screen.left(), screen.bottom() - size::PLAYER), Vec2::new(w, size::PLAYER));
     Shell { sidebar, main, rail, toolbar, player }
 }
 
@@ -91,13 +93,16 @@ impl Nigtube {
                 }
                 ui.add_space(space::M);
                 // The right cluster is three icon buttons; search takes the remaining width up to a comfortable measure.
-                let right_cluster = 3. * size::HIT + 2. * space::XS + space::L;
+                let right_cluster = 3. * size::HIT + 2. * space::XS + space::L + 2. * theme::FOCUS_GAP;
                 let search_width = (ui.available_width() - right_cluster).clamp(160., 560.);
                 let (field, field_response) = ui.allocate_exact_size(Vec2::new(search_width, size::HIT_L), egui::Sense::click());
                 let focused = ctx.memory(|m| m.has_focus(search_id));
                 let hover = ui.ctx().animate_bool_with_time(field_response.id.with("hover"), field_response.hovered() || focused, ui.style().animation_time);
-                ui.painter().rect_filled(field, field.height() * 0.5, Color32::from_black_alpha((70. + 40. * hover) as u8));
-                ui.painter().rect_stroke(field, field.height() * 0.5, egui::Stroke::new(1_f32, if focused { color::STROKE_STRONG.gamma_multiply(1.6) } else { icons::lerp(color::STROKE, color::STROKE_STRONG, hover) }), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(field, radius::M, color::FIELD);
+                ui.painter().rect_stroke(field, radius::M, egui::Stroke::new(1_f32, icons::lerp(color::CONTROL, color::TEXT_2, hover)), egui::StrokeKind::Inside);
+                if focused {
+                    ui.painter().rect_stroke(field.expand(theme::FOCUS_GAP), radius::M + theme::FOCUS_GAP, egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
+                }
                 icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 20., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
                 let show_hint = !focused && self.query.is_empty();
                 let input_rect = Rect::from_min_max(Pos2::new(field.left() + 38., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 64. } else { 14. }, field.center().y + 11.));
@@ -167,15 +172,16 @@ impl Nigtube {
 
     fn account_card(&mut self, ui: &mut egui::Ui, height: f32) {
         let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
+        ui.painter().rect_filled(r, radius::L, color::RAISED);
         buttons::surface(ui, r, &response, false, radius::L);
-        ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE_STRONG), egui::StrokeKind::Inside);
         let connected = self.snapshot.connected;
         let name = if connected && !self.home_profile.is_empty() { self.home_profile.clone() } else if connected { "Your account".into() } else { "Sign in".into() };
         let centre = Pos2::new(r.left() + 12. + 16., r.center().y);
         if connected {
             buttons::avatar(ui.painter(), centre, 32., &name, theme::accent(ui.ctx()));
         } else {
-            ui.painter().circle_filled(centre, 16., Color32::from_white_alpha(14));
+            ui.painter().circle_filled(centre, 16., color::SURFACE_STRONG);
             icons::paint(ui.painter(), Rect::from_center_size(centre, Vec2::splat(16.)), Icon::Music, color::TEXT_2);
         }
         let text_x = centre.x + 16. + space::M;
@@ -230,7 +236,7 @@ impl Nigtube {
         let hover = ui.ctx().animate_bool_with_time(response.id.with("nav-hover"), response.hovered(), ui.style().animation_time);
         let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
         if selected {
-            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.left() + 1.5, r.center().y), Vec2::new(3., 16.)), 1.5, theme::accent(ui.ctx()));
+            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.left() + 2., r.center().y), Vec2::new(4., 20.)), 2., theme::accent(ui.ctx()));
         }
         icons::paint(ui.painter(), Rect::from_center_size(r.left_center() + Vec2::new(22., 0.), Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
         ui.painter().text(r.left_center() + Vec2::new(44., 0.), egui::Align2::LEFT_CENTER, label, font(if selected { Type::BodyStrong } else { Type::Body }), fg);
@@ -460,7 +466,7 @@ impl Nigtube {
 
 pub(crate) fn section_label(ui: &mut egui::Ui, label: &str) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), egui::Sense::hover());
-    ui.painter().text(Pos2::new(r.left() + 12., r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Caption), color::TEXT_3);
+    ui.painter().text(Pos2::new(r.left() + 12., r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Overline), color::TEXT_3);
     ui.add_space(space::XXS);
 }
 
@@ -518,13 +524,13 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
     let label = if kind < 0 { "Previous" } else if kind > 0 { "Next" } else if playing { "Pause" } else { "Play" };
     if kind == 0 {
         let radius = hit * 0.5 * (1. + hover * 0.04 - down * 0.06);
-        ui.painter().circle_filled(c, radius, if enabled { color::PRIMARY } else { Color32::from_white_alpha(30) });
+        ui.painter().circle_filled(c, radius, if enabled { color::PRIMARY } else { crate::theme::state::DISABLED });
         let glyph = if playing { Icon::Pause } else { Icon::Play };
         let g = 16.;
         let offset = if playing { 0. } else { 1.5 };
         icons::paint(ui.painter(), Rect::from_center_size(c + Vec2::new(offset, 0.), Vec2::splat(g)), glyph, if enabled { color::ON_PRIMARY } else { color::TEXT_DISABLED });
         if enabled && response.has_focus() {
-            ui.painter().circle_stroke(c, hit * 0.5 + 2., egui::Stroke::new(1.5_f32, color::FOCUS));
+            ui.painter().circle_stroke(c, hit * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS));
         }
     } else {
         buttons::surface(ui, r, &response, false, hit * 0.5);

@@ -417,19 +417,15 @@ impl Nigtube {
             None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
         };
         window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "Liquid glass and ambient artwork light", &mut open);
-            buttons::switch(ui, &mut self.live, "Animate background and controls");
-            ui.add_space(space::S);
-            buttons::value_slider(ui, "Refraction", &mut self.strength, 0.0..=2.0, "", 300.);
-            buttons::value_slider(ui, "Motion speed", &mut self.motion, 0.2..=2.0, "×", 300.);
-            ui.add_space(space::S);
-            ui.label(text("Animation targets 30 fps. Turn it off for reduced motion.", Type::Caption));
-            ui.add_space(space::M);
+            dialog_title(ui, "Appearance", "Motion and the logo intro", &mut open);
+            buttons::switch(ui, &mut self.live, "Animations");
+            ui.add_space(space::XS);
+            ui.add(egui::Label::new(text("Turn off to stop playing indicators, loading shimmer and transitions from moving.", Type::Caption)).wrap());
+            ui.add_space(space::L);
             if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
                 self.intro_started = None;
                 self.intro_finished = false;
             }
-            if !self.shader_error.is_empty() { ui.label(text(&self.shader_error, Type::Caption).color(color::DANGER)); }
         });
         self.settings = open;
     }

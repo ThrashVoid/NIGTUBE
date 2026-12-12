@@ -185,7 +185,8 @@ pub fn toggle(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool) -> egu
 pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f32, icon_size: f32) -> egui::Response {
     let (r, response) = ui.allocate_exact_size(Vec2::splat(hit), egui::Sense::click());
     let enabled = ui.is_enabled() && response.enabled();
-    crate::buttons::surface(ui, r, &response, false, radius::M);
+    // Selected toggles get a solid fill as well as the accent tint, so "on" never relies on colour alone.
+    crate::buttons::surface(ui, r, &response, selected, radius::M);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("icon-hover"), enabled && (response.hovered() || response.has_focus()), ui.style().animation_time);
     let tint = if !enabled {
         color::TEXT_DISABLED
@@ -197,7 +198,7 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     let down = if response.is_pointer_button_down_on() { 0.5 } else { 0. };
     paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size - down)), icon, tint);
     if selected && enabled {
-        ui.painter().circle_filled(Pos2::new(r.center().x, r.bottom() - 2.5), 1.6, tint);
+        ui.painter().circle_filled(Pos2::new(r.center().x, r.bottom() - 4.), 2., tint);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };

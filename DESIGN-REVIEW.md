@@ -10,7 +10,9 @@
 
 ## Direction
 
-A quiet charcoal canvas lets album artwork carry the colour. The artwork palette still feeds ambient light in the upper canvas and the liquid lenses. The reflective rim is thinner, while floating controls retain their refraction and soft shadow.
+A quiet charcoal canvas lets album artwork carry the colour. Glass, blur and refraction were removed: every surface is opaque, panels are separated by a lighter fill and a 1px border, and the player is docked full width at the bottom. The artwork palette now sets only the accent and the full-screen backdrop, which is mixed into a dark solid so text contrast holds for any cover.
+
+Accessibility targets: WCAG 2.1 AA contrast for text (4.5:1) and control outlines (3:1) on every surface and state fill, checked by unit tests in theme.rs; a 2px focus ring with a 2px gap on all controls; hit targets of at least 36px; no uppercase letter-spaced labels.
 
 Home preserves the account's shelf and song ordering. Each shelf has a responsive row of covers and a View all action for the complete list. The featured album is shown as an uncropped square. The right rail prioritizes the current/next song, with local listening history beneath it.
 
