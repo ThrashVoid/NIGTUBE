@@ -2,12 +2,13 @@
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
-use crate::theme::{self, color, font, radius, size, space, text, Type};
+use crate::theme::{self, color, font, radius, size, space, state, text, Type};
 use crate::{lyrics, presentation, queue, Nigtube};
 #[cfg(all(windows, feature = "desktop"))]
 use crate::embedded;
 #[cfg(feature = "desktop")]
 use crate::native;
+use super::prefs::Labels;
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
 /// Window regions for the library layout.
@@ -43,6 +44,9 @@ pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
     Shell { main, rail, toolbar, player }
 }
 
+/// Toolbar badge shown while a private session is on.
+const PRIVATE_LABEL: &str = "Private session";
+
 /// Destinations at the start of the dock, in order: id, label.
 pub const DOCK_ITEMS: [(&str, &str); 5] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("audio", "Audio")];
 
@@ -52,6 +56,8 @@ pub const DOCK_ITEM_COMPACT: f32 = 44.;
 
 /// Below this window width the dock's destinations drop their labels to give the player room.
 pub const DOCK_LABELS_FROM: f32 = 1360.;
+/// Narrowest dock that fits labels at all (Settings → Dock labels → Always).
+pub const DOCK_LABELS_MIN: f32 = 1180.;
 
 /// The dock's columns, left to right: destinations, song, transport (centred in the space
 /// between the song and the actions), and player actions.
@@ -62,6 +68,9 @@ pub const DOCK_SLIDER_FROM: f32 = 1100.;
 /// Narrowest the transport column gets: the five transport buttons, and a usable seek bar.
 const TRANSPORT_MIN: f32 = 300.;
 
+/// Widest the transport column gets; beyond this a longer seek bar stops helping.
+const TRANSPORT_MAX: f32 = 780.;
+
 /// The actions column without the volume slider: volume number and icon, and three buttons.
 const ACTIONS_MIN: f32 = 200.;
 
@@ -71,21 +80,27 @@ pub fn volume_slider_width(width: f32) -> Option<f32> {
     (room >= 56.).then(|| room.min(110.))
 }
 
-pub fn player_layout(bounds: Rect) -> [Rect; 4] {
+/// Whether the dock's destinations carry labels in a dock `width` wide.
+pub fn dock_labelled(width: f32, labels: Labels) -> bool {
+    // "Always" still drops labels in docks too narrow to fit them beside a legible song title.
+    match labels { Labels::Always => width >= DOCK_LABELS_MIN, Labels::Never => false, Labels::Auto => width >= DOCK_LABELS_FROM }
+}
+
+pub fn player_layout(bounds: Rect, labels: Labels, slider: bool) -> [Rect; 4] {
     let w = bounds.width();
-    let item = if w >= DOCK_LABELS_FROM { DOCK_ITEM } else { DOCK_ITEM_COMPACT };
+    let item = if dock_labelled(w, labels) { DOCK_ITEM } else { DOCK_ITEM_COMPACT };
     let nav = Rect::from_min_size(bounds.min, Vec2::new(DOCK_ITEMS.len() as f32 * item, bounds.height()));
     let song_left = nav.right() + space::L + 1. + space::L;
-    let right_width = if w >= DOCK_SLIDER_FROM { (w * 0.24).clamp(264., 330.) } else { ACTIONS_MIN };
+    let right_width = if slider && w >= DOCK_SLIDER_FROM { (w * 0.24).clamp(264., 330.) } else { ACTIONS_MIN };
     let right = Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max);
     // The song column takes its share, but never squeezes the transport below its minimum;
     // in a compact dock it takes whatever the transport doesn't need, so the title stays legible.
     let room = right.left() - song_left - 2. * space::L;
     let transport_ideal = if w >= DOCK_SLIDER_FROM { 360. } else { TRANSPORT_MIN };
-    let song_w = (w * 0.16).max(room - transport_ideal).clamp(120., 260.).min(room - TRANSPORT_MIN);
+    let song_w = (w * 0.18).max(room - transport_ideal).clamp(120., 340.).min(room - TRANSPORT_MIN);
     let song = Rect::from_min_size(Pos2::new(song_left, bounds.top()), Vec2::new(song_w, bounds.height()));
     let gap = Rect::from_min_max(Pos2::new(song.right() + space::L, bounds.top()), Pos2::new(right.left() - space::L, bounds.bottom()));
-    let middle = Rect::from_center_size(gap.center(), Vec2::new(gap.width().min(620.), bounds.height()));
+    let middle = Rect::from_center_size(gap.center(), Vec2::new(gap.width().min(TRANSPORT_MAX), bounds.height()));
     [nav, song, middle, right]
 }
 
@@ -137,20 +152,21 @@ impl Nigtube {
                 }
                 ui.add_space(space::M);
                 // The right cluster is two icon buttons and the account button; search takes the remaining width up to a comfortable measure.
-                let right_cluster = 3. * size::HIT + 2. * space::XS + space::L + 2. * theme::FOCUS_GAP;
+                let private_w = if self.private { buttons::pill_width(ui, false, PRIVATE_LABEL, size::HIT) + space::XS } else { 0. };
+                let right_cluster = 3. * size::HIT + 2. * space::XS + space::L + 2. * theme::FOCUS_GAP + private_w;
                 let search_width = (ui.available_width() - right_cluster).clamp(160., 560.);
                 let (field, field_response) = ui.allocate_exact_size(Vec2::new(search_width, size::HIT_L), egui::Sense::click());
                 let focused = ctx.memory(|m| m.has_focus(search_id));
                 let hover = ui.ctx().animate_bool_with_time(field_response.id.with("hover"), field_response.hovered() || focused, ui.style().animation_time);
-                ui.painter().rect_filled(field, radius::M, color::FIELD);
-                ui.painter().rect_stroke(field, radius::M, egui::Stroke::new(1_f32, icons::lerp(color::CONTROL, color::TEXT_2, hover)), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(field, radius::M, color::FIELD());
+                ui.painter().rect_stroke(field, radius::M, egui::Stroke::new(1_f32, icons::lerp(color::CONTROL(), color::TEXT_2(), hover)), egui::StrokeKind::Inside);
                 if focused {
-                    ui.painter().rect_stroke(field.expand(theme::FOCUS_GAP), radius::M + theme::FOCUS_GAP, egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
+                    ui.painter().rect_stroke(field.expand(theme::FOCUS_GAP), radius::M + theme::FOCUS_GAP, egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS()), egui::StrokeKind::Outside);
                 }
-                icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 20., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
+                icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 20., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT() } else { color::TEXT_2() });
                 let show_hint = !focused && self.query.is_empty();
                 let input_rect = Rect::from_min_max(Pos2::new(field.left() + 38., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 64. } else { 14. }, field.center().y + 11.));
-                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new("Search songs, artists, albums").color(color::TEXT_3)));
+                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT()).hint_text(egui::RichText::new("Search songs, artists, albums").color(color::TEXT_3())));
                 if show_hint {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 60., field.top()), Pos2::new(field.right() - 10., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
                     buttons::keycap(&mut child, "Ctrl K");
@@ -167,10 +183,14 @@ impl Nigtube {
                 if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
-                    let appearance = icons::toggle(ui, Icon::Appearance, "Appearance", self.settings);
+                    let appearance = icons::toggle(ui, Icon::Appearance, "Settings", self.settings);
                     ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(super::overlays::APPEARANCE_ANCHOR), appearance.rect));
                     if appearance.clicked() { self.settings = !self.settings; }
                     if ui.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
+                    if self.private && buttons::pill(ui, None, PRIVATE_LABEL, Kind::Secondary, Vec2::new(0., size::HIT)).on_hover_text("Private session: songs and searches aren't added to your history. Click to end it.").clicked() {
+                        self.private = false;
+                        self.show_notice("Private session ended");
+                    }
                 });
             });
         });
@@ -191,41 +211,40 @@ impl Nigtube {
     /// Logo and word mark at the start of the toolbar.
     fn brand(&self, ui: &mut egui::Ui) {
         let mut job = egui::text::LayoutJob::default();
-        job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT, extra_letter_spacing: 2.2, ..Default::default() });
+        job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT(), extra_letter_spacing: 2.2, ..Default::default() });
         let galley = ui.painter().layout_job(job);
         let (r, _) = ui.allocate_exact_size(Vec2::new(26. + space::M + galley.size().x, size::HIT), egui::Sense::hover());
         let logo = Rect::from_center_size(Pos2::new(r.left() + 13., r.center().y), Vec2::splat(26.));
         egui::Image::new(&self.logo).paint_at(ui, logo);
-        ui.painter().galley(Pos2::new(logo.right() + space::M, r.center().y - galley.size().y * 0.5), galley, color::TEXT);
+        ui.painter().galley(Pos2::new(logo.right() + space::M, r.center().y - galley.size().y * 0.5), galley, color::TEXT());
     }
 
     fn dock_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, item: Vec2) {
         let selected = !self.full_player && self.page == id;
         let (r, response) = ui.allocate_exact_size(item, egui::Sense::click());
-        buttons::surface(ui, r, &response, selected, radius::XL);
+        // The selected fill is one shared indicator that glides between items (see `player`).
+        buttons::surface(ui, r, &response, false, radius::XL);
         let name = if id == "audio" { "Audio & effects" } else { label };
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
         let hover = ui.ctx().animate_bool_with_time(response.id.with("dock-hover"), response.hovered(), ui.style().animation_time);
-        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
+        let chosen = ui.ctx().animate_bool_with_time(response.id.with("dock-selected"), selected, theme::GLIDE);
+        let fg = icons::lerp(icons::lerp(color::TEXT_2(), color::TEXT(), hover), color::TEXT(), chosen);
         let labelled = r.width() >= DOCK_ITEM - 0.5;
         let icon_at = if labelled { Pos2::new(r.center().x, r.top() + 19.) } else { r.center() };
-        icons::paint(ui.painter(), Rect::from_center_size(icon_at, Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
+        let lift = if labelled { -1.5 * chosen } else { 0. };
+        icons::paint(ui.painter(), Rect::from_center_size(icon_at + Vec2::new(0., lift), Vec2::splat(size::ICON)), icon, icons::lerp(fg, theme::accent(ui.ctx()), chosen));
         let response = if labelled { response } else { response.on_hover_text(name) };
         if labelled {
             ui.painter().text(Pos2::new(r.center().x, r.bottom() - 15.), egui::Align2::CENTER_CENTER, label, font(if selected { Type::Label } else { Type::Caption }), fg);
-        }
-        if selected {
-            // A short bar under the label marks the current page as well as the colour change.
-            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 4.), Vec2::new(16., 3.)), 1.5, theme::accent(ui.ctx()));
         }
         if id == "downloads" {
             let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
             if active > 0 {
                 let badge = Rect::from_center_size(Pos2::new(icon_at.x + 14., icon_at.y - 8.), Vec2::new(20., 16.));
                 ui.painter().rect_filled(badge, 8., theme::accent(ui.ctx()));
-                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY());
             }
         }
         if response.clicked() { self.go_to(ui.ctx(), id); }
@@ -240,11 +259,11 @@ impl Nigtube {
         if connected {
             buttons::avatar(ui.painter(), r.center(), 28., &name, theme::accent(ui.ctx()));
         } else {
-            ui.painter().circle_filled(r.center(), 14., color::SURFACE_STRONG);
-            icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(size::ICON_S)), Icon::Music, color::TEXT_2);
+            ui.painter().circle_filled(r.center(), 14., color::SURFACE_STRONG());
+            icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(size::ICON_S)), Icon::Music, color::TEXT_2());
         }
         if connected && !self.home_error.is_empty() {
-            ui.painter().circle_filled(r.right_top() + Vec2::new(-6., 6.), 4., color::DANGER);
+            ui.painter().circle_filled(r.right_top() + Vec2::new(-6., 6.), 4., color::DANGER());
         }
         let status = if !connected { "Not connected" } else if self.home_error.is_empty() { "Signed in" } else { "Needs reconnecting" };
         let label = format!("Account: {name}, {status}");
@@ -311,7 +330,7 @@ impl Nigtube {
             let width = ui.available_width();
             let current = self.snapshot.current.clone();
             let (head, _) = ui.allocate_exact_size(Vec2::new(width, size::TOOLBAR), egui::Sense::hover());
-            ui.painter().text(head.left_center(), egui::Align2::LEFT_CENTER, if current.is_some() || self.featured().is_none() { "Now playing" } else { "Ready to play" }, font(Type::Headline), color::TEXT);
+            ui.painter().text(head.left_center(), egui::Align2::LEFT_CENTER, if current.is_some() || self.featured().is_none() { "Now playing" } else { "Ready to play" }, font(Type::Headline), color::TEXT());
             let mut head_ui = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)));
             if icons::button(&mut head_ui, Icon::Expand, "Open full-screen player").clicked() { self.open_full_player(ctx); }
             ui.add_space(space::XS);
@@ -324,18 +343,18 @@ impl Nigtube {
             let art_pos = ui.cursor().min;
             let art_rect = Rect::from_min_size(art_pos, Vec2::splat(side));
             theme::art_shadow(ui.painter(), art_rect, radius::L, 16.);
-            ui.painter().rect_filled(art_rect, radius::L, color::SKELETON);
+            ui.painter().rect_filled(art_rect, radius::L, color::SKELETON());
             if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open full-screen player").clicked() { self.open_full_player(ctx); }
             ui.add_space(space::L);
             let (title, _) = lyrics::clean(&track);
-            let mut job = egui::text::LayoutJob::simple(title, font(Type::Title), color::TEXT, width);
+            let mut job = egui::text::LayoutJob::simple(title, font(Type::Title), color::TEXT(), width);
             job.wrap.max_rows = 2;
             ui.add(egui::Label::new(job).selectable(false));
             ui.add_space(space::XXS);
             ui.add(egui::Label::new(text(presentation::artist(&track), Type::Body)).truncate().selectable(false));
             if self.snapshot.preparing {
                 ui.add_space(space::XS);
-                ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); ui.label(text("Preparing audio…", Type::Caption)); });
+                ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3())); ui.label(text("Preparing audio…", Type::Caption)); });
             }
             ui.add_space(space::M);
             ui.horizontal(|ui| {
@@ -387,9 +406,20 @@ impl Nigtube {
     pub(crate) fn player(&mut self, ctx: &egui::Context, rect: Rect) {
         Self::region(ctx, "player", rect, super::margins::PLAYER, |ui| {
             let bounds = ui.available_rect_before_wrap();
-            let [nav, left, middle, right] = player_layout(bounds);
+            let [nav, left, middle, right] = player_layout(bounds, self.layout.labels, self.layout.volume_slider);
+            let glide = if self.live { theme::GLIDE } else { 0. };
             // Destinations
             let item = Vec2::new(nav.width() / DOCK_ITEMS.len() as f32, 56.);
+            // One selection indicator, shared by every destination, glides to the current page
+            // and stretches its accent bar while it moves.
+            if let Some(i) = DOCK_ITEMS.iter().position(|(id, _)| !self.full_player && self.page == *id) {
+                let target = nav.left() + i as f32 * item.x;
+                let x = theme::glide(ctx, egui::Id::new("dock-indicator"), target, glide);
+                let pill = Rect::from_min_size(Pos2::new(x, nav.center().y - item.y * 0.5), item);
+                ui.painter().rect_filled(pill, radius::XL, state::SELECTED());
+                let stretch = ((x - target).abs() * 0.35).min(28.);
+                ui.painter().rect_filled(Rect::from_center_size(Pos2::new(pill.center().x, pill.bottom() - 4.), Vec2::new(16. + stretch, 3.)), 1.5, theme::accent(ctx));
+            }
             let mut nav_ui = ui.new_child(egui::UiBuilder::new().id_salt("dock-nav").max_rect(nav).layout(Layout::left_to_right(Align::Center)));
             nav_ui.spacing_mut().item_spacing.x = 0.;
             for (id, label) in DOCK_ITEMS {
@@ -400,9 +430,23 @@ impl Nigtube {
             let text_x = cover.right() + space::M;
             let max_w = left.right() - text_x - space::S;
             if let Some(track) = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()) {
-                ui.painter().rect_filled(cover, radius::M, color::SKELETON);
-                Self::cover(&track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
-                ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+                // A new song fades and slides its title in instead of snapping.
+                let now = ctx.input(|i| i.time);
+                let key = egui::Id::new("dock-song");
+                let since = match ctx.data(|d| d.get_temp::<(String, f64)>(key)) {
+                    Some((id, at)) if id == track.id => at,
+                    previous => {
+                        let at = if previous.is_none() { now - 10. } else { now };
+                        ctx.data_mut(|d| d.insert_temp(key, (track.id.clone(), at)));
+                        at
+                    }
+                };
+                let fade = if glide > 0. { theme::ease_out(((now - since) as f32 / (glide * 1.2)).clamp(0., 1.)) } else { 1. };
+                if fade < 1. { ctx.request_repaint(); }
+                let rise = (1. - fade) * 6.;
+                ui.painter().rect_filled(cover, radius::M, color::SKELETON());
+                Self::cover(&track, cover.size()).corner_radius(radius::M).tint(Color32::WHITE.gamma_multiply(fade)).paint_at(ui, cover);
+                ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE()), egui::StrokeKind::Inside);
                 let response = ui.interact(cover, egui::Id::new("player-cover"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if self.full_player { "Return to library" } else { "Open full-screen player" });
                 let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
                 if hover > 0.01 {
@@ -411,14 +455,14 @@ impl Nigtube {
                 }
                 if response.clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
                 let (title, _) = lyrics::clean(&track);
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1. + rise), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT().gamma_multiply(fade), max_w);
                 let sub = if self.snapshot.preparing { if self.snapshot.current.is_some() { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(&track) };
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3. + rise * 1.4), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2().gamma_multiply(fade), max_w);
             } else {
-                ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
-                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, "Nothing playing", font(Type::BodyStrong), color::TEXT, max_w);
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, "Pick a song to get started", font(Type::Label), color::TEXT_2, max_w);
+                ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG());
+                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3());
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, "Nothing playing", font(Type::BodyStrong), color::TEXT(), max_w);
+                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, "Pick a song to get started", font(Type::Label), color::TEXT_2(), max_w);
             }
             // Transport
             let cluster_w = 2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::M;
@@ -445,7 +489,7 @@ impl Nigtube {
             }
             let seek_y = middle.bottom() - 9.;
             let time_w = 40.;
-            let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
+            let time_c = if has_track { color::TEXT_3() } else { color::TEXT_DISABLED() };
             ui.painter().text(Pos2::new(middle.left() + time_w, seek_y), egui::Align2::RIGHT_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
             ui.painter().text(Pos2::new(middle.right() - time_w, seek_y), egui::Align2::LEFT_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
             let seek = Rect::from_min_max(Pos2::new(middle.left() + time_w + space::S, seek_y - 9.), Pos2::new(middle.right() - time_w - space::S, seek_y + 9.));
@@ -455,6 +499,18 @@ impl Nigtube {
             let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
             if seek_resp.changed() {
                 #[cfg(feature = "desktop")] native::seek(pos as f64);
+            }
+            // Hovering the seek bar previews the time under the pointer.
+            if let Some(p) = seek_resp.hover_pos().filter(|_| has_track && self.snapshot.duration > 0.) {
+                let bar = seek.shrink2(Vec2::new(4., 0.));
+                let at = ((p.x - bar.left()) / bar.width()).clamp(0., 1.) as f64 * self.snapshot.duration;
+                let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("seek-preview")));
+                let galley = painter.layout_no_wrap(crate::fmt(at), font(Type::Caption), color::TEXT());
+                let x = p.x.clamp(bar.left() + galley.size().x * 0.5 + 6., bar.right() - galley.size().x * 0.5 - 6.);
+                let bubble = Rect::from_center_size(Pos2::new(x, seek.top() - 8.), galley.size() + Vec2::new(12., 6.));
+                painter.rect_filled(bubble, radius::S, color::RAISED());
+                painter.rect_stroke(bubble, radius::S, egui::Stroke::new(1_f32, color::STROKE_STRONG()), egui::StrokeKind::Inside);
+                painter.galley(bubble.center() - galley.size() * 0.5, galley, color::TEXT());
             }
             // Actions
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("player-actions").max_rect(right).layout(Layout::right_to_left(Align::Center)));
@@ -467,14 +523,14 @@ impl Nigtube {
                 let v = ui.visuals_mut();
                 v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
                 v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
-                v.widgets.inactive.fg_stroke.color = color::TEXT_2;
+                v.widgets.inactive.fg_stroke.color = color::TEXT_2();
                 v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
                 ui.style_mut().override_font_id = Some(font(Type::Caption));
                 ui.add_sized([40., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
             }).inner;
             let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
             let mut volume = percent as f32;
-            let slider_changed = volume_slider_width(right.width()).is_some_and(|slider_w| {
+            let slider_changed = volume_slider_width(right.width()).filter(|_| self.layout.volume_slider).is_some_and(|slider_w| {
                 let slider = buttons::bar_slider(&mut actions, egui::Id::new("volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume));
                 slider.changed()
             });
@@ -486,7 +542,7 @@ impl Nigtube {
             }
             let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
             let (vr, _) = actions.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
-            icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
+            icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2());
             actions.add_space(space::S);
             if actions.add_enabled_ui(has_track || self.full_player, |ui| icons::toggle(ui, Icon::Lyrics, if self.full_lyrics && self.full_player { "Show album artwork" } else { "Full-screen lyrics" }, self.full_player && self.full_lyrics)).inner.clicked() {
                 if self.full_player && self.full_lyrics { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
@@ -502,7 +558,7 @@ impl Nigtube {
         let online = false;
         let size = if online { side.max(200.) } else { side };
         let response = ui.add(Self::cover(track, Vec2::splat(size)).corner_radius(rounding).sense(egui::Sense::click()));
-        ui.painter().rect_stroke(response.rect, rounding, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(response.rect, rounding, egui::Stroke::new(1_f32, color::STROKE()), egui::StrokeKind::Inside);
         if online && ui.clip_rect().contains_rect(response.rect) { self.online_bounds = Some(response.rect); }
         response.on_hover_cursor(egui::CursorIcon::PointingHand)
     }
@@ -528,13 +584,13 @@ pub(crate) fn compact_row(ui: &mut egui::Ui, track: &Track, height: f32, active:
     let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
     buttons::surface(ui, r.expand2(Vec2::new(6., 0.)), &response, active, radius::M);
     let c = Rect::from_min_size(Pos2::new(r.left(), r.center().y - size::ROW_COVER * 0.5), Vec2::splat(size::ROW_COVER));
-    ui.painter().rect_filled(c, radius::S, color::SKELETON);
+    ui.painter().rect_filled(c, radius::S, color::SKELETON());
     Nigtube::cover(track, c.size()).corner_radius(radius::S).paint_at(ui, c);
     let x = c.right() + space::M;
     let max_w = r.right() - x - space::S;
     let (title, _) = lyrics::clean(track);
-    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT }, max_w);
-    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption).clone(), color::TEXT_2, max_w);
+    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT() }, max_w);
+    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption).clone(), color::TEXT_2(), max_w);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &title));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -543,8 +599,8 @@ pub(crate) fn compact_row(ui: &mut egui::Ui, track: &Track, height: f32, active:
 pub(crate) fn empty_note(ui: &mut egui::Ui, icon: Icon, title: &str, body: &str) {
     ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), egui::Sense::hover());
-        ui.painter().circle_filled(r.center(), 28., color::SURFACE_STRONG);
-        icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(22.)), icon, color::TEXT_2);
+        ui.painter().circle_filled(r.center(), 28., color::SURFACE_STRONG());
+        icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(22.)), icon, color::TEXT_2());
         ui.add_space(space::M);
         ui.label(text(title, Type::Headline));
         ui.add_space(space::XXS);
@@ -563,17 +619,17 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
     let label = if kind < 0 { "Previous" } else if kind > 0 { "Next" } else if playing { "Pause" } else { "Play" };
     if kind == 0 {
         let radius = hit * 0.5 * (1. + hover * 0.04 - down * 0.06);
-        ui.painter().circle_filled(c, radius, if enabled { color::PRIMARY } else { crate::theme::state::DISABLED });
+        ui.painter().circle_filled(c, radius, if enabled { color::PRIMARY() } else { crate::theme::state::DISABLED() });
         let glyph = if playing { Icon::Pause } else { Icon::Play };
         let g = 16.;
         let offset = if playing { 0. } else { 1.5 };
-        icons::paint(ui.painter(), Rect::from_center_size(c + Vec2::new(offset, 0.), Vec2::splat(g)), glyph, if enabled { color::ON_PRIMARY } else { color::TEXT_DISABLED });
+        icons::paint(ui.painter(), Rect::from_center_size(c + Vec2::new(offset, 0.), Vec2::splat(g)), glyph, if enabled { color::ON_PRIMARY() } else { color::TEXT_DISABLED() });
         if enabled && response.has_focus() {
-            ui.painter().circle_stroke(c, hit * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS));
+            ui.painter().circle_stroke(c, hit * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS()));
         }
     } else {
         buttons::surface(ui, r, &response, false, hit * 0.5);
-        let tint = if enabled { icons::lerp(Color32::from_gray(214), Color32::WHITE, hover) } else { color::TEXT_DISABLED };
+        let tint = if enabled { icons::lerp(color::TEXT_2(), color::TEXT(), hover) } else { color::TEXT_DISABLED() };
         icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(15. - down)), if kind < 0 { Icon::Previous } else { Icon::Next }, tint);
     }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
@@ -587,11 +643,12 @@ mod tests {
     #[test]
     fn dock_columns_do_not_overlap_and_keep_room_for_the_transport() {
         // 1040 is the smallest window; the dock's content is inset by the float gap and its margins.
-        for window in [1040., 1081., 1163., 1165., 1400., 1460., 1860., 2500.] {
+        for (labels, slider) in [(Labels::Auto, true), (Labels::Always, true), (Labels::Never, true), (Labels::Always, false)] {
+        for window in [1040., 1081., 1163., 1165., 1200., 1230., 1400., 1460., 1860., 2500.] {
             let dock = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(window, 900.)), true).player;
             let bounds = dock.shrink2(Vec2::new(super::super::margins::PLAYER.left as f32, super::super::margins::PLAYER.top as f32));
             let width = bounds.width();
-            let [nav, song, transport, actions] = player_layout(bounds);
+            let [nav, song, transport, actions] = player_layout(bounds, labels, slider);
             assert!(nav.right() + 15. <= song.left());
             assert!(song.right() + 15. <= transport.left());
             assert!(transport.right() + 15. <= actions.left());
@@ -599,9 +656,10 @@ mod tests {
             assert!(transport.width() >= TRANSPORT_MIN, "transport too narrow at {window}: {}", transport.width());
             // Cover (56) and gaps leave at least 110 px for the title: room for "Golden Hours" (about 93 px).
             assert!(song.width() - 56. - space::M - space::S >= 110., "song title too narrow at {window}: {}", song.width());
-            assert_eq!(volume_slider_width(actions.width()).is_some(), width >= DOCK_SLIDER_FROM, "volume slider at {window}");
+            assert_eq!(volume_slider_width(actions.width()).is_some(), slider && width >= DOCK_SLIDER_FROM, "volume slider at {window}");
             assert!(nav.width() / DOCK_ITEMS.len() as f32 >= size::HIT_L, "dock buttons keep a comfortable hit size");
             assert!(bounds.contains_rect(nav) && bounds.contains_rect(song) && bounds.contains_rect(actions));
+        }
         }
     }
     #[test]

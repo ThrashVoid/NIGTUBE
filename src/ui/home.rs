@@ -39,7 +39,7 @@ impl Nigtube {
             return;
         }
         if self.home.is_empty() && self.home_loading {
-            skeleton_shelves(ui, self.live, 3);
+            skeleton_shelves(ui, self.live, 3, self.layout.cards.scale());
             return;
         }
         if self.home.is_empty() {
@@ -82,7 +82,7 @@ impl Nigtube {
     fn shelf(&self, ui: &mut egui::Ui, index: usize, shelf: &crate::model::HomeShelf) -> Option<ShelfEvent> {
         let tracks = &shelf.tracks;
         let mut event = None;
-        let (columns, card) = grid(ui.available_width());
+        let (columns, card) = grid(ui.available_width(), self.layout.cards.scale());
         let pages = tracks.len().div_ceil(columns).max(1);
         let page = (*self.shelf_offsets.get(&index).unwrap_or(&0)).min(pages - 1);
         ui.horizontal(|ui| {
@@ -121,10 +121,10 @@ impl Nigtube {
         let art = cover.translate(Vec2::new(0., -2. * hover));
         let p = ui.painter();
         p.rect_filled(art.translate(Vec2::new(0., 6.)).shrink(6.), radius::M, Color32::from_black_alpha((70. * hover) as u8));
-        p.rect_filled(art, radius::M, color::SKELETON);
+        p.rect_filled(art, radius::M, color::SKELETON());
         Self::cover(track, art.size()).corner_radius(radius::M).paint_at(ui, art);
         let p = ui.painter();
-        p.rect_stroke(art, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        p.rect_stroke(art, radius::M, egui::Stroke::new(1_f32, color::STROKE()), egui::StrokeKind::Inside);
         if hover > 0.01 {
             p.rect_filled(art, radius::M, Color32::from_black_alpha((60. * hover) as u8));
         }
@@ -140,9 +140,9 @@ impl Nigtube {
         if hover > 0.01 {
             let c = art.right_bottom() + Vec2::new(-28., -28. + 6. * (1. - hover));
             p.circle_filled(c + Vec2::new(0., 2.), 21., Color32::from_black_alpha((90. * hover) as u8));
-            p.circle_filled(c, 20., color::PRIMARY.gamma_multiply(hover));
+            p.circle_filled(c, 20., color::PRIMARY().gamma_multiply(hover));
             let glyph = if current && self.snapshot.playing { Icon::Pause } else if collection { Icon::Forward } else { Icon::Play };
-            icons::paint(p, Rect::from_center_size(c + Vec2::new(if glyph == Icon::Play { 1.5 } else { 0. }, 0.), Vec2::splat(15.)), glyph, color::ON_PRIMARY.gamma_multiply(hover));
+            icons::paint(p, Rect::from_center_size(c + Vec2::new(if glyph == Icon::Play { 1.5 } else { 0. }, 0.), Vec2::splat(15.)), glyph, color::ON_PRIMARY().gamma_multiply(hover));
         }
         // Overflow menu (also available on right-click).
         let more_rect = Rect::from_min_size(art.right_top() + Vec2::new(-36., 8.), Vec2::splat(28.));
@@ -166,8 +166,8 @@ impl Nigtube {
         if response.clicked() && !more_clicked { action = Some(CardAction::Open); }
         let (title, _) = lyrics::clean(track);
         let ty = art.bottom() + 2. * hover + space::M - 2.;
-        theme::paint_line(ui.painter(), Pos2::new(r.left(), ty), egui::Align2::LEFT_TOP, &title, font(Type::BodyStrong), if current { theme::accent(ui.ctx()) } else { color::TEXT }, r.width());
-        theme::paint_line(ui.painter(), Pos2::new(r.left(), ty + 20.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), color::TEXT_2, r.width());
+        theme::paint_line(ui.painter(), Pos2::new(r.left(), ty), egui::Align2::LEFT_TOP, &title, font(Type::BodyStrong), if current { theme::accent(ui.ctx()) } else { color::TEXT() }, r.width());
+        theme::paint_line(ui.painter(), Pos2::new(r.left(), ty + 20.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), color::TEXT_2(), r.width());
         action
     }
 
@@ -175,8 +175,8 @@ impl Nigtube {
     pub(crate) fn connect_prompt(&mut self, ui: &mut egui::Ui, failed: bool) {
         let width = ui.available_width().min(560.);
         egui::Frame::NONE
-            .fill(color::SURFACE)
-            .stroke(egui::Stroke::new(1_f32, color::STROKE))
+            .fill(color::SURFACE())
+            .stroke(egui::Stroke::new(1_f32, color::STROKE()))
             .corner_radius(radius::XL)
             .inner_margin(egui::Margin::same(28))
             .show(ui, |ui| {
@@ -218,10 +218,10 @@ pub(crate) fn shelf_title(ui: &mut egui::Ui, title: &str) {
 }
 
 /// Placeholder shelves while Home loads, with a travelling shimmer.
-pub(crate) fn skeleton_shelves(ui: &mut egui::Ui, live: bool, count: usize) {
+pub(crate) fn skeleton_shelves(ui: &mut egui::Ui, live: bool, count: usize, scale: f32) {
     let time = ui.input(|i| i.time);
     if live { ui.ctx().request_repaint_after(std::time::Duration::from_millis(33)); }
-    let (columns, card) = grid(ui.available_width());
+    let (columns, card) = grid(ui.available_width(), scale);
     for s in 0..count {
         if s > 0 { ui.add_space(space::SECTION); }
         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::HIT), egui::Sense::hover());
@@ -241,7 +241,7 @@ pub(crate) fn skeleton_shelves(ui: &mut egui::Ui, live: bool, count: usize) {
     }
     ui.add_space(space::L);
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3));
+        ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3()));
         ui.label(text("Loading your Home from YouTube Music…", Type::Caption));
     });
 }

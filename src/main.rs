@@ -128,6 +128,12 @@ struct Nigtube {
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
     live: bool,
+    /// Light, dark or follow Windows (Settings).
+    theme_mode: theme::Mode,
+    /// Panel, dock and card choices (Settings).
+    layout: ui::prefs::LayoutPrefs,
+    /// Private session: nothing played or searched is remembered. Off at every launch.
+    private: bool,
     accent: [f32; 3],
     target_accent: [f32; 3],
     secondary: [f32; 3],
@@ -174,6 +180,9 @@ impl Nigtube {
         #[cfg(not(feature = "desktop"))]
         let preferences = serde_json::Value::Null;
         theme::install_fonts(&cc.egui_ctx);
+        let launch_fixture: Option<serde_json::Value> = std::env::args().position(|a| a == "--preview-fixture").and_then(|i| std::env::args().nth(i + 1)).and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok());
+        let theme_mode = theme::Mode::from_key(launch_fixture.as_ref().and_then(|f| f["theme"].as_str()).or(preferences["theme"].as_str()).unwrap_or("system"));
+        theme::set_light_amount(if theme_mode.is_light(&cc.egui_ctx) { 1. } else { 0. });
         theme::apply_style(&cc.egui_ctx, preferences["live"].as_bool().unwrap_or(true));
         let (tx, rx) = mpsc::channel();
         #[cfg(all(windows,feature="desktop"))]
@@ -227,6 +236,9 @@ impl Nigtube {
             tx,
             rx,
             live: preferences["live"].as_bool().unwrap_or(true),
+            theme_mode,
+            layout: ui::prefs::LayoutPrefs::from_json(launch_fixture.as_ref().map(|f| &f["layout"]).filter(|v| !v.is_null()).unwrap_or(&preferences["layout"])),
+            private: launch_fixture.as_ref().is_some_and(|f| f["private"].as_bool() == Some(true)),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
             secondary: palette::Palette::default().secondary,
@@ -257,7 +269,7 @@ impl Nigtube {
             filter: "All".into(),
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
-            settings: false,
+            settings: launch_args.iter().any(|a|a=="--preview-settings"),
             audio_settings: launch_args.iter().any(|a|a=="--preview-audio"),
             audio_form: audio::Effects::default(),
             last_current: String::new(),
@@ -308,6 +320,18 @@ impl Nigtube {
             self.home_error = "Account recommendations require the Windows app.".into();
         }
     }
+    /// Moves the palette toward the chosen theme: a short eased crossfade when animations are on,
+    /// an instant switch otherwise. Restyles egui only while the palette is changing.
+    fn follow_theme(&mut self, ctx: &egui::Context) {
+        let target = if self.theme_mode.is_light(ctx) { 1. } else { 0. };
+        let linear = ctx.animate_value_with_time(egui::Id::new("theme-crossfade"), target, if self.live { theme::THEME_FADE } else { 0. });
+        let eased = linear * linear * (3. - 2. * linear);
+        if (eased - theme::light_amount()).abs() > 0.001 {
+            theme::set_light_amount(eased);
+            theme::apply_style(ctx, self.live);
+            theme::set_accent(ctx, self.accent);
+        }
+    }
     fn open_audio(&mut self) {
         self.audio_form = self.snapshot.audio.effects.clone();
         self.audio_settings = true;
@@ -315,7 +339,7 @@ impl Nigtube {
     fn search(&mut self, playlist: bool) {
         self.query=self.query.trim().to_owned();
         if !playlist && self.query.is_empty(){return;}
-        if !playlist{self.suggestions.remember(&self.query);}
+        if !playlist&&!self.private{self.suggestions.remember(&self.query);}
         self.busy = true;
         self.error.clear();
         self.page = if playlist { "library" } else { "search" }.into();
@@ -362,7 +386,7 @@ impl Nigtube {
         let finishing = view.finishing();
         egui::Area::new(egui::Id::new("google-sign-in")).order(egui::Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
             let (r, _) = ui.allocate_exact_size(screen.size(), egui::Sense::click_and_drag());
-            ui.painter().rect_filled(r, 0., theme::color::CANVAS);
+            ui.painter().rect_filled(r, 0., theme::color::CANVAS());
             let bar = Rect::from_min_size(r.min, Vec2::new(r.width(), header));
             let mut bar_ui = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(20., 10.))).layout(egui::Layout::left_to_right(egui::Align::Center)));
             bar_ui.vertical(|ui| {
@@ -616,6 +640,7 @@ impl Nigtube {
             && self.snapshot.audio.loaded_track == id
             && !id.is_empty()
             && id != self.last_recorded
+            && !self.private
         {
             self.last_recorded = id.clone();
             if let Some(track) = self.snapshot.current.clone() {
@@ -670,25 +695,25 @@ impl Nigtube {
     /// Full screen: a deep solid shade of the artwork colour with the same player bar.
     fn background(&self, ctx: &egui::Context, screen: Rect, rail: Rect, player: Rect) {
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let line = egui::Stroke::new(1_f32, theme::color::STROKE);
+        let line = egui::Stroke::new(1_f32, theme::color::STROKE());
         if self.full_player {
             painter.rect_filled(screen, 0., theme::stage_from(self.accent));
         } else {
-            painter.rect_filled(screen, 0., theme::color::CANVAS);
+            painter.rect_filled(screen, 0., theme::color::CANVAS());
             if rail.width() > 1. {
-                painter.rect_filled(rail, theme::radius::XL, theme::color::CHROME);
+                painter.rect_filled(rail, theme::radius::XL, theme::color::CHROME());
                 painter.rect_stroke(rail, theme::radius::XL, line, egui::StrokeKind::Inside);
             }
         }
         // The dock floats as a rounded bar with a clear border on every backdrop.
-        painter.rect_filled(player, theme::radius::XXL, theme::color::CHROME);
-        painter.rect_stroke(player, theme::radius::XXL, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
+        painter.rect_filled(player, theme::radius::XXL, theme::color::CHROME());
+        painter.rect_stroke(player, theme::radius::XXL, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG()), egui::StrokeKind::Inside);
     }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
         tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
     }
-    fn show_notice(&mut self,message:&str){self.notice=message.into();self.notice_since=std::time::Instant::now();}
+    pub(crate) fn show_notice(&mut self,message:&str){self.notice=message.into();self.notice_since=std::time::Instant::now();}
     fn open_lyrics(&mut self, ctx: &egui::Context) {
         self.full_player = true;
         self.full_lyrics = true;
@@ -813,6 +838,7 @@ impl eframe::App for Nigtube {
         }
         self.update_state(ctx);
         if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
+        self.follow_theme(ctx);
         if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
             self.search_focus=true;
             if self.full_player{self.full_player=false;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));}
@@ -835,7 +861,7 @@ impl eframe::App for Nigtube {
         // The rail hosts the embedded player area, so it stays whenever the embedded player is active.
         // With nothing playing and nothing queued it has nothing to show; its width goes to content.
         let has_session = self.snapshot.current.is_some() || self.snapshot.pending.is_some() || !self.queue.tracks.is_empty();
-        let layout = ui::shell::shell_layout(screen, (screen.width() > 1140. && has_session) || embedded_active);
+        let layout = ui::shell::shell_layout(screen, self.layout.show_rail(screen.width(), has_session) || embedded_active);
         let player = layout.player;
         if self.full_player && self.full_lyrics {
             self.full_lyrics_view(ctx, screen, player);
@@ -896,7 +922,7 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live}),
+            serde_json::json!({"live":self.live,"theme":self.theme_mode.key(),"layout":self.layout.to_json()}),
         );}
         let _ = gl;
     }

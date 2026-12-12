@@ -4,6 +4,7 @@ pub mod full;
 pub mod home;
 pub mod lists;
 pub mod overlays;
+pub mod prefs;
 pub mod shell;
 
 use crate::buttons;
@@ -76,7 +77,7 @@ pub(crate) fn page_header(ui: &mut egui::Ui, title: &str, caption: Option<&str>,
         ui.label(text(title, Type::Display));
         if busy {
             ui.add_space(space::S);
-            ui.add(egui::Spinner::new().size(16.).color(color::TEXT_3));
+            ui.add(egui::Spinner::new().size(16.).color(color::TEXT_3()));
         }
     });
     if let Some(caption) = caption {
@@ -98,11 +99,11 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
-                ui.painter().circle_stroke(r.center(), 8., egui::Stroke::new(1.6_f32, color::DANGER));
-                ui.painter().line_segment([r.center() + Vec2::new(0., -4.), r.center() + Vec2::new(0., 1.5)], egui::Stroke::new(1.6_f32, color::DANGER));
-                ui.painter().circle_filled(r.center() + Vec2::new(0., 4.5), 1., color::DANGER);
+                ui.painter().circle_stroke(r.center(), 8., egui::Stroke::new(1.6_f32, color::DANGER()));
+                ui.painter().line_segment([r.center() + Vec2::new(0., -4.), r.center() + Vec2::new(0., 1.5)], egui::Stroke::new(1.6_f32, color::DANGER()));
+                ui.painter().circle_filled(r.center() + Vec2::new(0., 4.5), 1., color::DANGER());
                 let width = ui.available_width() - if dismissible { 90. } else { 0. };
-                ui.add_sized([width.max(80.), 22.], egui::Label::new(text(message, Type::Label).color(color::TEXT)).truncate().halign(Align::Min));
+                ui.add_sized([width.max(80.), 22.], egui::Label::new(text(message, Type::Label).color(color::TEXT())).truncate().halign(Align::Min));
                 if dismissible {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if buttons::link(ui, "Dismiss").clicked() { dismissed = true; }
@@ -114,11 +115,11 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
 }
 
 /// Number of grid columns and card width for a given content width.
-pub(crate) fn grid(width: f32) -> (usize, f32) {
+pub(crate) fn grid(width: f32, scale: f32) -> (usize, f32) {
     let gutter = space::GUTTER;
     // The minimum card grows with the column so very wide windows get fewer, larger cards
     // instead of many small ones.
-    let card_min = (width * 0.155).clamp(crate::theme::size::CARD_MIN, 236.);
+    let card_min = (width * 0.155).clamp(crate::theme::size::CARD_MIN, 236.) * scale;
     let columns = ((width + gutter) / (card_min + gutter)).floor().clamp(2., 8.) as usize;
     let card = (width - gutter * (columns - 1) as f32) / columns as f32;
     (columns, card)
@@ -144,9 +145,9 @@ pub(crate) fn rows_after(count: usize, end: usize, stride: f32, gap: f32) -> f32
 /// Small leading icon in a circle; used by empty states and dialogs.
 pub(crate) fn badge_icon(ui: &mut egui::Ui, icon: Icon, diameter: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(diameter), egui::Sense::hover());
-    ui.painter().circle_filled(r.center(), diameter * 0.5, color::SURFACE_STRONG);
-    ui.painter().circle_stroke(r.center(), diameter * 0.5 - 0.5, egui::Stroke::new(1_f32, color::STROKE));
-    icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(diameter * 0.4)), icon, color::TEXT_2);
+    ui.painter().circle_filled(r.center(), diameter * 0.5, color::SURFACE_STRONG());
+    ui.painter().circle_stroke(r.center(), diameter * 0.5 - 0.5, egui::Stroke::new(1_f32, color::STROKE()));
+    icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(diameter * 0.4)), icon, color::TEXT_2());
 }
 
 #[cfg(test)]
@@ -188,7 +189,7 @@ mod tests {
     #[test]
     fn grid_fills_width_with_comfortable_cards() {
         for width in [700., 834., 1292., 1800.] {
-            let (columns, card) = super::grid(width);
+            let (columns, card) = super::grid(width, 1.);
             let used = card * columns as f32 + super::space::GUTTER * (columns - 1) as f32;
             assert!((used - width).abs() < 0.5);
             assert!(card >= crate::theme::size::CARD_MIN && card < 2. * crate::theme::size::CARD_MIN);

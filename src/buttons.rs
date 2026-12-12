@@ -15,21 +15,21 @@ fn states(ui: &egui::Ui, response: &egui::Response) -> (bool, f32, f32) {
 /// confused with hover or selection and never hidden by the control's own fill.
 pub fn focus_ring(ui: &egui::Ui, response: &egui::Response, r: Rect, rounding: f32) {
     if ui.is_enabled() && response.has_focus() {
-        ui.painter().rect_stroke(r.expand(FOCUS_GAP), rounding + FOCUS_GAP, Stroke::new(FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(r.expand(FOCUS_GAP), rounding + FOCUS_GAP, Stroke::new(FOCUS_WIDTH, color::FOCUS()), egui::StrokeKind::Outside);
     }
 }
 
 /// Focus ring drawn inside the bounds, for rows that sit flush against their neighbours.
 fn focus_ring_inside(ui: &egui::Ui, response: &egui::Response, r: Rect, rounding: f32) {
     if ui.is_enabled() && response.has_focus() {
-        ui.painter().rect_stroke(r, rounding, Stroke::new(FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, rounding, Stroke::new(FOCUS_WIDTH, color::FOCUS()), egui::StrokeKind::Inside);
     }
 }
 
 /// A flat tint laid over an opaque surface for hover / pressed / selected states.
 /// The tint is a state layer, not a translucent panel: it never reveals content behind the surface.
 fn state_layer(amount: f32) -> Color32 {
-    Color32::from_white_alpha((amount.clamp(0., 1.) * 36.) as u8)
+    if crate::theme::is_light() { Color32::from_black_alpha((amount.clamp(0., 1.) * 22.) as u8) } else { Color32::from_white_alpha((amount.clamp(0., 1.) * 36.) as u8) }
 }
 
 /// Shared hover / pressed / selected / focus states for painted rows and icon buttons.
@@ -65,15 +65,15 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, kind: Kind, size
     let (enabled, hover, down) = states(ui, &response);
     let rounding = r.height() * 0.5;
     let (fill, fg) = match kind {
-        Kind::Primary if enabled => (icons::lerp(icons::lerp(color::PRIMARY, Color32::WHITE, hover), color::TEXT_2, down * 0.4), color::ON_PRIMARY),
-        Kind::Primary => (state::DISABLED, color::TEXT_DISABLED),
-        Kind::Secondary => (if enabled { state_layer(0.25 + hover * 0.35 + down * 0.25) } else { Color32::TRANSPARENT }, if enabled { color::TEXT } else { color::TEXT_DISABLED }),
-        Kind::Ghost => (state_layer(hover * 0.4 + down * 0.25), if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED }),
+        Kind::Primary if enabled => (icons::lerp(icons::lerp(color::PRIMARY(), color::TEXT_2(), hover * 0.5), color::TEXT_2(), down * 0.4), color::ON_PRIMARY()),
+        Kind::Primary => (state::DISABLED(), color::TEXT_DISABLED()),
+        Kind::Secondary => (if enabled { state_layer(0.25 + hover * 0.35 + down * 0.25) } else { Color32::TRANSPARENT }, if enabled { color::TEXT() } else { color::TEXT_DISABLED() }),
+        Kind::Ghost => (state_layer(hover * 0.4 + down * 0.25), if enabled { icons::lerp(color::TEXT_2(), color::TEXT(), hover) } else { color::TEXT_DISABLED() }),
     };
     let body = r.shrink(down * 0.75);
     ui.painter().rect_filled(body, rounding, fill);
     if kind == Kind::Secondary {
-        ui.painter().rect_stroke(body, rounding, Stroke::new(1_f32, if enabled { color::CONTROL } else { color::STROKE_STRONG }), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(body, rounding, Stroke::new(1_f32, if enabled { color::CONTROL() } else { color::STROKE_STRONG() }), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &response, r, rounding);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), fg);
@@ -89,12 +89,12 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, kind: Kind, size
 
 /// Quiet text action ("Show all"): secondary text that brightens on hover.
 pub fn link(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT_2);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT_2());
     let size = Vec2::new(galley.size().x + 2. * space::S, size::HIT - 4.);
     let _ = &galley;
     let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let (enabled, hover, _) = states(ui, &response);
-    let c = if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED };
+    let c = if enabled { icons::lerp(color::TEXT_2(), color::TEXT(), hover) } else { color::TEXT_DISABLED() };
     ui.painter().rect_filled(r, radius::S, state_layer(hover * 0.35));
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, font(Type::BodyStrong), c);
     // Links are underlined on hover and focus, so they read as actions without relying on colour.
@@ -109,17 +109,17 @@ pub fn link(ui: &mut egui::Ui, label: &str) -> egui::Response {
 
 /// Filter chip / segmented choice.
 pub fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT());
     let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2. * space::L, size::HIT), egui::Sense::click());
     let (enabled, hover, _) = states(ui, &response);
     let rounding = r.height() * 0.5;
     if selected {
-        ui.painter().rect_filled(r, rounding, color::PRIMARY);
+        ui.painter().rect_filled(r, rounding, color::PRIMARY());
     } else {
         ui.painter().rect_filled(r, rounding, state_layer(0.2 + hover * 0.35));
-        ui.painter().rect_stroke(r, rounding, Stroke::new(1_f32, color::CONTROL), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(r, rounding, Stroke::new(1_f32, color::CONTROL()), egui::StrokeKind::Inside);
     }
-    let fg = if selected { color::ON_PRIMARY } else if enabled { color::TEXT } else { color::TEXT_DISABLED };
+    let fg = if selected { color::ON_PRIMARY() } else if enabled { color::TEXT() } else { color::TEXT_DISABLED() };
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, font(Type::BodyStrong), fg);
     focus_ring(ui, &response, r, rounding);
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, enabled, selected, label));
@@ -128,20 +128,20 @@ pub fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
 
 /// Segmented control. Returns the newly chosen index when it changes.
 pub fn segmented(ui: &mut egui::Ui, id: &str, options: &[&str], selected: usize) -> Option<usize> {
-    let widths: Vec<f32> = options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), font(Type::BodyStrong), color::TEXT).size().x + 2. * space::L).collect();
+    let widths: Vec<f32> = options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), font(Type::BodyStrong), color::TEXT()).size().x + 2. * space::L).collect();
     let total = widths.iter().sum::<f32>() + 8.;
     let (outer, _) = ui.allocate_exact_size(Vec2::new(total, size::HIT_L), egui::Sense::hover());
-    ui.painter().rect_filled(outer, outer.height() * 0.5, color::FIELD);
-    ui.painter().rect_stroke(outer, outer.height() * 0.5, Stroke::new(1_f32, color::CONTROL), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(outer, outer.height() * 0.5, color::FIELD());
+    ui.painter().rect_stroke(outer, outer.height() * 0.5, Stroke::new(1_f32, color::CONTROL()), egui::StrokeKind::Inside);
     let mut x = outer.left() + 4.;
     let mut chosen = None;
     let thumb_x = ui.ctx().animate_value_with_time(egui::Id::new((id, "thumb")), outer.left() + 4. + widths[..selected].iter().sum::<f32>(), ui.style().animation_time);
     let thumb = Rect::from_min_size(Pos2::new(thumb_x, outer.top() + 4.), Vec2::new(widths[selected], outer.height() - 8.));
-    ui.painter().rect_filled(thumb, thumb.height() * 0.5, color::PRIMARY);
+    ui.painter().rect_filled(thumb, thumb.height() * 0.5, color::PRIMARY());
     for (i, (label, w)) in options.iter().zip(&widths).enumerate() {
         let r = Rect::from_min_size(Pos2::new(x, outer.top() + 4.), Vec2::new(*w, outer.height() - 8.));
         let response = ui.interact(r, egui::Id::new((id, i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let c = if i == selected { color::ON_PRIMARY } else if response.hovered() { color::TEXT } else { color::TEXT_2 };
+        let c = if i == selected { color::ON_PRIMARY() } else if response.hovered() { color::TEXT() } else { color::TEXT_2() };
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font(Type::BodyStrong), c);
         focus_ring_inside(ui, &response, r.shrink(1.), r.height() * 0.5);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, i == selected, *label));
@@ -177,8 +177,8 @@ pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::
     let t = ((*value - lo) / span).clamp(0., 1.);
     let thick = 4. + hover;
     let track = Rect::from_center_size(r.center(), Vec2::new(track.width(), thick));
-    ui.painter().rect_filled(track, thick * 0.5, if enabled { color::STROKE_STRONG } else { color::STROKE });
-    let fill_color = if !enabled { color::TEXT_DISABLED } else { icons::lerp(Color32::from_gray(214), crate::theme::accent(ui.ctx()), hover) };
+    ui.painter().rect_filled(track, thick * 0.5, if enabled { color::STROKE_STRONG() } else { color::STROKE() });
+    let fill_color = if !enabled { color::TEXT_DISABLED() } else { icons::lerp(color::TEXT_2(), crate::theme::accent(ui.ctx()), hover) };
     let filled = Rect::from_min_max(track.min, Pos2::new(track.left() + track.width() * t, track.bottom()));
     if filled.width() > 0.5 {
         ui.painter().rect_filled(filled, thick * 0.5, fill_color);
@@ -195,7 +195,7 @@ pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::
             *value = (*value + delta * step).clamp(lo, hi);
             response.mark_changed();
         }
-        ui.painter().rect_stroke(r.expand(FOCUS_GAP), r.height() * 0.5 + FOCUS_GAP, Stroke::new(FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(r.expand(FOCUS_GAP), r.height() * 0.5 + FOCUS_GAP, Stroke::new(FOCUS_WIDTH, color::FOCUS()), egui::StrokeKind::Outside);
     }
     response.widget_info(|| egui::WidgetInfo::slider(enabled, *value as f64, label));
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
@@ -204,7 +204,7 @@ pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::
 /// On/off switch with a trailing label. The off track is hollow and the on track is filled
 /// with the accent, so the state stays readable even while the switch is disabled.
 pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT());
     let track = Vec2::new(34., 20.);
     let (r, mut response) = ui.allocate_exact_size(Vec2::new(track.x + space::S + 2. + galley.size().x, size::HIT), egui::Sense::click());
     let enabled = ui.is_enabled() && response.enabled();
@@ -217,21 +217,21 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let tr = Rect::from_min_size(Pos2::new(r.left(), r.center().y - track.y * 0.5), track);
     let accent = crate::theme::accent(ui.ctx());
     let dim = if enabled { 1. } else { 0.7 };
-    let off_fill = icons::lerp(color::FIELD, state::HOVER, hover);
-    let fill = icons::lerp(off_fill, if enabled { accent } else { crate::theme::mix(color::FIELD, accent, 0.6) }, t);
+    let off_fill = icons::lerp(color::FIELD(), state::HOVER(), hover);
+    let fill = icons::lerp(off_fill, if enabled { accent } else { crate::theme::mix(color::FIELD(), accent, 0.6) }, t);
     ui.painter().rect_filled(tr, track.y * 0.5, fill);
     // Off: an outlined track, so "off" never reads as a dim "on".
-    ui.painter().rect_stroke(tr, track.y * 0.5, Stroke::new(1.5_f32, icons::lerp(if enabled { color::CONTROL } else { color::STROKE_STRONG }, Color32::TRANSPARENT, t)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(tr, track.y * 0.5, Stroke::new(1.5_f32, icons::lerp(if enabled { color::CONTROL() } else { color::STROKE_STRONG() }, Color32::TRANSPARENT, t)), egui::StrokeKind::Inside);
     let knob = Pos2::new(tr.left() + 10. + t * (track.x - 20.), tr.center().y);
     let radius_k = 6. + 1.5 * t;
     // A dark knob on a very light (greyscale artwork) accent keeps contrast.
     let light_accent = accent.r().min(accent.g()).min(accent.b()) > 200;
-    let knob_on = if light_accent { color::ON_PRIMARY } else { Color32::WHITE };
-    let knob_c = if enabled { icons::lerp(Color32::from_gray(200), knob_on, t) } else { color::TEXT_DISABLED };
+    let knob_on = if light_accent { color::ON_PRIMARY() } else { Color32::WHITE };
+    let knob_c = if enabled { icons::lerp(color::CONTROL(), knob_on, t) } else { color::TEXT_DISABLED() };
     if t > 0.5 { ui.painter().circle_filled(knob + Vec2::new(0., 1.), radius_k, Color32::from_black_alpha((60. * dim) as u8)); }
     ui.painter().circle_filled(knob, radius_k, knob_c);
     focus_ring(ui, &response, tr, track.y * 0.5);
-    ui.painter().galley(Pos2::new(tr.right() + space::S + 2., r.center().y - galley.size().y * 0.5), galley, if enabled { color::TEXT } else { color::TEXT_DISABLED });
+    ui.painter().galley(Pos2::new(tr.right() + space::S + 2., r.center().y - galley.size().y * 0.5), galley, if enabled { color::TEXT() } else { color::TEXT_DISABLED() });
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
@@ -261,7 +261,7 @@ pub fn menu_item(ui: &mut egui::Ui, icon: Option<Icon>, label: &str) -> egui::Re
 
 pub fn menu_row(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, accessory: Accessory, danger: bool) -> egui::Response {
     compact_menu(ui);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Body), color::TEXT());
     let lead = if icon.is_some() { 36. } else { 12. };
     let trail = if accessory == Accessory::None { 12. } else { 36. };
     let desired = Vec2::new(lead + galley.size().x + trail, MENU_ROW);
@@ -271,8 +271,8 @@ pub fn menu_row(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, accessory: A
     if hover > 0.01 || response.has_focus() {
         ui.painter().rect_filled(r, radius::S, state_layer(0.35 + 0.15 * hover));
     }
-    let fg = if !enabled { color::TEXT_DISABLED } else if danger { color::DANGER } else { color::TEXT };
-    let icon_fg = if !enabled { color::TEXT_DISABLED } else if danger { color::DANGER } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
+    let fg = if !enabled { color::TEXT_DISABLED() } else if danger { color::DANGER() } else { color::TEXT() };
+    let icon_fg = if !enabled { color::TEXT_DISABLED() } else if danger { color::DANGER() } else { icons::lerp(color::TEXT_2(), color::TEXT(), hover) };
     if let Some(icon) = icon {
         icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 18., r.center().y), Vec2::splat(size::ICON_S)), icon, icon_fg);
     }
@@ -290,9 +290,9 @@ pub fn menu_row(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, accessory: A
 /// A caption heading inside a menu ("Account connected").
 pub fn menu_heading(ui: &mut egui::Ui, label: &str) {
     compact_menu(ui);
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3());
     let response = ui.allocate_response(Vec2::new(galley.size().x + 24., 26.), egui::Sense::hover());
-    ui.painter().galley(Pos2::new(response.rect.left() + 12., response.rect.center().y + 1. - galley.size().y * 0.5), galley, color::TEXT_3);
+    ui.painter().galley(Pos2::new(response.rect.left() + 12., response.rect.center().y + 1. - galley.size().y * 0.5), galley, color::TEXT_3());
 }
 
 /// Thin separator between groups of menu rows.
@@ -300,7 +300,7 @@ pub fn menu_separator(ui: &mut egui::Ui) {
     compact_menu(ui);
     let (r, _) = ui.allocate_exact_size(Vec2::new(1., 9.), egui::Sense::hover());
     let x = ui.max_rect().x_range();
-    ui.painter().hline(egui::Rangef::new(x.min + 4., x.max - 4.), r.center().y, Stroke::new(1_f32, color::STROKE));
+    ui.painter().hline(egui::Rangef::new(x.min + 4., x.max - 4.), r.center().y, Stroke::new(1_f32, color::STROKE()));
 }
 
 /// Dropdown field with a chevron; opens a menu built from [`select_option`] rows.
@@ -309,12 +309,12 @@ pub fn select(ui: &mut egui::Ui, width: f32, selected: &str, label: &str, add_op
     let popup_id = egui::Popup::default_response_id(&response);
     let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     let (enabled, hover, _) = states(ui, &response);
-    ui.painter().rect_filled(r, radius::M, icons::lerp(color::FIELD, state::HOVER, hover));
-    let stroke = if open { color::TEXT_2 } else { icons::lerp(color::CONTROL, color::TEXT_2, hover) };
+    ui.painter().rect_filled(r, radius::M, icons::lerp(color::FIELD(), state::HOVER(), hover));
+    let stroke = if open { color::TEXT_2() } else { icons::lerp(color::CONTROL(), color::TEXT_2(), hover) };
     ui.painter().rect_stroke(r, radius::M, Stroke::new(1_f32, stroke), egui::StrokeKind::Inside);
-    let fg = if enabled { color::TEXT } else { color::TEXT_DISABLED };
+    let fg = if enabled { color::TEXT() } else { color::TEXT_DISABLED() };
     crate::theme::paint_line(ui.painter(), Pos2::new(r.left() + space::M, r.center().y), egui::Align2::LEFT_CENTER, selected, font(Type::Body), fg, r.width() - space::M - 36.);
-    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(14.)), if open { Icon::ChevronUp } else { Icon::ChevronDown }, if enabled { color::TEXT_2 } else { color::TEXT_DISABLED });
+    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(14.)), if open { Icon::ChevronUp } else { Icon::ChevronDown }, if enabled { color::TEXT_2() } else { color::TEXT_DISABLED() });
     focus_ring(ui, &response, r, radius::M);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
@@ -341,7 +341,7 @@ pub fn disclosure(ui: &mut egui::Ui, id: egui::Id, label: &str, add_body: impl F
 pub fn disclosure_with_default(ui: &mut egui::Ui, id: egui::Id, label: &str, default_open: bool, add_body: impl FnOnce(&mut egui::Ui)) {
     let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
     let openness = state.openness(ui.ctx());
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT());
     let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 28. + space::M, size::HIT), egui::Sense::click());
     let (_, hover, _) = states(ui, &response);
     if hover > 0.01 { ui.painter().rect_filled(r.expand2(Vec2::new(4., 0.)), radius::S, state_layer(hover * 0.35)); }
@@ -350,8 +350,8 @@ pub fn disclosure_with_default(ui: &mut egui::Ui, id: egui::Id, label: &str, def
     let angle = openness * std::f32::consts::FRAC_PI_2;
     let rot = egui::emath::Rot2::from_angle(angle);
     let pts: Vec<Pos2> = [Vec2::new(-2.5, -5.), Vec2::new(2.5, 0.), Vec2::new(-2.5, 5.)].iter().map(|v| c + rot * *v).collect();
-    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6_f32, icons::lerp(color::TEXT_2, color::TEXT, hover))));
-    ui.painter().galley(Pos2::new(r.left() + 28., r.center().y - galley.size().y * 0.5), galley, color::TEXT);
+    ui.painter().add(egui::Shape::line(pts, Stroke::new(1.6_f32, icons::lerp(color::TEXT_2(), color::TEXT(), hover))));
+    ui.painter().galley(Pos2::new(r.left() + 28., r.center().y - galley.size().y * 0.5), galley, color::TEXT());
     focus_ring(ui, &response, r, radius::S);
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::CollapsingHeader, true, state.is_open(), label));
     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { state.toggle(ui); }
@@ -367,13 +367,13 @@ pub fn value_slider(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std:
     ui.allocate_ui_with_layout(Vec2::new(width, size::HIT), egui::Layout::left_to_right(egui::Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = space::M;
         let (lr, _) = ui.allocate_exact_size(Vec2::new(96., 20.), egui::Sense::hover());
-        crate::theme::paint_line(ui.painter(), lr.left_center(), egui::Align2::LEFT_CENTER, label, font(Type::Label), color::TEXT_2, 96.);
+        crate::theme::paint_line(ui.painter(), lr.left_center(), egui::Align2::LEFT_CENTER, label, font(Type::Label), color::TEXT_2(), 96.);
         let decimals = if (range.end() - range.start()) <= 2. { 2 } else { 1 };
         let readout = format!("{:.*}{}", decimals, *value, suffix);
         let bar_w = (width - 96. - 64. - 2. * space::M).max(60.);
         changed = bar_slider(ui, egui::Id::new(label), value, range, bar_w, label).changed();
         let (vr, _) = ui.allocate_exact_size(Vec2::new(64., 20.), egui::Sense::hover());
-        ui.painter().text(vr.right_center(), egui::Align2::RIGHT_CENTER, readout, font(Type::Caption), color::TEXT_2);
+        ui.painter().text(vr.right_center(), egui::Align2::RIGHT_CENTER, readout, font(Type::Caption), color::TEXT_2());
     });
     changed
 }
@@ -395,11 +395,11 @@ pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclu
     if enabled && response.double_clicked() { *value = 0.; response.mark_changed(); }
     let hover = ui.ctx().animate_bool_with_time(response.id.with("eq-hover"), enabled && (response.hovered() || response.dragged()), ui.style().animation_time);
     let p = ui.painter();
-    p.rect_filled(track, 2., if enabled { color::STROKE_STRONG } else { color::STROKE });
+    p.rect_filled(track, 2., if enabled { color::STROKE_STRONG() } else { color::STROKE() });
     let zero = to_y(0.);
-    p.hline(Rect::from_center_size(Pos2::new(track.center().x, zero), Vec2::new(14., 1.)).x_range(), zero, Stroke::new(1_f32, color::CONTROL));
+    p.hline(Rect::from_center_size(Pos2::new(track.center().x, zero), Vec2::new(14., 1.)).x_range(), zero, Stroke::new(1_f32, color::CONTROL()));
     let y = to_y(*value);
-    let fill = if enabled { icons::lerp(Color32::from_gray(214), crate::theme::accent(ui.ctx()), 0.6 + 0.4 * hover) } else { color::TEXT_DISABLED };
+    let fill = if enabled { icons::lerp(color::TEXT_2(), crate::theme::accent(ui.ctx()), 0.6 + 0.4 * hover) } else { color::TEXT_DISABLED() };
     p.rect_filled(Rect::from_min_max(Pos2::new(track.left(), y.min(zero)), Pos2::new(track.right(), y.max(zero))), 2., fill);
     let knob = Pos2::new(track.center().x, y);
     p.circle_filled(knob + Vec2::new(0., 1.), 7.5, Color32::from_black_alpha(80));
@@ -407,7 +407,7 @@ pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclu
     if enabled && response.has_focus() {
         let delta = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp) as i32 - i.key_pressed(egui::Key::ArrowDown) as i32) as f32);
         if delta != 0. { *value = (*value + delta * 0.5).clamp(lo, hi); response.mark_changed(); }
-        p.circle_stroke(knob, 7. + FOCUS_GAP + FOCUS_WIDTH, Stroke::new(FOCUS_WIDTH, color::FOCUS));
+        p.circle_stroke(knob, 7. + FOCUS_GAP + FOCUS_WIDTH, Stroke::new(FOCUS_WIDTH, color::FOCUS()));
     }
     response.widget_info(|| egui::WidgetInfo::slider(enabled, *value as f64, label));
     let response = response.on_hover_text(format!("{label}: {:+.1} dB · double-click to reset", *value));
@@ -416,11 +416,11 @@ pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclu
 
 /// A small key-cap hint ("Ctrl K", "Esc").
 pub fn keycap(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3());
     let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 12., 20.), egui::Sense::hover());
-    ui.painter().rect_filled(r, radius::XS + 1., color::SURFACE);
-    ui.painter().rect_stroke(r, radius::XS + 1., Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
-    ui.painter().galley(r.center() - galley.size() * 0.5, galley, color::TEXT_3);
+    ui.painter().rect_filled(r, radius::XS + 1., color::SURFACE());
+    ui.painter().rect_stroke(r, radius::XS + 1., Stroke::new(1_f32, color::STROKE()), egui::StrokeKind::Inside);
+    ui.painter().galley(r.center() - galley.size() * 0.5, galley, color::TEXT_3());
     response
 }
 
@@ -440,15 +440,15 @@ pub fn equalizer(painter: &egui::Painter, r: Rect, color: Color32, time: f64, pl
 /// Skeleton placeholder with a travelling shimmer (phase follows x so the wave sweeps left to right).
 pub fn skeleton(painter: &egui::Painter, r: Rect, rounding: f32, time: f64, live: bool) {
     let wave = if live { 0.5 + 0.5 * ((time * 3.2) - (r.center().x as f64) / 140.).sin() as f32 } else { 0.3 };
-    painter.rect_filled(r, rounding, icons::lerp(color::SKELETON, color::SURFACE_STRONG, wave));
+    painter.rect_filled(r, rounding, icons::lerp(color::SKELETON(), color::SURFACE_STRONG(), wave));
 }
 
 /// Round avatar with the profile initial over an accent wash.
 pub fn avatar(painter: &egui::Painter, centre: Pos2, diameter: f32, name: &str, accent: Color32) {
-    painter.circle_filled(centre, diameter * 0.5, crate::theme::mix(color::CHROME, accent, 0.34));
-    painter.circle_stroke(centre, diameter * 0.5 - 0.5, Stroke::new(1_f32, color::STROKE_STRONG));
+    painter.circle_filled(centre, diameter * 0.5, crate::theme::mix(color::CHROME(), accent, 0.34));
+    painter.circle_stroke(centre, diameter * 0.5 - 0.5, Stroke::new(1_f32, color::STROKE_STRONG()));
     let initial = name.trim().chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
-    painter.text(centre, egui::Align2::CENTER_CENTER, initial, egui::FontId::new(diameter * 0.44, crate::theme::strong()), color::TEXT);
+    painter.text(centre, egui::Align2::CENTER_CENTER, initial, egui::FontId::new(diameter * 0.44, crate::theme::strong()), color::TEXT());
 }
 
 

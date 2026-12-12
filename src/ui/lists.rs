@@ -31,7 +31,7 @@ impl Nigtube {
         page_header(ui, "Playlists", Some("From your YouTube account"), self.busy);
         if self.tracks.is_empty() {
             if self.busy {
-                super::home::skeleton_shelves(ui, self.live, 1);
+                super::home::skeleton_shelves(ui, self.live, 1, self.layout.cards.scale());
             } else {
                 ui.add_space(space::XXXL);
                 super::shell::empty_note(ui, Icon::Library, "No playlists yet", "Playlists you create on YouTube will appear here once your account is connected.");
@@ -76,7 +76,7 @@ impl Nigtube {
     /// Multi-row card grid (playlists). Rows outside the visible area are skipped.
     /// Returns the chosen action and the card's index; the caller applies it after drawing.
     pub(crate) fn cards(&self, ui: &mut egui::Ui, tracks: &[Track]) -> Option<(CardAction, usize)> {
-        let (columns, card) = grid(ui.available_width());
+        let (columns, card) = grid(ui.available_width(), self.layout.cards.scale());
         let mut chosen = None;
         for (row_index, chunk) in tracks.chunks(columns).enumerate() {
             let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), card + CARD_TEXT), egui::Sense::hover());
@@ -97,7 +97,7 @@ impl Nigtube {
         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side), egui::Sense::hover());
         let art = Rect::from_min_size(head.min, Vec2::splat(side));
         theme::art_shadow(ui.painter(), art, radius::L, 16.);
-        ui.painter().rect_filled(art, radius::L, color::SKELETON);
+        ui.painter().rect_filled(art, radius::L, color::SKELETON());
         if let Some(track) = &self.focus {
             Self::cover(track, art.size()).corner_radius(radius::L).paint_at(ui, art);
         } else {
@@ -109,7 +109,7 @@ impl Nigtube {
                 Self::cover(t, r.size()).corner_radius(cr).paint_at(ui, r);
             }
         }
-        ui.painter().rect_stroke(art, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(art, radius::L, egui::Stroke::new(1_f32, color::STROKE()), egui::StrokeKind::Inside);
         let info = Rect::from_min_max(Pos2::new(art.right() + space::XL, head.top()), head.max);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("collection-head").max_rect(info).layout(Layout::bottom_up(Align::Min)));
         let playable = |t: &&Track| !t.id.starts_with("browse:");
@@ -129,7 +129,7 @@ impl Nigtube {
         child.label(text(if self.busy && self.tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
         child.add_space(space::XS);
         let title = if self.collection_title.is_empty() { "Collection" } else { self.collection_title.as_str() };
-        let mut job = egui::text::LayoutJob::simple(title.to_owned(), font(theme::hero_for(info.width(), 520.)), color::TEXT, info.width());
+        let mut job = egui::text::LayoutJob::simple(title.to_owned(), font(theme::hero_for(info.width(), 520.)), color::TEXT(), info.width());
         job.wrap.max_rows = 2;
         child.add(egui::Label::new(job).selectable(false));
         child.add_space(space::XS);
@@ -157,10 +157,10 @@ impl Nigtube {
         let width = ui.available_width();
         let (head, _) = ui.allocate_exact_size(Vec2::new(width, 28.), egui::Sense::hover());
         let p = ui.painter();
-        p.text(Pos2::new(head.left() + 20., head.center().y), egui::Align2::CENTER_CENTER, "#", font(Type::Caption), color::TEXT_3);
-        p.text(Pos2::new(head.left() + 52., head.center().y), egui::Align2::LEFT_CENTER, "Title", font(Type::Caption), color::TEXT_3);
-        p.text(Pos2::new(head.right() - 92., head.center().y), egui::Align2::RIGHT_CENTER, "Time", font(Type::Caption), color::TEXT_3);
-        p.hline(head.x_range(), head.bottom(), egui::Stroke::new(1_f32, color::STROKE));
+        p.text(Pos2::new(head.left() + 20., head.center().y), egui::Align2::CENTER_CENTER, "#", font(Type::Caption), color::TEXT_3());
+        p.text(Pos2::new(head.left() + 52., head.center().y), egui::Align2::LEFT_CENTER, "Title", font(Type::Caption), color::TEXT_3());
+        p.text(Pos2::new(head.right() - 92., head.center().y), egui::Align2::RIGHT_CENTER, "Time", font(Type::Caption), color::TEXT_3());
+        p.hline(head.x_range(), head.bottom(), egui::Stroke::new(1_f32, color::STROKE()));
         ui.add_space(space::S);
         ui.spacing_mut().item_spacing.y = 2.;
         let time = ui.input(|i| i.time);
@@ -179,21 +179,21 @@ impl Nigtube {
             if active {
                 buttons::equalizer(p, Rect::from_center_size(idx, Vec2::new(12., 11.)), theme::accent(ui.ctx()), time, self.snapshot.playing && self.live);
             } else if hovered {
-                icons::paint(p, Rect::from_center_size(idx + Vec2::new(1., 0.), Vec2::splat(12.)), Icon::Play, color::TEXT);
+                icons::paint(p, Rect::from_center_size(idx + Vec2::new(1., 0.), Vec2::splat(12.)), Icon::Play, color::TEXT());
             } else {
-                p.text(idx, egui::Align2::CENTER_CENTER, (index + 1).to_string(), font(Type::Label), color::TEXT_3);
+                p.text(idx, egui::Align2::CENTER_CENTER, (index + 1).to_string(), font(Type::Label), color::TEXT_3());
             }
             let cover = Rect::from_min_size(Pos2::new(r.left() + 44., r.center().y - size::ROW_COVER * 0.5), Vec2::splat(size::ROW_COVER));
-            p.rect_filled(cover, radius::S, color::SKELETON);
+            p.rect_filled(cover, radius::S, color::SKELETON());
             Self::cover(track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
             let p = ui.painter();
             let x = cover.right() + space::M;
             let max_w = r.right() - 140. - x;
             let (title, _) = lyrics::clean(track);
-            theme::paint_line(p, Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::Body).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT }, max_w);
-            theme::paint_line(p, Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), color::TEXT_2, max_w);
+            theme::paint_line(p, Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::Body).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT() }, max_w);
+            theme::paint_line(p, Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), color::TEXT_2(), max_w);
             let duration = if active && self.snapshot.duration > 0. { crate::fmt(self.snapshot.duration) } else { presentation::duration(track).unwrap_or_else(|| "–".into()) };
-            p.text(Pos2::new(r.right() - 92., r.center().y), egui::Align2::RIGHT_CENTER, duration, font(Type::Label), color::TEXT_3);
+            p.text(Pos2::new(r.right() - 92., r.center().y), egui::Align2::RIGHT_CENTER, duration, font(Type::Label), color::TEXT_3());
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("row-actions", index, &track.id)).max_rect(Rect::from_min_max(Pos2::new(r.right() - 76., r.top()), r.max - Vec2::new(6., 0.))).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = 2.;
             let collection = track.id.starts_with("browse:");
@@ -265,37 +265,37 @@ impl Nigtube {
                 continue;
             }
             let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
-            ui.painter().rect_filled(r, radius::L, color::SURFACE);
-            ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(r, radius::L, color::SURFACE());
+            ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE()), egui::StrokeKind::Inside);
             let response = if job.status == "completed" {
-                if response.hovered() { ui.painter().rect_filled(r, radius::L, color::SURFACE_STRONG); }
+                if response.hovered() { ui.painter().rect_filled(r, radius::L, color::SURFACE_STRONG()); }
                 if response.double_clicked() { chosen = Some((JobAction::Play, index)); }
                 response.on_hover_text("Double-click to play")
             } else { response };
             let _ = &response;
             let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
-            ui.painter().rect_filled(cover, radius::M, color::SKELETON);
+            ui.painter().rect_filled(cover, radius::M, color::SKELETON());
             Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
             let actions_width = if job.status == "completed" { 210. } else { 110. };
             let inset = 16.;
             let x = cover.right() + space::L;
             let max_w = r.right() - actions_width - x - space::L;
             let p = ui.painter();
-            theme::paint_line(p, Pos2::new(x, cover.top() + 2.), egui::Align2::LEFT_TOP, &lyrics::clean(&job.track).0, font(Type::BodyStrong), color::TEXT, max_w);
-            theme::paint_line(p, Pos2::new(x, cover.top() + 22.), egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, max_w);
+            theme::paint_line(p, Pos2::new(x, cover.top() + 2.), egui::Align2::LEFT_TOP, &lyrics::clean(&job.track).0, font(Type::BodyStrong), color::TEXT(), max_w);
+            theme::paint_line(p, Pos2::new(x, cover.top() + 22.), egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2(), max_w);
             let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Preparing MP3…".into(), "completed" => "Saved · MP3".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
-            let status_color = if failed { color::DANGER } else if job.status == "completed" { color::SUCCESS } else { color::TEXT_3 };
+            let status_color = if failed { color::DANGER() } else if job.status == "completed" { color::SUCCESS() } else { color::TEXT_3() };
             let sy = cover.top() + 42.;
             if active {
                 let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new(max_w.min(260.), 4.));
-                p.rect_filled(bar, 2., color::STROKE_STRONG);
+                p.rect_filled(bar, 2., color::STROKE_STRONG());
                 p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * (job.progress / 100.).clamp(0., 1.), 4.)), 2., theme::accent(ui.ctx()));
                 p.text(Pos2::new(bar.right() + space::M, bar.center().y), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
             } else {
                 p.text(Pos2::new(x, sy + 6.), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
             }
             if !job.error.is_empty() {
-                let rect = theme::paint_line(p, Pos2::new(x, sy + 20.), egui::Align2::LEFT_TOP, &job.error, font(Type::Caption), color::TEXT_3, max_w);
+                let rect = theme::paint_line(p, Pos2::new(x, sy + 20.), egui::Align2::LEFT_TOP, &job.error, font(Type::Caption), color::TEXT_3(), max_w);
                 ui.interact(rect, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).on_hover_text(&job.error);
             }
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(inset, 0.))).layout(Layout::right_to_left(Align::Center)));
@@ -348,7 +348,7 @@ impl Nigtube {
             return;
         }
         if self.lyrics_loading {
-            ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(16.).color(color::TEXT_3)); ui.label(text("Finding the right words…", Type::Label)); });
+            ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(16.).color(color::TEXT_3())); ui.label(text("Finding the right words…", Type::Label)); });
             return;
         }
         if !self.lyrics_error.is_empty() {
@@ -360,7 +360,7 @@ impl Nigtube {
         let can_follow = self.follow && now >= self.lyrics_manual_until;
         let Some(lyrics) = &self.lyrics else { return };
         if lyrics.instrumental {
-            ui.label(text("Instrumental — let the music speak.", Type::Title).color(color::TEXT_2));
+            ui.label(text("Instrumental — let the music speak.", Type::Title).color(color::TEXT_2()));
             return;
         }
         if lyrics.synced {
@@ -377,8 +377,8 @@ impl Nigtube {
                 let past = active.is_some_and(|a| index < a);
                 let amount = ui.ctx().animate_bool_with_time(egui::Id::new(("lyric-highlight", &self.lyrics_key, index)), focused, ui.style().animation_time * 2.);
                 // Solid greys keep every line readable (≥ 5.9:1); the sung line is brightest.
-                let base = if past { color::TEXT_3 } else { color::TEXT_2 };
-                let line_color = theme::mix(base, color::TEXT, amount);
+                let base = if past { color::TEXT_3() } else { color::TEXT_2() };
+                let line_color = theme::mix(base, color::TEXT(), amount);
                 let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(line_color).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
@@ -390,7 +390,7 @@ impl Nigtube {
         } else if !lyrics.plain.is_empty() {
             ui.label(text("Timing is unavailable for this version.", Type::Caption));
             ui.add_space(space::L);
-            ui.label(text(lyrics.plain.as_str(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.)));
+            ui.label(text(lyrics.plain.as_str(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT()).line_height(Some(30.)));
         } else {
             ui.label(text("Lyrics are unavailable for this recording.", Type::Label));
         }

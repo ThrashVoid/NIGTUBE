@@ -38,7 +38,7 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
             poly(&[(0.28, 0.57), (0.14, 0.7), (0.28, 0.83)]);
             if icon == Icon::RepeatOne {
                 p.circle_filled(at(0.5, 0.5), r.width() * 0.16, color);
-                p.text(at(0.5, 0.5), egui::Align2::CENTER_CENTER, "1", egui::FontId::new(r.width() * 0.26, crate::theme::strong()), color::CANVAS);
+                p.text(at(0.5, 0.5), egui::Align2::CENTER_CENTER, "1", egui::FontId::new(r.width() * 0.26, crate::theme::strong()), color::CANVAS());
             }
         }
         Icon::Back => poly(&[(0.62, 0.18), (0.3, 0.5), (0.62, 0.82)]),
@@ -189,11 +189,11 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     crate::buttons::surface(ui, r, &response, selected, radius::M);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("icon-hover"), enabled && (response.hovered() || response.has_focus()), ui.style().animation_time);
     let tint = if !enabled {
-        color::TEXT_DISABLED
+        color::TEXT_DISABLED()
     } else if selected {
         crate::theme::accent(ui.ctx())
     } else {
-        lerp(color::TEXT_2, color::TEXT, hover)
+        lerp(color::TEXT_2(), color::TEXT(), hover)
     };
     let down = if response.is_pointer_button_down_on() { 0.5 } else { 0. };
     paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size - down)), icon, tint);

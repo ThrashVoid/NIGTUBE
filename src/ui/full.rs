@@ -71,7 +71,7 @@ impl Nigtube {
         // The region keeps 40 pt around the artwork for its shadow without reaching the info column.
         Self::region(ctx, "full-artwork", cover.expand(40.), egui::Margin::same(40), |ui| {
             theme::art_shadow(ui.painter(), cover, radius::XXL, 40.);
-            ui.painter().rect_filled(cover, radius::XXL, color::SKELETON);
+            ui.painter().rect_filled(cover, radius::XXL, color::SKELETON());
             self.featured_art(ui, &track, side, radius::XXL);
         });
         let info = Rect::from_min_max(Pos2::new(cover.right() + gap, cover.top()), Pos2::new(cover.right() + gap + info_w, cover.bottom()));
@@ -95,11 +95,11 @@ impl Nigtube {
         });
         ui.add_space(space::M);
         let (title, _) = lyrics::clean(track);
-        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(width, 440.)), color::TEXT, width);
+        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(width, 440.)), color::TEXT(), width);
         job.wrap.max_rows = 2;
         ui.add(egui::Label::new(job).selectable(false));
         ui.add_space(space::S);
-        ui.add(egui::Label::new(text(presentation::artist(track), Type::Title).color(color::TEXT_2).family(egui::FontFamily::Proportional)).truncate().selectable(false));
+        ui.add(egui::Label::new(text(presentation::artist(track), Type::Title).color(color::TEXT_2()).family(egui::FontFamily::Proportional)).truncate().selectable(false));
         ui.add_space(space::XL);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
@@ -118,7 +118,7 @@ impl Nigtube {
         for error in [self.snapshot.error.clone(), self.snapshot.audio.error.clone()] {
             if !error.is_empty() {
                 ui.add_space(space::S);
-                ui.add(egui::Label::new(text(error, Type::Label).color(color::DANGER)).wrap());
+                ui.add(egui::Label::new(text(error, Type::Label).color(color::DANGER())).wrap());
             }
         }
         // Up next, as a solid card filling the remaining height.
@@ -130,8 +130,8 @@ impl Nigtube {
         let mut play = None;
         let mut open_queue = false;
         egui::Frame::NONE
-            .fill(theme::mix(theme::stage_from(self.accent), color::FIELD, 0.6))
-            .stroke(egui::Stroke::new(1_f32, color::STROKE))
+            .fill(theme::mix(theme::stage_from(self.accent), color::FIELD(), 0.6))
+            .stroke(egui::Stroke::new(1_f32, color::STROKE()))
             .corner_radius(radius::XL)
             .inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 10 })
             .show(ui, |ui| {
@@ -168,11 +168,11 @@ impl Nigtube {
                 self.featured_art(ui, &track, side, radius::XL);
                 ui.add_space(space::XL);
                 let (title, _) = lyrics::clean(&track);
-                let mut job = egui::text::LayoutJob::simple(title, font(if compact { Type::Title } else { Type::Display }), color::TEXT, side.max(200.));
+                let mut job = egui::text::LayoutJob::simple(title, font(if compact { Type::Title } else { Type::Display }), color::TEXT(), side.max(200.));
                 job.wrap.max_rows = 2;
                 ui.add(egui::Label::new(job).selectable(false));
                 ui.add_space(space::XS);
-                ui.label(text(presentation::artist(&track), Type::Headline).color(color::TEXT_2).family(egui::FontFamily::Proportional));
+                ui.label(text(presentation::artist(&track), Type::Headline).color(color::TEXT_2()).family(egui::FontFamily::Proportional));
             }
             ui.add_space(space::XL);
             ui.label(text("Lyrics from LRCLIB · click a line to jump to it", Type::Caption));

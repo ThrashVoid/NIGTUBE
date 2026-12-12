@@ -25,8 +25,8 @@ pub(crate) fn overlay_covers(ctx: &egui::Context, bounds: Rect) -> bool {
 /// Frame for floating panels (popovers, queue, toast).
 pub(crate) fn panel_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::popup(&ctx.style())
-        .fill(color::RAISED)
-        .stroke(egui::Stroke::new(1_f32, color::STROKE_STRONG))
+        .fill(color::RAISED())
+        .stroke(egui::Stroke::new(1_f32, color::STROKE_STRONG()))
         .corner_radius(radius::XL)
         .shadow(ctx.style().visuals.window_shadow)
 }
@@ -34,6 +34,17 @@ pub(crate) fn panel_frame(ctx: &egui::Context) -> egui::Frame {
 /// Frame for modal dialogs.
 pub(crate) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     panel_frame(ctx).corner_radius(radius::XL + 4.).inner_margin(egui::Margin::same(24))
+}
+
+/// A section heading inside the Settings popover, with a hairline above it.
+fn settings_heading(ui: &mut egui::Ui, title: &str) {
+    if title == "Theme" { ui.label(text(title, Type::Overline)); ui.add_space(space::S); return; }
+    ui.add_space(space::L);
+    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0., color::STROKE());
+    ui.add_space(space::M);
+    ui.label(text(title, Type::Overline));
+    ui.add_space(space::S);
 }
 
 fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool) {
@@ -77,7 +88,7 @@ impl Nigtube {
                 ui.horizontal(|ui| {
                     ui.add_space(space::S);
                     ui.label(text(if self.query.trim().is_empty() { "Recent searches" } else { "Suggestions" }, Type::Caption));
-                    if self.suggestions.loading() { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); }
+                    if self.suggestions.loading() { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3())); }
                 });
                 ui.add_space(space::XS);
                 if items.is_empty() {
@@ -89,18 +100,18 @@ impl Nigtube {
                     let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::HIT_L + 2.), egui::Sense::click());
                     buttons::surface(ui, r, &response, self.suggestions.selected == Some(index), radius::M);
                     let selected = self.suggestions.selected == Some(index) || response.hovered();
-                    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 20., r.center().y), Vec2::splat(15.)), Icon::Search, if selected { color::TEXT } else { color::TEXT_3 });
+                    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 20., r.center().y), Vec2::splat(15.)), Icon::Search, if selected { color::TEXT() } else { color::TEXT_3() });
                     // Highlight the typed prefix; the completion is brighter.
                     let q = self.query.trim().to_lowercase();
                     let mut job = egui::text::LayoutJob::default();
                     let split = if !q.is_empty() && item.to_lowercase().starts_with(&q) { item.char_indices().nth(q.chars().count()).map(|(i, _)| i).unwrap_or(item.len()) } else { 0 };
-                    job.append(&item[..split], 0., egui::TextFormat { font_id: font(Type::Body), color: color::TEXT_2, ..Default::default() });
-                    job.append(&item[split..], 0., egui::TextFormat { font_id: font(Type::BodyStrong), color: color::TEXT, ..Default::default() });
+                    job.append(&item[..split], 0., egui::TextFormat { font_id: font(Type::Body), color: color::TEXT_2(), ..Default::default() });
+                    job.append(&item[split..], 0., egui::TextFormat { font_id: font(Type::BodyStrong), color: color::TEXT(), ..Default::default() });
                     job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 60.);
                     let galley = ui.painter().layout_job(job);
-                    ui.painter().galley(Pos2::new(r.left() + 40., r.center().y - galley.size().y * 0.5), galley, color::TEXT);
+                    ui.painter().galley(Pos2::new(r.left() + 40., r.center().y - galley.size().y * 0.5), galley, color::TEXT());
                     if selected {
-                        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(12.)), Icon::Forward, color::TEXT_3);
+                        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(12.)), Icon::Forward, color::TEXT_3());
                     }
                     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, item));
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { chosen = Some(item.clone()); }
@@ -109,7 +120,7 @@ impl Nigtube {
                     ui.add_space(space::S);
                     let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), egui::Sense::hover());
                     // Full-bleed divider: it meets the panel border on both sides.
-                    ui.painter().hline(line.x_range().expand(space::S), line.center().y, egui::Stroke::new(1_f32, color::STROKE));
+                    ui.painter().hline(line.x_range().expand(space::S), line.center().y, egui::Stroke::new(1_f32, color::STROKE()));
                     ui.add_space(space::XS);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = space::XS;
@@ -195,7 +206,7 @@ impl Nigtube {
             });
             ui.add_space(space::M);
             if let Some(pending) = &self.snapshot.pending {
-                ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); ui.label(text(format!("Getting {} ready…", lyrics::clean(pending).0), Type::Caption)); });
+                ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3())); ui.label(text(format!("Getting {} ready…", lyrics::clean(pending).0), Type::Caption)); });
                 ui.add_space(space::S);
             }
             if self.queue.tracks.is_empty() {
@@ -243,9 +254,9 @@ impl Nigtube {
                     // Grip: always present as a faint mark, brightening on hover so reordering is discoverable.
                     let grip_hover = ui.ctx().animate_bool_with_time(response.id.with("grip"), pointer_in || dragged, ui.style().animation_time);
                     let grip = Rect::from_center_size(Pos2::new(r.left() + 14., r.center().y), Vec2::new(12., 18.));
-                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(Color32::from_white_alpha(40), color::TEXT_2, grip_hover));
+                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(color::STROKE_STRONG(), color::TEXT_2(), grip_hover));
                     let cover = Rect::from_min_size(Pos2::new(r.left() + 28., r.center().y - 20.), Vec2::splat(40.));
-                    ui.painter().rect_filled(cover, radius::S, color::SKELETON);
+                    ui.painter().rect_filled(cover, radius::S, color::SKELETON());
                     Self::cover(track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
                     if current {
                         ui.painter().rect_filled(cover, radius::S, Color32::from_black_alpha(130));
@@ -254,8 +265,8 @@ impl Nigtube {
                     let x = cover.right() + space::M;
                     let max_w = r.right() - 44. - x;
                     let dim = if played || dragged { 0.55 } else { 1. };
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), if current { accent } else { color::TEXT.gamma_multiply(dim) }, max_w);
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption), color::TEXT_2.gamma_multiply(dim), max_w);
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), if current { accent } else { color::TEXT().gamma_multiply(dim) }, max_w);
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption), color::TEXT_2().gamma_multiply(dim), max_w);
                     if pointer_in && !dragging_any {
                         let mut close = ui.new_child(egui::UiBuilder::new().id_salt(("queue-remove", index)).max_rect(Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::splat(size::HIT))).layout(Layout::left_to_right(Align::Center)));
                         if icons::sized(&mut close, Icon::Close, "Remove from queue", false, size::HIT, 14.).clicked() { remove = Some(index); }
@@ -331,7 +342,7 @@ impl Nigtube {
             ui.add_space(space::XS);
             ui.label(text(if status.active.is_empty() { "No active output".to_string() } else { format!("Active output: {}", status.active) }, Type::Caption));
             if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
-            if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
+            if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER())); }
             ui.horizontal(|ui| {
                 ui.label(text("Effects", Type::Subhead));
                 ui.add_space(space::M);
@@ -350,7 +361,7 @@ impl Nigtube {
             });
             ui.add_space(space::M);
             ui.add_enabled_ui(self.audio_form.enabled, |ui| {
-                egui::Frame::NONE.fill(color::SURFACE).stroke(egui::Stroke::new(1_f32, color::STROKE)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                egui::Frame::NONE.fill(color::SURFACE()).stroke(egui::Stroke::new(1_f32, color::STROKE())).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                     let inner = ui.available_width();
                     ui.set_width(inner);
                     changed |= buttons::value_slider(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner);
@@ -364,7 +375,7 @@ impl Nigtube {
                                 ui.spacing_mut().item_spacing.y = space::XS;
                                 ui.label(text(format!("{:+.1}", self.audio_form.bands[i]), Type::Caption));
                                 changed |= buttons::eq_slider(ui, &mut self.audio_form.bands[i], -12.0..=12.0, 112., &format!("{label} Hz")).changed();
-                                ui.label(text(*label, Type::Caption).color(color::TEXT_2));
+                                ui.label(text(*label, Type::Caption).color(color::TEXT_2()));
                             });
                         }
                     });
@@ -411,21 +422,62 @@ impl Nigtube {
         // A popover under its toolbar button, which sits left of the rail: never over the
         // embedded player's artwork area.
         let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(APPEARANCE_ANCHOR))).filter(|_| !self.full_player);
-        let window = egui::Window::new("Appearance").order(egui::Order::Foreground).title_bar(false);
+        let window = egui::Window::new("Settings").order(egui::Order::Foreground).title_bar(false);
         let window = match anchor {
             Some(button) => window.pivot(egui::Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + Vec2::new(0., space::M)),
             None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
         };
-        window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "Motion and the logo intro", &mut open);
-            buttons::switch(ui, &mut self.live, "Animations");
-            ui.add_space(space::XS);
-            ui.add(egui::Label::new(text("Turn off to stop playing indicators, loading shimmer and transitions from moving.", Type::Caption)).wrap());
-            ui.add_space(space::L);
-            if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
-                self.intro_started = None;
-                self.intro_finished = false;
-            }
+        let max_h = (ctx.content_rect().height() - 220.).max(240.);
+        window.default_width(380.).resizable(false).collapsible(false).show(ctx, |ui| {
+            ui.set_width(380.);
+            dialog_title(ui, "Settings", "Theme, layout and privacy", &mut open);
+            egui::ScrollArea::vertical().max_height(max_h).min_scrolled_height(max_h.min(560.)).auto_shrink([false, true]).show(ui, |ui| {
+                settings_heading(ui, "Theme");
+                let modes = theme::Mode::ALL;
+                let current = modes.iter().position(|m| *m == self.theme_mode).unwrap_or(0);
+                if let Some(i) = buttons::segmented(ui, "settings-theme", &modes.map(|m| m.label()), current) { self.theme_mode = modes[i]; }
+                ui.add_space(space::XS);
+                ui.add(egui::Label::new(text("System follows the Windows light or dark app mode.", Type::Caption)).wrap());
+                ui.add_space(space::M);
+                buttons::switch(ui, &mut self.live, "Animations");
+                ui.add_space(space::XS);
+                ui.add(egui::Label::new(text("Turn off to stop playing indicators, loading shimmer and transitions from moving.", Type::Caption)).wrap());
+
+                settings_heading(ui, "Layout");
+                use super::prefs::{Cards, Labels, Rail};
+                ui.label(text("Now playing panel", Type::Label));
+                let rails = [Rail::Auto, Rail::Always, Rail::Hidden];
+                if let Some(i) = buttons::segmented(ui, "settings-rail", &["Auto", "Always", "Hidden"], rails.iter().position(|r| *r == self.layout.rail).unwrap_or(0)) { self.layout.rail = rails[i]; }
+                ui.add_space(space::M);
+                ui.label(text("Dock labels", Type::Label));
+                let labels = [Labels::Auto, Labels::Always, Labels::Never];
+                if let Some(i) = buttons::segmented(ui, "settings-labels", &["Auto", "Always", "Icons only"], labels.iter().position(|l| *l == self.layout.labels).unwrap_or(0)) { self.layout.labels = labels[i]; }
+                ui.add_space(space::M);
+                ui.label(text("Card size", Type::Label));
+                let cards = [Cards::Small, Cards::Medium, Cards::Large];
+                if let Some(i) = buttons::segmented(ui, "settings-cards", &["Small", "Medium", "Large"], cards.iter().position(|c| *c == self.layout.cards).unwrap_or(1)) { self.layout.cards = cards[i]; }
+                ui.add_space(space::M);
+                buttons::switch(ui, &mut self.layout.volume_slider, "Volume slider in the dock");
+
+                settings_heading(ui, "Privacy");
+                buttons::switch(ui, &mut self.private, "Private session");
+                ui.add_space(space::XS);
+                ui.add(egui::Label::new(text("While on, songs you play and searches you make aren't added to Recently played or search history. Ends when NIGTUBE closes.", Type::Caption)).wrap());
+                ui.add_space(space::M);
+                if buttons::pill(ui, None, "Clear listening history", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
+                    self.recent.clear();
+                    self.suggestions = crate::suggestions::Suggestions::default();
+                    #[cfg(feature = "desktop")]
+                    crate::native::save_history(&self.recent);
+                    self.show_notice("Listening and search history cleared");
+                }
+
+                settings_heading(ui, "Intro");
+                if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
+                    self.intro_started = None;
+                    self.intro_finished = false;
+                }
+            });
         });
         self.settings = open;
     }
