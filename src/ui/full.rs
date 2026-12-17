@@ -17,10 +17,12 @@ impl Nigtube {
                 if buttons::pill(ui, Some(Icon::Back), "Library", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Back to library (Esc)").clicked() {
                     self.close_full_player(ctx);
                 }
-                let segment_w = 200.;
-                let left_gap = (top.width() * 0.5 - ui.cursor().left() + top.left() - segment_w * 0.5).max(space::S);
-                ui.add_space(left_gap - 10.);
-                if let Some(choice) = buttons::segmented(ui, "full-view", &["Artwork", "Lyrics"], if self.full_lyrics { 1 } else { 0 }) {
+                // Centre the switch on the bar itself, not on the space left after the back button.
+                const VIEWS: [&str; 2] = ["Artwork", "Lyrics"];
+                let segment_w = buttons::segmented_width(ui, &VIEWS);
+                let left_gap = (top.center().x - segment_w * 0.5 - ui.cursor().left()).max(space::S);
+                ui.add_space(left_gap);
+                if let Some(choice) = buttons::segmented(ui, "full-view", &VIEWS, if self.full_lyrics { 1 } else { 0 }) {
                     if choice == 1 { self.open_lyrics(ctx); } else { self.full_lyrics = false; }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -60,7 +62,7 @@ impl Nigtube {
         // The sidebar comes first, so Tab moves through it before the toolbar and the song.
         self.sidebar(ctx, layout.sidebar, open);
         self.full_toolbar(ctx, top);
-        let area = Rect::from_min_max(Pos2::new(top.left() + 40., top.bottom() + 32.), Pos2::new(top.right() - 40., screen.bottom() - FLOAT_GAP - 32.));
+        let area = Rect::from_min_max(Pos2::new(top.left() + 32., top.bottom() + 32.), Pos2::new(top.right() - 32., screen.bottom() - FLOAT_GAP - 32.));
         let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else { return; };
         // Artwork column + info column, centred together as one composition.
         let info_w = (area.width() * 0.36).clamp(320., 520.);
@@ -93,9 +95,9 @@ impl Nigtube {
             }
             ui.label(text(state, Type::Overline).color(theme::accent(ui.ctx())));
         });
-        ui.add_space(space::M);
+        ui.add_space(space::S);
         let (title, _) = lyrics::clean(track);
-        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(width, 440.)), color::TEXT, width);
+        let mut job = egui::text::LayoutJob::simple(title, font(theme::hero_for(width, 360.)), color::TEXT, width);
         job.wrap.max_rows = 2;
         ui.add(egui::Label::new(job).selectable(false));
         ui.add_space(space::S);
@@ -107,10 +109,8 @@ impl Nigtube {
             if !current && ui.add_enabled_ui(!self.snapshot.preparing, |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, h)).inner.clicked() {
                 self.play_selection(track.clone());
             }
-            // Lyrics already has the Artwork | Lyrics switch above; offer the queue instead.
-            if current {
-                if buttons::pill(ui, Some(Icon::Queue), if self.queue_open { "Hide queue" } else { "Queue" }, Kind::Secondary, h).clicked() { self.queue_open = !self.queue_open; }
-            } else if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Queue), "Add to queue", Kind::Secondary, h).clicked() {
+            // The sidebar player already has the queue button, so only offer to add a song that isn't playing.
+            if !current && !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Queue), "Add to queue", Kind::Secondary, h).clicked() {
                 self.queue_add(track.clone(), false);
             }
             if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Download), "Download MP3", Kind::Secondary, h).clicked() { self.download(track.clone()); }
@@ -121,12 +121,17 @@ impl Nigtube {
                 ui.add(egui::Label::new(text(error, Type::Label).color(color::DANGER)).wrap());
             }
         }
-        // Up next, as a card filling the remaining height (a glass pane when glass is on).
+        // Up next, as a card whose foot lines up with the artwork's (a glass pane when glass is on).
         let start = match self.queue.cursor { Some(c) if current => c + 1, _ => self.queue.tracks.len() };
         let used = ui.cursor().top() - ui.max_rect().top();
-        let room = ((height - used - 100.) / 52.).floor().max(0.) as usize;
-        if start >= self.queue.tracks.len() || room == 0 { return; }
-        ui.add_space(space::XXL);
+        let row = size::ROW;
+        let gap = ui.spacing().item_spacing.y;
+        let chrome = 20. + size::HIT + gap + space::XXL;
+        let room = ((height - used - chrome) / (row + gap)).floor().clamp(0., 6.) as usize;
+        let rows = room.min(self.queue.tracks.len().saturating_sub(start));
+        if rows == 0 { return; }
+        let card_h = 20. + size::HIT + rows as f32 * (row + gap);
+        ui.add_space((height - used - card_h).max(space::XXL));
         let mut play = None;
         let mut open_queue = false;
         let glass = theme::glass();
@@ -134,18 +139,18 @@ impl Nigtube {
             .fill(if glass { egui::Color32::TRANSPARENT } else { theme::mix(theme::stage_from(self.accent), color::FIELD, 0.6) })
             .stroke(if glass { egui::Stroke::NONE } else { egui::Stroke::new(1_f32, color::STROKE) })
             .corner_radius(radius::XL)
-            .inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 10 })
+            .inner_margin(egui::Margin { left: 16, right: 8, top: 10, bottom: 10 })
             .show(ui, |ui| {
-                ui.set_width(width - 32.);
+                ui.set_width(width - 24.);
                 ui.horizontal(|ui| {
                     ui.set_height(size::HIT);
                     ui.label(text("Up next", Type::Subhead));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if buttons::link(ui, "Open queue").clicked() { open_queue = true; }
+                        if buttons::link(ui, "See all").on_hover_text("Open the queue").clicked() { open_queue = true; }
                     });
                 });
-                for (index, t) in self.queue.tracks.iter().enumerate().skip(start).take(room.min(4)) {
-                    if super::shell::compact_row(ui, t, 52., false, ("full-next", index)).clicked() { play = Some(index); }
+                for (index, t) in self.queue.tracks.iter().enumerate().skip(start).take(rows) {
+                    if super::shell::compact_row(ui, t, row, false, ("full-next", index)).clicked() { play = Some(index); }
                 }
             });
         if glass {
@@ -163,16 +168,21 @@ impl Nigtube {
         self.sidebar(ctx, layout.sidebar, open);
         self.full_toolbar(ctx, top);
         let bottom = screen.bottom() - FLOAT_GAP;
-        let area = Rect::from_min_max(Pos2::new(top.left() + 40., top.bottom() + 40.), Pos2::new(top.right() - 40., bottom - 24.));
+        let area = Rect::from_min_max(Pos2::new(top.left() + 32., top.bottom() + 32.), Pos2::new(top.right() - 32., bottom - 32.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);
         let left = Rect::from_min_size(area.min, Vec2::new(left_width, area.height()));
-        Self::region(ctx, "lyrics-artwork", left, super::margins::DEFAULT, |ui| {
-            let compact = area.height() < 560.;
-            let side = (left_width - 48.).min((area.height() - 240.).clamp(140., 352.));
+        let compact = area.height() < 560.;
+        let side = (left_width - 24.).min((area.height() - 240.).clamp(140., 352.));
+        // Centre the artwork, title and artist as one block beside the lyrics; the source note
+        // sits at the column's foot so it never competes with the song.
+        let block = side + space::XL + if compact { 56. } else { 96. } + space::XS + 28.;
+        let lead = ((left.height() - block) * 0.5 - 24.).max(0.);
+        Self::region(ctx, "lyrics-artwork", left, egui::Margin { left: 0, right: 24, top: 0, bottom: 0 }, |ui| {
+            ui.add_space(lead);
             if let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) {
                 let r = Rect::from_min_size(ui.cursor().min, Vec2::splat(side));
-                theme::art_shadow(ui.painter(), r, radius::XL, 24.);
-                self.featured_art(ui, &track, side, radius::XL);
+                theme::art_shadow(ui.painter(), r, radius::L, 24.);
+                self.featured_art(ui, &track, side, radius::L);
                 ui.add_space(space::XL);
                 let (title, _) = lyrics::clean(&track);
                 let mut job = egui::text::LayoutJob::simple(title, font(if compact { Type::Title } else { Type::Display }), color::TEXT, side.max(200.));
@@ -181,11 +191,13 @@ impl Nigtube {
                 ui.add_space(space::XS);
                 ui.label(text(presentation::artist(&track), Type::Headline).color(color::TEXT_2).family(egui::FontFamily::Proportional));
             }
-            ui.add_space(space::XL);
-            ui.label(text("Lyrics from LRCLIB · click a line to jump to it", Type::Caption));
+        });
+        let note = Rect::from_min_max(Pos2::new(left.left(), left.bottom() - 20.), left.max);
+        Self::region(ctx, "lyrics-source", note, egui::Margin::ZERO, |ui| {
+            ui.label(text("Lyrics from LRCLIB. Click a line to jump to it.", Type::Caption));
         });
         // The lyric column runs from under the top bar to the window's foot; lines fade out at its edges.
-        let words = Rect::from_min_max(Pos2::new(left.right() + 40., top.bottom() + 8.), Pos2::new(area.right(), bottom - 8.));
+        let words = Rect::from_min_max(Pos2::new(left.right() + 40., top.bottom() + FLOAT_GAP + 12.), Pos2::new(area.right(), bottom));
         Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| {
             self.floating_lyrics(ui, words);
         });

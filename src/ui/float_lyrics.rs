@@ -13,9 +13,11 @@ use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::sync::Arc;
 
 /// Where the sung line's top sits, as a share of the column's height.
-const ANCHOR: f32 = 0.30;
-/// Faded band at the column's top and bottom edges, in points.
-const EDGE_FADE: f32 = 72.;
+const ANCHOR: f32 = 0.34;
+/// Faded bands at the column's top and bottom edges, in points. The bottom band is longer so
+/// upcoming lines dissolve rather than stop at a hard line.
+const TOP_FADE: f32 = 112.;
+const BOTTOM_FADE: f32 = 160.;
 /// Seconds an average character takes to sing, used to pace the sweep on a line when the next
 /// line starts much later (LRCLIB times only the start of each line).
 const CHAR_SECONDS: f64 = 0.085;
@@ -141,7 +143,7 @@ impl Nigtube {
             let lit = ctx.animate_bool_with_time(egui::Id::new(("float-lyric", &self.lyrics_key, index)), sung, if animate { 0.35 } else { 0. });
             // Fade toward the column's top and bottom edges.
             let centre = rect.center().y;
-            let edge = ((centre - area.top()) / EDGE_FADE).min((area.bottom() - centre) / EDGE_FADE).clamp(0., 1.);
+            let edge = smoothstep(((centre - area.top()) / TOP_FADE).min((area.bottom() - centre) / BOTTOM_FADE));
             if edge <= 0. { continue; }
 
             let hit = Rect::from_min_size(rect.min - Vec2::new(12., 6.), Vec2::new(inner.width() + 24., rect.height() + 12.));
@@ -202,6 +204,12 @@ impl Nigtube {
 }
 
 /// Paints `galley` in `color` up to `share` of its text, row by row, with a soft leading edge.
+/// Eased 0..1 ramp, so a fade starts and ends softly instead of at a visible edge.
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 fn paint_sweep(painter: &egui::Painter, galley: &Arc<egui::Galley>, at: Pos2, share: f32, color: Color32) {
     if share <= 0. { return; }
     let rows: Vec<Rect> = galley.rows.iter().map(|r| r.rect().translate(at.to_vec2())).collect();

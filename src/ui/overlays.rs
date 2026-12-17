@@ -27,13 +27,13 @@ pub(crate) fn panel_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::popup(&ctx.style())
         .fill(theme::raised())
         .stroke(egui::Stroke::new(1_f32, theme::rim()))
-        .corner_radius(radius::XL)
+        .corner_radius(radius::XXL)
         .shadow(ctx.style().visuals.window_shadow)
 }
 
 /// Frame for modal dialogs.
 pub(crate) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
-    panel_frame(ctx).corner_radius(radius::XL + 4.).inner_margin(egui::Margin::same(24))
+    panel_frame(ctx).corner_radius(radius::XXL).inner_margin(egui::Margin::same(24))
 }
 
 fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool) {
@@ -161,20 +161,17 @@ impl Nigtube {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
-    pub(crate) fn queue_panel(&mut self, ctx: &egui::Context) {
+    /// The queue opens beside the sidebar, its foot level with the sidebar player's queue
+    /// button, so it reads as coming out of the control that opened it (and never covers the
+    /// rail, which hosts the embedded player on Windows).
+    pub(crate) fn queue_panel(&mut self, ctx: &egui::Context, sidebar: Rect) {
         if !self.queue_open { return; }
         let screen = ctx.content_rect();
-        let width = screen.width();
-        #[cfg(all(windows, feature = "desktop"))]
-        let (anchor, offset) = if embedded::active() && !self.full_player {
-            (egui::Align2::LEFT_TOP, [(width * 0.16).clamp(212., 248.) + 24., 76.])
-        } else {
-            (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::bottom_zone() + space::S)])
-        };
-        #[cfg(not(all(windows, feature = "desktop")))]
-        let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::bottom_zone() + space::S)]);
-        let height = (screen.height() - crate::ui::shell::bottom_zone() - 96.).clamp(260., 640.);
-        egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([(width - 64.).min(400.), height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
+        let gap = crate::ui::shell::FLOAT_GAP;
+        let width = (screen.right() - sidebar.right() - 2. * gap).min(400.).max(260.);
+        let (anchor, offset) = (egui::Align2::LEFT_BOTTOM, [sidebar.right() + gap - screen.left(), -gap]);
+        let height = (screen.height() - 2. * gap - 72.).clamp(260., 640.);
+        egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([width - 2. * space::L, height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(text("Queue", Type::Title));
@@ -243,7 +240,7 @@ impl Nigtube {
                     // Grip: always present as a faint mark, brightening on hover so reordering is discoverable.
                     let grip_hover = ui.ctx().animate_bool_with_time(response.id.with("grip"), pointer_in || dragged, ui.style().animation_time);
                     let grip = Rect::from_center_size(Pos2::new(r.left() + 14., r.center().y), Vec2::new(12., 18.));
-                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(Color32::from_white_alpha(40), color::TEXT_2, grip_hover));
+                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(color::TEXT_DISABLED, color::TEXT_2, grip_hover));
                     let cover = Rect::from_min_size(Pos2::new(r.left() + 28., r.center().y - 20.), Vec2::splat(40.));
                     ui.painter().rect_filled(cover, radius::S, color::SKELETON);
                     Self::cover(track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
@@ -253,9 +250,11 @@ impl Nigtube {
                     }
                     let x = cover.right() + space::M;
                     let max_w = r.right() - 44. - x;
-                    let dim = if played || dragged { 0.55 } else { 1. };
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), if current { accent } else { color::TEXT.gamma_multiply(dim) }, max_w);
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption), color::TEXT_2.gamma_multiply(dim), max_w);
+                    // Played songs step down one level each, but stay readable (no fading below contrast).
+                    let quiet = played || dragged;
+                    let (title_c, artist_c) = if current { (accent, color::TEXT_2) } else if quiet { (color::TEXT_2, color::TEXT_3) } else { (color::TEXT, color::TEXT_2) };
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), title_c, max_w);
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), artist_c, max_w);
                     if pointer_in && !dragging_any {
                         let mut close = ui.new_child(egui::UiBuilder::new().id_salt(("queue-remove", index)).max_rect(Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::splat(size::HIT))).layout(Layout::left_to_right(Align::Center)));
                         if icons::sized(&mut close, Icon::Close, "Remove from queue", false, size::HIT, 14.).clicked() { remove = Some(index); }
@@ -332,6 +331,7 @@ impl Nigtube {
             ui.label(text(if status.active.is_empty() { "No active output".to_string() } else { format!("Active output: {}", status.active) }, Type::Caption));
             if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
             if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
+            ui.add_space(space::XL);
             ui.horizontal(|ui| {
                 ui.label(text("Effects", Type::Subhead));
                 ui.add_space(space::M);
@@ -353,7 +353,7 @@ impl Nigtube {
                 egui::Frame::NONE.fill(theme::card().0).stroke(egui::Stroke::new(1_f32, theme::card().1)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                     let inner = ui.available_width();
                     ui.set_width(inner);
-                    changed |= buttons::value_slider(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner);
+                    changed |= buttons::value_slider_from(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner, Some(0.));
                     ui.add_space(space::S);
                     ui.horizontal(|ui| {
                         let band_w = inner / 10.;

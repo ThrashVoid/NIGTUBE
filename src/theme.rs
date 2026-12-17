@@ -59,33 +59,34 @@ pub mod size {
 /// text colours below keep the contrast listed here; everything drawn above them (menus,
 /// dialogs, cards, fields) stays a flat, opaque fill. With glass off, the canvas and panes
 /// are the flat fills below, and hierarchy comes from three steps of grey plus a 1 px border.
+/// The greys are near-neutral so opaque menus read as the same material as the warm glass.
 /// Contrast (WCAG 2.1): TEXT ≥ 14:1, TEXT_2 ≥ 8:1, TEXT_3 ≥ 5.9:1 on every surface;
 /// CONTROL and FOCUS ≥ 3:1 against every surface they sit on.
 pub mod color {
     use eframe::egui::Color32;
     /// Main content area.
-    pub const CANVAS: Color32 = Color32::from_rgb(18, 20, 24);
+    pub const CANVAS: Color32 = Color32::from_rgb(19, 19, 21);
     /// Fixed chrome: now-playing rail and the player bar.
-    pub const CHROME: Color32 = Color32::from_rgb(24, 27, 32);
+    pub const CHROME: Color32 = Color32::from_rgb(25, 25, 28);
     /// Popovers, dialogs, menus, toasts and cards that sit above the canvas.
-    pub const RAISED: Color32 = Color32::from_rgb(32, 36, 43);
+    pub const RAISED: Color32 = Color32::from_rgb(35, 35, 38);
     /// Text fields and other inputs (a recessed well).
-    pub const FIELD: Color32 = Color32::from_rgb(14, 16, 19);
+    pub const FIELD: Color32 = Color32::from_rgb(14, 14, 16);
     pub const TEXT: Color32 = Color32::from_rgb(241, 243, 246);
-    pub const TEXT_2: Color32 = Color32::from_rgb(184, 189, 199);
-    pub const TEXT_3: Color32 = Color32::from_rgb(154, 160, 172);
-    pub const TEXT_DISABLED: Color32 = Color32::from_rgb(98, 104, 116);
+    pub const TEXT_2: Color32 = Color32::from_rgb(189, 189, 196);
+    pub const TEXT_3: Color32 = Color32::from_rgb(160, 160, 168);
+    pub const TEXT_DISABLED: Color32 = Color32::from_rgb(104, 104, 112);
     /// Opaque fills for empty artwork, avatars and badges.
-    pub const SURFACE: Color32 = Color32::from_rgb(32, 36, 43);
-    pub const SURFACE_STRONG: Color32 = Color32::from_rgb(40, 45, 53);
+    pub const SURFACE: Color32 = Color32::from_rgb(35, 35, 38);
+    pub const SURFACE_STRONG: Color32 = Color32::from_rgb(44, 44, 48);
     /// Hairline that separates regions and outlines cards.
-    pub const STROKE: Color32 = Color32::from_rgb(44, 49, 58);
-    pub const STROKE_STRONG: Color32 = Color32::from_rgb(64, 70, 81);
+    pub const STROKE: Color32 = Color32::from_rgb(48, 48, 53);
+    pub const STROKE_STRONG: Color32 = Color32::from_rgb(68, 68, 74);
     /// Outline of interactive controls (inputs, switches, secondary buttons): ≥ 3:1.
-    pub const CONTROL: Color32 = Color32::from_rgb(116, 124, 138);
-    pub const SKELETON: Color32 = Color32::from_rgb(34, 38, 45);
+    pub const CONTROL: Color32 = Color32::from_rgb(122, 122, 130);
+    pub const SKELETON: Color32 = Color32::from_rgb(37, 37, 41);
     pub const PRIMARY: Color32 = Color32::from_rgb(241, 243, 246);
-    pub const ON_PRIMARY: Color32 = Color32::from_rgb(14, 16, 19);
+    pub const ON_PRIMARY: Color32 = Color32::from_rgb(14, 14, 16);
     pub const DANGER: Color32 = Color32::from_rgb(255, 138, 138);
     pub const SUCCESS: Color32 = Color32::from_rgb(126, 220, 166);
     /// Keyboard focus ring: a fixed light blue, independent of the artwork accent.
@@ -96,7 +97,13 @@ pub mod color {
     /// opaque fill. It only darkens the pane, so text contrast rises.
     pub const GLASS_CARD: Color32 = Color32::from_rgba_premultiplied(2, 2, 3, 40);
     /// Light rim on glass cards, menus and dialogs.
-    pub const GLASS_RIM: Color32 = Color32::from_rgba_premultiplied(26, 27, 29, 26);
+    pub const GLASS_RIM: Color32 = Color32::from_rgba_premultiplied(36, 36, 38, 36);
+}
+
+/// WCAG relative luminance of an opaque colour, 0 (black) to 1 (white).
+pub fn luminance(c: Color32) -> f32 {
+    let f = |v: u8| { let v = v as f32 / 255.; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+    0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
 }
 
 static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -127,10 +134,10 @@ pub fn card() -> (Color32, Color32) { if glass() { (color::GLASS_CARD, color::GL
 /// Opaque state fills for rows and buttons, from resting to selected.
 pub mod state {
     use eframe::egui::Color32;
-    pub const HOVER: Color32 = Color32::from_rgb(37, 42, 49);
-    pub const PRESSED: Color32 = Color32::from_rgb(46, 51, 59);
-    pub const SELECTED: Color32 = Color32::from_rgb(42, 47, 55);
-    pub const DISABLED: Color32 = Color32::from_rgb(34, 38, 45);
+    pub const HOVER: Color32 = Color32::from_rgb(40, 40, 44);
+    pub const PRESSED: Color32 = Color32::from_rgb(50, 50, 55);
+    pub const SELECTED: Color32 = Color32::from_rgb(45, 45, 50);
+    pub const DISABLED: Color32 = Color32::from_rgb(37, 37, 41);
 }
 
 /// Width of the keyboard focus ring, and the gap between it and the control.
@@ -373,7 +380,7 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
         dormant_background_opacity: 0.,
         active_background_opacity: 0.,
         interact_background_opacity: 0.12,
-        dormant_handle_opacity: 0.35,
+        dormant_handle_opacity: 0.12,
         active_handle_opacity: 0.55,
         interact_handle_opacity: 0.8,
     };
@@ -395,10 +402,6 @@ mod tests {
         assert_eq!(grey.r(), grey.g());
         let dark_blue = accent_from([0.02, 0.05, 0.3]);
         assert!(dark_blue.b() > 240 && dark_blue.r() < 200, "dark artwork still yields a bright accent");
-    }
-    fn luminance(c: Color32) -> f32 {
-        let f = |v: u8| { let v = v as f32 / 255.; if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
-        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
     }
     fn contrast(a: Color32, b: Color32) -> f32 {
         let (x, y) = (luminance(a), luminance(b));

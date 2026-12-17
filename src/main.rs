@@ -902,7 +902,7 @@ impl eframe::App for Nigtube {
             self.main_panel(ctx, layout.main);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
         }
-        self.queue_panel(ctx);
+        self.queue_panel(ctx, layout.sidebar);
         self.notice_toast(ctx);
         self.connect_dialog(ctx);
         if self.audio_settings {

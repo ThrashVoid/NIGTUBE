@@ -91,8 +91,8 @@ impl Nigtube {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 if pages > 1 {
-                    if ui.add_enabled_ui(page + 1 < pages, |ui| icons::sized(ui, Icon::Forward, "Next", false, 28., 14.)).inner.clicked() { event = Some(ShelfEvent::Page(page + 1)); }
-                    if ui.add_enabled_ui(page > 0, |ui| icons::sized(ui, Icon::Back, "Previous", false, 28., 14.)).inner.clicked() { event = Some(ShelfEvent::Page(page - 1)); }
+                    if ui.add_enabled_ui(page + 1 < pages, |ui| icons::sized(ui, Icon::Forward, "Next", false, size::HIT, 16.)).inner.clicked() { event = Some(ShelfEvent::Page(page + 1)); }
+                    if ui.add_enabled_ui(page > 0, |ui| icons::sized(ui, Icon::Back, "Previous", false, size::HIT, 16.)).inner.clicked() { event = Some(ShelfEvent::Page(page - 1)); }
                     ui.add_space(space::S);
                 }
                 if buttons::link(ui, "Show all").clicked() { event = Some(ShelfEvent::ShowAll); }
@@ -145,12 +145,12 @@ impl Nigtube {
             icons::paint(p, Rect::from_center_size(c + Vec2::new(if glyph == Icon::Play { 1.5 } else { 0. }, 0.), Vec2::splat(15.)), glyph, color::ON_PRIMARY.gamma_multiply(hover));
         }
         // Overflow menu (also available on right-click).
-        let more_rect = Rect::from_min_size(art.right_top() + Vec2::new(-36., 8.), Vec2::splat(28.));
+        let more_rect = Rect::from_min_size(art.right_top() + Vec2::new(-42., 6.), Vec2::splat(size::HIT));
         let more = ui.interact(more_rect, response.id.with("more"), egui::Sense::click());
         let more_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
         if (hover > 0.01 || more_open) && !collection {
             let a = if more_open { 1. } else { hover };
-            ui.painter().circle_filled(more_rect.center(), 14., Color32::from_black_alpha(((if more.hovered() { 200. } else { 150. }) * a) as u8));
+            ui.painter().circle_filled(more_rect.center(), 15., Color32::from_black_alpha(((if more.hovered() { 200. } else { 150. }) * a) as u8));
             icons::paint(ui.painter(), Rect::from_center_size(more_rect.center(), Vec2::splat(14.)), Icon::More, Color32::WHITE.gamma_multiply(a));
         }
         let menu = |ui: &mut egui::Ui, action: &mut Option<CardAction>| super::lists::row_menu(ui, action, downloadable);

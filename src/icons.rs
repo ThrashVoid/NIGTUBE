@@ -1,21 +1,31 @@
 //! Native vector icon set. Icons are drawn on a 1x1 grid and scale with their rect; the
 //! stroke weight scales too so 16, 18 and 20 px icons share the same optical weight.
-use crate::theme::{color, radius, size};
+use crate::theme::{color, size};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
-    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut,
+    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut, Sidebar,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
-    let w = (r.width() / 11.).clamp(1.25, 2.2);
+    // One stroke weight for every small icon (and a slightly heavier one for large glyphs),
+    // with round ends, so 14, 16 and 18 px icons look the same weight and none look stock.
+    let w = if r.width() >= 22. { 1.75 } else { 1.5 };
     let stroke = Stroke::new(w, color);
+    let cap = |q: Pos2| { p.circle_filled(q, w * 0.5, color); };
     let line = |a: (f32, f32), b: (f32, f32)| {
-        p.line_segment([at(a.0, a.1), at(b.0, b.1)], stroke);
+        let (a, b) = (at(a.0, a.1), at(b.0, b.1));
+        p.line_segment([a, b], stroke);
+        cap(a);
+        cap(b);
     };
     let poly = |pts: &[(f32, f32)]| {
-        p.add(egui::Shape::line(pts.iter().map(|&(x, y)| at(x, y)).collect(), stroke));
+        let points: Vec<Pos2> = pts.iter().map(|&(x, y)| at(x, y)).collect();
+        if let (Some(&first), Some(&last)) = (points.first(), points.last()) {
+            if first != last { cap(first); cap(last); }
+        }
+        p.add(egui::Shape::line(points, stroke));
     };
     let fill = |pts: &[(f32, f32)]| {
         p.add(egui::Shape::convex_polygon(pts.iter().map(|&(x, y)| at(x, y)).collect(), color, Stroke::NONE));
@@ -71,12 +81,15 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
             line((0.66, 0.66), (0.88, 0.88));
         }
         Icon::Queue => {
-            for y in [0.22, 0.44] {
-                line((0.12, y), (0.88, y));
-            }
-            line((0.12, 0.66), (0.5, 0.66));
-            line((0.12, 0.86), (0.5, 0.86));
-            fill(&[(0.64, 0.6), (0.64, 0.92), (0.92, 0.76)]);
+            line((0.12, 0.26), (0.88, 0.26));
+            line((0.12, 0.5), (0.88, 0.5));
+            line((0.12, 0.74), (0.5, 0.74));
+            fill(&[(0.64, 0.6), (0.64, 0.9), (0.9, 0.75)]);
+        }
+        Icon::Sidebar => {
+            // A window with a panel down its left side: fold or open the sidebar.
+            p.rect_stroke(Rect::from_min_max(at(0.12, 0.18), at(0.88, 0.82)), r.width() * 0.12, stroke, egui::StrokeKind::Middle);
+            line((0.4, 0.2), (0.4, 0.8));
         }
         Icon::Library => {
             line((0.16, 0.14), (0.16, 0.86));
@@ -93,9 +106,9 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         }
         Icon::Lyrics => {
             // A speech bubble with text lines.
-            poly(&[(0.14, 0.18), (0.86, 0.18), (0.86, 0.68), (0.46, 0.68), (0.26, 0.86), (0.28, 0.68), (0.14, 0.68), (0.14, 0.18)]);
-            line((0.3, 0.36), (0.7, 0.36));
-            line((0.3, 0.51), (0.58, 0.51));
+            poly(&[(0.14, 0.14), (0.86, 0.14), (0.86, 0.7), (0.46, 0.7), (0.26, 0.88), (0.28, 0.7), (0.14, 0.7), (0.14, 0.14)]);
+            line((0.32, 0.34), (0.68, 0.34));
+            line((0.32, 0.5), (0.54, 0.5));
         }
         Icon::Audio => {
             for (x, y) in [(0.22, 0.34), (0.5, 0.66), (0.78, 0.42)] {
@@ -123,8 +136,8 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Check => poly(&[(0.18, 0.52), (0.4, 0.74), (0.82, 0.28)]),
         Icon::Play => fill(&[(0.26, 0.14), (0.26, 0.86), (0.86, 0.5)]),
         Icon::Pause => {
-            p.rect_filled(Rect::from_min_max(at(0.24, 0.16), at(0.42, 0.84)), r.width() * 0.05, color);
-            p.rect_filled(Rect::from_min_max(at(0.58, 0.16), at(0.76, 0.84)), r.width() * 0.05, color);
+            p.rect_filled(Rect::from_min_max(at(0.27, 0.18), at(0.41, 0.82)), r.width() * 0.05, color);
+            p.rect_filled(Rect::from_min_max(at(0.59, 0.18), at(0.73, 0.82)), r.width() * 0.05, color);
         }
         Icon::Previous => {
             fill(&[(0.84, 0.16), (0.84, 0.84), (0.3, 0.5)]);
@@ -186,7 +199,8 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     let (r, response) = ui.allocate_exact_size(Vec2::splat(hit), egui::Sense::click());
     let enabled = ui.is_enabled() && response.enabled();
     // Selected toggles get a solid fill as well as the accent tint, so "on" never relies on colour alone.
-    crate::buttons::surface(ui, r, &response, selected, radius::M);
+    // Round, like the transport buttons beside them.
+    crate::buttons::surface(ui, r, &response, selected, hit * 0.5);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("icon-hover"), enabled && (response.hovered() || response.has_focus()), ui.style().animation_time);
     let tint = if !enabled {
         color::TEXT_DISABLED
@@ -195,11 +209,7 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     } else {
         lerp(color::TEXT_2, color::TEXT, hover)
     };
-    let down = if response.is_pointer_button_down_on() { 0.5 } else { 0. };
-    paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size - down)), icon, tint);
-    if selected && enabled {
-        ui.painter().circle_filled(Pos2::new(r.center().x, r.bottom() - 4.), 2., tint);
-    }
+    paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size)), icon, tint);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
     response.on_hover_text(label)
