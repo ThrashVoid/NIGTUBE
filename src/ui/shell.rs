@@ -1,4 +1,4 @@
-//! App chrome: window layout, toolbar, now-playing rail and the dock (navigation and player in one bar).
+//! App chrome: window layout, the floating sidebar (navigation with the player at its foot), toolbar and now-playing rail.
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -23,15 +23,12 @@ pub struct Shell {
     pub top: Rect,
 }
 
-/// Height kept clear at the bottom of the full-screen player for its floating bar.
-pub const PLAYER_ZONE: f32 = size::PLAYER + 2. * FLOAT_GAP;
-
-/// Space kept clear at the bottom of the window by toasts and the queue: the full-screen bar,
-/// or just the window margin in the library (where the player lives in the sidebar).
-pub fn bottom_zone(full_player: bool) -> f32 { if full_player { PLAYER_ZONE } else { FLOAT_GAP } }
-
-/// Space between the window edge and the floating sidebar, rail and bar.
+/// Space between the window edge and the floating sidebar, toolbar and rail.
 pub const FLOAT_GAP: f32 = 12.;
+
+/// Space kept clear at the bottom of the window by toasts and the queue. The player lives in the
+/// sidebar everywhere, full screen included, so this is just the window margin.
+pub fn bottom_zone() -> f32 { FLOAT_GAP }
 
 /// Sidebar width folded to its icon strip, and open with labels.
 pub const SIDEBAR_FOLDED: f32 = 72.;
@@ -60,11 +57,6 @@ pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
     Shell { sidebar, main, rail, toolbar, top }
 }
 
-/// The floating player bar along the bottom of the full-screen player.
-pub fn full_bar(screen: Rect) -> Rect {
-    Rect::from_min_max(Pos2::new(screen.left() + FLOAT_GAP, screen.bottom() - FLOAT_GAP - size::PLAYER), Pos2::new(screen.right() - FLOAT_GAP, screen.bottom() - FLOAT_GAP))
-}
-
 /// Sidebar destinations, in order: id, label.
 pub const SIDEBAR_ITEMS: [(&str, &str); 6] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects")];
 
@@ -73,50 +65,20 @@ const SIDE_ROW: f32 = 40.;
 const SIDE_PLAYER_OPEN: f32 = 200.;
 const SIDE_PLAYER_FOLDED: f32 = 108.;
 
-/// Destinations at the start of the full-screen player bar, in order: id, label.
-pub const DOCK_ITEMS: [(&str, &str); 5] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("audio", "Audio")];
+/// The open player is laid out on a grid of five equal columns, so its controls line up and
+/// mirror each other: the cover and the expand button take the outer columns of the song row,
+/// shuffle and repeat (and lyrics and queue below them) the outer columns of the controls.
+pub const SIDE_COLUMNS: usize = 5;
 
-/// Width of one labelled dock button, and of one icon-only button in narrow windows.
-pub const DOCK_ITEM: f32 = 72.;
-pub const DOCK_ITEM_COMPACT: f32 = 44.;
-
-/// Below this window width the dock's destinations drop their labels to give the player room.
-pub const DOCK_LABELS_FROM: f32 = 1360.;
-
-/// The dock's columns, left to right: destinations, song, transport (centred in the space
-/// between the song and the actions), and player actions.
-/// In a dock narrower than this the volume slider is left out (the volume number stays, and
-/// can be dragged or typed into), and the room goes to the song title.
-pub const DOCK_SLIDER_FROM: f32 = 1100.;
-
-/// Narrowest the transport column gets: the five transport buttons, and a usable seek bar.
-const TRANSPORT_MIN: f32 = 300.;
-
-/// The actions column without the volume slider: volume number and icon, and three buttons.
-const ACTIONS_MIN: f32 = 200.;
-
-/// Width the volume slider gets in an actions column of `width`, or `None` if it doesn't fit.
-pub fn volume_slider_width(width: f32) -> Option<f32> {
-    let room = width - (40. + 20. + space::S + size::HIT * 3. + space::XS * 7.);
-    (room >= 56.).then(|| room.min(110.))
+/// `row` split into the player's five equal columns, left to right.
+pub fn side_columns(row: Rect) -> [Rect; SIDE_COLUMNS] {
+    let w = row.width() / SIDE_COLUMNS as f32;
+    std::array::from_fn(|i| Rect::from_min_size(Pos2::new(row.left() + w * i as f32, row.top()), Vec2::new(w, row.height())))
 }
 
-pub fn player_layout(bounds: Rect) -> [Rect; 4] {
-    let w = bounds.width();
-    let item = if w >= DOCK_LABELS_FROM { DOCK_ITEM } else { DOCK_ITEM_COMPACT };
-    let nav = Rect::from_min_size(bounds.min, Vec2::new(DOCK_ITEMS.len() as f32 * item, bounds.height()));
-    let song_left = nav.right() + space::L + 1. + space::L;
-    let right_width = if w >= DOCK_SLIDER_FROM { (w * 0.24).clamp(264., 330.) } else { ACTIONS_MIN };
-    let right = Rect::from_min_max(Pos2::new(bounds.right() - right_width, bounds.top()), bounds.max);
-    // The song column takes its share, but never squeezes the transport below its minimum;
-    // in a compact dock it takes whatever the transport doesn't need, so the title stays legible.
-    let room = right.left() - song_left - 2. * space::L;
-    let transport_ideal = if w >= DOCK_SLIDER_FROM { 360. } else { TRANSPORT_MIN };
-    let song_w = (w * 0.16).max(room - transport_ideal).clamp(120., 260.).min(room - TRANSPORT_MIN);
-    let song = Rect::from_min_size(Pos2::new(song_left, bounds.top()), Vec2::new(song_w, bounds.height()));
-    let gap = Rect::from_min_max(Pos2::new(song.right() + space::L, bounds.top()), Pos2::new(right.left() - space::L, bounds.bottom()));
-    let middle = Rect::from_center_size(gap.center(), Vec2::new(gap.width().min(620.), bounds.height()));
-    [nav, song, middle, right]
+/// A child Ui of `side` × `side` centred on `centre`, for placing one control on the grid.
+fn centred(ui: &mut egui::Ui, salt: impl std::hash::Hash, centre: Pos2, side: f32) -> egui::Ui {
+    ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(Rect::from_center_size(centre, Vec2::splat(side))).layout(Layout::left_to_right(Align::Center)))
 }
 
 impl Nigtube {
@@ -216,38 +178,6 @@ impl Nigtube {
         }
     }
 
-    fn dock_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, item: Vec2) {
-        let selected = !self.full_player && self.page == id;
-        let (r, response) = ui.allocate_exact_size(item, egui::Sense::click());
-        buttons::surface(ui, r, &response, selected, radius::XL);
-        let name = if id == "audio" { "Audio & effects" } else { label };
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, name));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
-        let hover = ui.ctx().animate_bool_with_time(response.id.with("dock-hover"), response.hovered(), ui.style().animation_time);
-        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
-        let labelled = r.width() >= DOCK_ITEM - 0.5;
-        let icon_at = if labelled { Pos2::new(r.center().x, r.top() + 19.) } else { r.center() };
-        icons::paint(ui.painter(), Rect::from_center_size(icon_at, Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
-        let response = if labelled { response } else { response.on_hover_text(name) };
-        if labelled {
-            ui.painter().text(Pos2::new(r.center().x, r.bottom() - 15.), egui::Align2::CENTER_CENTER, label, font(if selected { Type::Label } else { Type::Caption }), fg);
-        }
-        if selected {
-            // A short bar under the label marks the current page as well as the colour change.
-            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - 4.), Vec2::new(16., 3.)), 1.5, theme::accent(ui.ctx()));
-        }
-        if id == "downloads" {
-            let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
-            if active > 0 {
-                let badge = Rect::from_center_size(Pos2::new(icon_at.x + 14., icon_at.y - 8.), Vec2::new(20., 16.));
-                ui.painter().rect_filled(badge, 8., theme::accent(ui.ctx()));
-                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
-            }
-        }
-        if response.clicked() { self.go_to(ui.ctx(), id); }
-    }
-
     /// The floating sidebar: brand, destinations, the Glass switch, and the player at its foot.
     /// Folded, it is an icon strip in the same order, each icon named in a tooltip and to
     /// screen readers. `open` eases from 0 (folded) to 1 (open); labels appear past 0.6.
@@ -313,7 +243,7 @@ impl Nigtube {
     }
 
     fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, width: f32, labels: bool, fade: f32) {
-        let selected = if id == "audio" { self.audio_settings } else { id != "lyrics" && self.page == id };
+        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player && self.full_lyrics, _ => !self.full_player && self.page == id };
         let (r, response) = ui.allocate_exact_size(Vec2::new(width, SIDE_ROW), egui::Sense::click());
         buttons::surface(ui, r, &response, selected, radius::L);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
@@ -343,100 +273,118 @@ impl Nigtube {
         if response.clicked() { self.go_to(ui.ctx(), id); }
     }
 
-    /// The player at the sidebar's foot. Open: song, seek bar, transport, then volume, lyrics
-    /// and queue. Folded: the cover (opens the full-screen player) and play / pause.
+    /// The player at the sidebar's foot, in full screen as well as in the library. Open: song,
+    /// seek bar, transport, then lyrics, volume and queue, all on a grid of five equal columns
+    /// (see `side_columns`) so each row is centred and mirrors itself. Folded: the cover (opens
+    /// or leaves the full-screen player) and play / pause.
     fn side_player(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
         let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone());
         let has_track = self.snapshot.current.is_some();
         let has_queue = has_track || !self.queue.tracks.is_empty();
+        let full = self.full_player;
+        let (expand_icon, expand_label) = if full { (Icon::Collapse, "Back to library (Esc)") } else { (Icon::Expand, "Open full-screen player") };
         let cover_side = 48.;
         let (row, _) = ui.allocate_exact_size(Vec2::new(width, if labels { 52. } else { cover_side }), egui::Sense::hover());
-        let cover = if labels { Rect::from_min_size(Pos2::new(row.left(), row.center().y - cover_side * 0.5), Vec2::splat(cover_side)) } else { Rect::from_center_size(row.center(), Vec2::splat(cover_side)) };
+        let cols = side_columns(row);
+        let cover = Rect::from_center_size(if labels { cols[0].center() } else { row.center() }, Vec2::splat(cover_side));
         if let Some(track) = &track {
             ui.painter().rect_filled(cover, radius::M, color::SKELETON);
             Self::cover(track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
             ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
             let response = ui.interact(cover, egui::Id::new("side-cover"), egui::Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open full-screen player"));
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open full-screen player");
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, expand_label));
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(expand_label);
             let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
             if hover > 0.01 {
                 ui.painter().rect_filled(cover, radius::M, Color32::from_black_alpha((120. * hover) as u8));
-                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), Icon::Expand, Color32::WHITE.gamma_multiply(hover));
+                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), expand_icon, Color32::WHITE.gamma_multiply(hover));
             }
             buttons::focus_ring(ui, &response, cover, radius::M);
-            if response.clicked() { self.open_full_player(ctx); }
+            if response.clicked() { if full { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
         } else {
             ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
             icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
         }
-        if labels {
-            let text_x = cover.right() + space::M;
-            let max_w = row.right() - text_x - size::HIT - space::XS;
-            let (title, sub) = match &track {
-                Some(t) => (lyrics::clean(t).0, if self.snapshot.preparing { if has_track { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(t) }),
-                None => ("Nothing playing".to_string(), "Pick a song to start".to_string()),
-            };
-            theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
-            theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
-            let mut end = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(row.right() - size::HIT, row.top()), row.max)).layout(Layout::right_to_left(Align::Center)));
-            if end.add_enabled_ui(track.is_some(), |ui| icons::button(ui, Icon::Expand, "Full-screen player")).inner.clicked() { self.open_full_player(ctx); }
-            // Seek bar with elapsed and total time.
-            ui.add_space(space::S);
-            let (seek_row, _) = ui.allocate_exact_size(Vec2::new(width, 24.), egui::Sense::hover());
-            let time_w = 34.;
-            let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
-            ui.painter().text(Pos2::new(seek_row.left(), seek_row.center().y), egui::Align2::LEFT_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
-            ui.painter().text(Pos2::new(seek_row.right(), seek_row.center().y), egui::Align2::RIGHT_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
-            let seek = Rect::from_min_max(Pos2::new(seek_row.left() + time_w + space::XS, seek_row.top()), Pos2::new(seek_row.right() - time_w - space::XS, seek_row.bottom()));
-            let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
-            let mut pos = if has_track { self.snapshot.position as f32 } else { 0. };
-            let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("side-seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
-            if seek_resp.changed() {
-                #[cfg(feature = "desktop")] native::seek(pos as f64);
-            }
-            // Transport
-            ui.add_space(space::XS);
-            let (t_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
-            let cluster_w = 2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::XS;
-            let mut controls = ui.new_child(egui::UiBuilder::new().id_salt("side-transport").max_rect(Rect::from_center_size(t_row.center(), Vec2::new(cluster_w, t_row.height()))).layout(Layout::left_to_right(Align::Center)));
-            controls.spacing_mut().item_spacing.x = space::XS;
-            self.transport_controls(&mut controls, has_queue);
-            // Volume, lyrics and queue
-            ui.add_space(space::XS);
-            let (v_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
-            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("side-actions").max_rect(v_row).layout(Layout::right_to_left(Align::Center)));
-            actions.spacing_mut().item_spacing.x = space::XS;
-            if actions.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
-            if actions.add_enabled_ui(has_track, |ui| icons::toggle(ui, Icon::Lyrics, "Full-screen lyrics", false)).inner.clicked() { self.open_lyrics(ctx); }
-            let mut percent = crate::audio::volume_percent(self.snapshot.volume);
-            let number = actions.scope(|ui| {
-                let v = ui.visuals_mut();
-                v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
-                v.widgets.inactive.fg_stroke.color = color::TEXT_2;
-                v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                ui.style_mut().override_font_id = Some(font(Type::Caption));
-                ui.add_sized([38., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
-            }).inner;
-            let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
-            let mut volume = percent as f32;
-            let slider_w = (actions.available_width() - 20. - space::S).max(40.);
-            let slider_changed = buttons::bar_slider(&mut actions, egui::Id::new("side-volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume)).changed();
-            if slider_changed { percent = volume.round() as _; }
-            if number_changed || slider_changed {
-                let volume = crate::audio::volume_from_percent(percent.round());
-                self.snapshot.volume = volume;
-                #[cfg(feature = "desktop")] native::volume(volume);
-            }
-            let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
-            let (vr, _) = actions.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
-            icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
-        } else {
+        if !labels {
             ui.add_space(space::S);
             let (p_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
-            let mut centre = ui.new_child(egui::UiBuilder::new().id_salt("side-play").max_rect(Rect::from_center_size(p_row.center(), Vec2::splat(size::PLAY + 4.))).layout(Layout::left_to_right(Align::Center)));
+            let mut centre = centred(ui, "side-play", p_row.center(), size::PLAY + 4.);
             if transport(&mut centre, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+            return;
+        }
+        // Song: the cover in the first column, the expand (or back) button in the last, and the
+        // title between them.
+        let text_x = cover.right() + space::M;
+        let max_w = cols[4].center().x - size::HIT * 0.5 - space::XS - text_x;
+        let (title, sub) = match &track {
+            Some(t) => (lyrics::clean(t).0, if self.snapshot.preparing { if has_track { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(t) }),
+            None => ("Nothing playing".to_string(), "Pick a song to start".to_string()),
+        };
+        theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
+        theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
+        let mut end = centred(ui, "side-expand", cols[4].center(), size::HIT);
+        if end.add_enabled_ui(full || track.is_some(), |ui| icons::button(ui, expand_icon, expand_label)).inner.clicked() {
+            if full { self.close_full_player(ctx); } else { self.open_full_player(ctx); }
+        }
+        // Seek bar, with elapsed and total time the same width on each side.
+        ui.add_space(space::S);
+        let (seek_row, _) = ui.allocate_exact_size(Vec2::new(width, 24.), egui::Sense::hover());
+        let time_w = 34.;
+        let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
+        ui.painter().text(Pos2::new(seek_row.left(), seek_row.center().y), egui::Align2::LEFT_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
+        ui.painter().text(Pos2::new(seek_row.right(), seek_row.center().y), egui::Align2::RIGHT_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
+        let seek = Rect::from_min_max(Pos2::new(seek_row.left() + time_w + space::XS, seek_row.top()), Pos2::new(seek_row.right() - time_w - space::XS, seek_row.bottom()));
+        let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
+        let mut pos = if has_track { self.snapshot.position as f32 } else { 0. };
+        let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("side-seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
+        if seek_resp.changed() {
+            #[cfg(feature = "desktop")] native::seek(pos as f64);
+        }
+        // Transport: one control centred in each column.
+        ui.add_space(space::XS);
+        let (t_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
+        self.transport_controls(ui, side_columns(t_row), has_queue);
+        // Lyrics and queue under shuffle and repeat, with the volume centred between them.
+        ui.add_space(space::XS);
+        let (v_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
+        let cols = side_columns(v_row);
+        let lyrics_on = full && self.full_lyrics;
+        let mut lyrics_ui = centred(ui, "side-lyrics", cols[0].center(), size::HIT);
+        if lyrics_ui.add_enabled_ui(has_track || full, |ui| icons::toggle(ui, Icon::Lyrics, if lyrics_on { "Show album artwork" } else { "Full-screen lyrics" }, lyrics_on)).inner.clicked() {
+            if lyrics_on { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
+        }
+        let mut queue_ui = centred(ui, "side-queue", cols[4].center(), size::HIT);
+        if queue_ui.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
+        let middle = Rect::from_min_max(cols[1].left_top(), cols[3].right_bottom());
+        let mut volume_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-volume").max_rect(middle).layout(Layout::left_to_right(Align::Center)));
+        volume_ui.spacing_mut().item_spacing.x = space::XS;
+        let mut percent = crate::audio::volume_percent(self.snapshot.volume);
+        let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
+        let (vr, _) = volume_ui.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
+        icons::paint(volume_ui.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
+        let number_w = 38.;
+        let slider_w = (middle.width() - 20. - number_w - 2. * space::XS).max(40.);
+        let mut volume = percent as f32;
+        let slider_changed = buttons::bar_slider(&mut volume_ui, egui::Id::new("side-volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume)).changed();
+        if slider_changed { percent = volume.round() as _; }
+        // The number gets its own box on the row's centre line, so it sits level with the slider.
+        let number_box = Rect::from_center_size(Pos2::new(middle.right() - number_w * 0.5, middle.center().y), Vec2::new(number_w, size::HIT));
+        let mut number_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-volume-number").max_rect(number_box).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
+        let number = number_ui.scope(|ui| {
+            ui.visuals_mut().override_text_color = Some(color::TEXT_2);
+            let v = ui.visuals_mut();
+            v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+            v.widgets.inactive.fg_stroke.color = color::TEXT_2;
+            v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+            ui.style_mut().override_font_id = Some(font(Type::Caption));
+            ui.add(egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
+        }).inner;
+        let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
+        if number_changed || slider_changed {
+            let volume = crate::audio::volume_from_percent(percent.round());
+            self.snapshot.volume = volume;
+            #[cfg(feature = "desktop")] native::volume(volume);
         }
     }
 
@@ -447,16 +395,22 @@ impl Nigtube {
         } else if let Some(t) = self.featured() { self.play_selection(t); }
     }
 
-    /// Shuffle, previous, play / pause, next and repeat, in the current layout.
-    fn transport_controls(&mut self, controls: &mut egui::Ui, has_queue: bool) {
-        if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
+    /// Shuffle, previous, play / pause, next and repeat, each centred in its own column, so the
+    /// gaps between their centres are equal and the row mirrors around play.
+    fn transport_controls(&mut self, ui: &mut egui::Ui, cols: [Rect; SIDE_COLUMNS], has_queue: bool) {
+        let mut shuffle = centred(ui, "side-shuffle", cols[0].center(), size::HIT);
+        if shuffle.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
             self.queue.toggle_shuffle();
             #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
         }
-        if transport(controls, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
-        if transport(controls, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
-        if transport(controls, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
-        if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
+        let mut previous = centred(ui, "side-previous", cols[1].center(), size::HIT_L);
+        if transport(&mut previous, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
+        let mut play = centred(ui, "side-play-pause", cols[2].center(), size::PLAY);
+        if transport(&mut play, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        let mut next = centred(ui, "side-next", cols[3].center(), size::HIT_L);
+        if transport(&mut next, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
+        let mut repeat = centred(ui, "side-repeat", cols[4].center(), size::HIT);
+        if repeat.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
             self.queue.repeat = self.queue.repeat.next();
             #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
         }
@@ -515,11 +469,11 @@ impl Nigtube {
         }
     }
 
-    /// Opens a destination from the dock.
+    /// Opens a destination from the sidebar.
     pub(crate) fn go_to(&mut self, ctx: &egui::Context, id: &str) {
         if id == "audio" { self.open_audio(); return; }
-        if self.full_player { self.close_full_player(ctx); }
         if id == "lyrics" { self.open_lyrics(ctx); return; }
+        if self.full_player { self.close_full_player(ctx); }
         self.page = id.into();
         if id == "home" {
             self.playlists = false;
@@ -615,103 +569,6 @@ impl Nigtube {
         });
     }
 
-    pub(crate) fn player(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "player", rect, super::margins::PLAYER, |ui| {
-            let bounds = ui.available_rect_before_wrap();
-            let [nav, left, middle, right] = player_layout(bounds);
-            // Destinations
-            let item = Vec2::new(nav.width() / DOCK_ITEMS.len() as f32, 56.);
-            let mut nav_ui = ui.new_child(egui::UiBuilder::new().id_salt("dock-nav").max_rect(nav).layout(Layout::left_to_right(Align::Center)));
-            nav_ui.spacing_mut().item_spacing.x = 0.;
-            for (id, label) in DOCK_ITEMS {
-                self.dock_item(&mut nav_ui, id, label, item);
-            }
-            // Song
-            let cover = Rect::from_min_size(Pos2::new(left.left(), left.center().y - 28.), Vec2::splat(56.));
-            let text_x = cover.right() + space::M;
-            let max_w = left.right() - text_x - space::S;
-            if let Some(track) = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()) {
-                ui.painter().rect_filled(cover, radius::M, color::SKELETON);
-                Self::cover(&track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
-                ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
-                let response = ui.interact(cover, egui::Id::new("player-cover"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(if self.full_player { "Return to library" } else { "Open full-screen player" });
-                let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
-                if hover > 0.01 {
-                    ui.painter().rect_filled(cover, radius::M, Color32::from_black_alpha((120. * hover) as u8));
-                    icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), if self.full_player { Icon::Collapse } else { Icon::Expand }, Color32::WHITE.gamma_multiply(hover));
-                }
-                if response.clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
-                let (title, _) = lyrics::clean(&track);
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
-                let sub = if self.snapshot.preparing { if self.snapshot.current.is_some() { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(&track) };
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
-            } else {
-                ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
-                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y - 1.), egui::Align2::LEFT_BOTTOM, "Nothing playing", font(Type::BodyStrong), color::TEXT, max_w);
-                theme::paint_line(ui.painter(), Pos2::new(text_x, left.center().y + 3.), egui::Align2::LEFT_TOP, "Pick a song to get started", font(Type::Label), color::TEXT_2, max_w);
-            }
-            // Transport
-            let cluster_w = 2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::M;
-            let cluster = Rect::from_center_size(Pos2::new(middle.center().x, middle.top() + 22.), Vec2::new(cluster_w, size::PLAY + 4.));
-            // With nothing playing, controls that act on a song or a queue are shown disabled.
-            let has_track = self.snapshot.current.is_some();
-            let has_queue = has_track || !self.queue.tracks.is_empty();
-            let mut controls = ui.new_child(egui::UiBuilder::new().id_salt("transport").max_rect(cluster).layout(Layout::left_to_right(Align::Center)));
-            controls.spacing_mut().item_spacing.x = space::M;
-            self.transport_controls(&mut controls, has_queue);
-            let seek_y = middle.bottom() - 9.;
-            let time_w = 40.;
-            let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
-            ui.painter().text(Pos2::new(middle.left() + time_w, seek_y), egui::Align2::RIGHT_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
-            ui.painter().text(Pos2::new(middle.right() - time_w, seek_y), egui::Align2::LEFT_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
-            let seek = Rect::from_min_max(Pos2::new(middle.left() + time_w + space::S, seek_y - 9.), Pos2::new(middle.right() - time_w - space::S, seek_y + 9.));
-            let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
-            let mut pos = self.snapshot.position as f32;
-            if !has_track { pos = 0.; }
-            let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
-            if seek_resp.changed() {
-                #[cfg(feature = "desktop")] native::seek(pos as f64);
-            }
-            // Actions
-            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("player-actions").max_rect(right).layout(Layout::right_to_left(Align::Center)));
-            actions.spacing_mut().item_spacing.x = space::XS;
-            if actions.add_enabled_ui(self.full_player || has_track || self.snapshot.pending.is_some(), |ui| icons::button(ui, if self.full_player { Icon::Collapse } else { Icon::Expand }, if self.full_player { "Return to library" } else { "Full-screen player" })).inner.clicked() {
-                if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); }
-            }
-            let mut percent = crate::audio::volume_percent(self.snapshot.volume);
-            let number = actions.scope(|ui| {
-                let v = ui.visuals_mut();
-                v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-                v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
-                v.widgets.inactive.fg_stroke.color = color::TEXT_2;
-                v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                ui.style_mut().override_font_id = Some(font(Type::Caption));
-                ui.add_sized([40., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
-            }).inner;
-            let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
-            let mut volume = percent as f32;
-            let slider_changed = volume_slider_width(right.width()).is_some_and(|slider_w| {
-                let slider = buttons::bar_slider(&mut actions, egui::Id::new("volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume));
-                slider.changed()
-            });
-            if slider_changed { percent = volume.round() as _; }
-            if number_changed || slider_changed {
-                let volume = crate::audio::volume_from_percent(percent.round());
-                self.snapshot.volume = volume;
-                #[cfg(feature = "desktop")] native::volume(volume);
-            }
-            let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
-            let (vr, _) = actions.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
-            icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
-            actions.add_space(space::S);
-            if actions.add_enabled_ui(has_track || self.full_player, |ui| icons::toggle(ui, Icon::Lyrics, if self.full_lyrics && self.full_player { "Show album artwork" } else { "Full-screen lyrics" }, self.full_player && self.full_lyrics)).inner.clicked() {
-                if self.full_player && self.full_lyrics { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
-            }
-            if actions.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
-        });
-    }
-
     pub(crate) fn featured_art(&mut self, ui: &mut egui::Ui, track: &Track, side: f32, rounding: f32) -> egui::Response {
         #[cfg(all(windows, feature = "desktop"))]
         let online = embedded::active();
@@ -802,26 +659,6 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
 mod tests {
     use super::*;
     #[test]
-    fn dock_columns_do_not_overlap_and_keep_room_for_the_transport() {
-        // 1040 is the smallest window; the full-screen bar's content is inset by the float gap and its margins.
-        for window in [1040., 1081., 1163., 1165., 1400., 1460., 1860., 2500.] {
-            let dock = full_bar(Rect::from_min_size(Pos2::ZERO, Vec2::new(window, 900.)));
-            let bounds = dock.shrink2(Vec2::new(super::super::margins::PLAYER.left as f32, super::super::margins::PLAYER.top as f32));
-            let width = bounds.width();
-            let [nav, song, transport, actions] = player_layout(bounds);
-            assert!(nav.right() + 15. <= song.left());
-            assert!(song.right() + 15. <= transport.left());
-            assert!(transport.right() + 15. <= actions.left());
-            assert!(actions.width() >= ACTIONS_MIN);
-            assert!(transport.width() >= TRANSPORT_MIN, "transport too narrow at {window}: {}", transport.width());
-            // Cover (56) and gaps leave at least 110 px for the title: room for "Golden Hours" (about 93 px).
-            assert!(song.width() - 56. - space::M - space::S >= 110., "song title too narrow at {window}: {}", song.width());
-            assert_eq!(volume_slider_width(actions.width()).is_some(), width >= DOCK_SLIDER_FROM, "volume slider at {window}");
-            assert!(nav.width() / DOCK_ITEMS.len() as f32 >= size::HIT_L, "dock buttons keep a comfortable hit size");
-            assert!(bounds.contains_rect(nav) && bounds.contains_rect(song) && bounds.contains_rect(actions));
-        }
-    }
-    #[test]
     fn shell_regions_do_not_overlap_with_the_sidebar_open_or_folded() {
         for (w, h, rail) in [(1040., 700., false), (1160., 760., true), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
             for open in [0., 0.5, 1.] {
@@ -849,9 +686,24 @@ mod tests {
         // The open player's rows: song, seek, transport and volume, with their gaps.
         assert!(52. + space::S + 24. + space::XS + size::PLAY + 4. + space::XS + size::HIT + 4. * 2. <= SIDE_PLAYER_OPEN);
         assert!(48. + space::S + size::PLAY + 4. + 2. <= SIDE_PLAYER_FOLDED);
-        // The transport row fits the open sidebar's inner width.
-        assert!(2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::XS <= SIDEBAR_OPEN - 24.);
+        // Each of the open player's five columns holds its largest control (play) with room to spare.
+        assert!((SIDEBAR_OPEN - 24.) / SIDE_COLUMNS as f32 >= size::PLAY + space::XS);
         // Folded, each destination is still a comfortable target.
         assert!(SIDEBAR_FOLDED - 24. >= size::HIT_L);
+    }
+    #[test]
+    fn player_columns_are_equal_and_mirror_around_the_centre() {
+        let row = Rect::from_min_size(Pos2::new(24., 600.), Vec2::new(SIDEBAR_OPEN - 24., 48.));
+        let cols = side_columns(row);
+        assert!((cols[0].left() - row.left()).abs() < 0.01 && (cols[4].right() - row.right()).abs() < 0.01, "the columns span the row");
+        for pair in cols.windows(2) {
+            assert!((pair[0].right() - pair[1].left()).abs() < 0.01, "columns touch");
+            assert!((pair[0].width() - pair[1].width()).abs() < 0.01, "columns are equal");
+        }
+        for i in 0..SIDE_COLUMNS {
+            let mirrored = cols[SIDE_COLUMNS - 1 - i].center().x;
+            assert!((cols[i].center().x - row.center().x + mirrored - row.center().x).abs() < 0.01, "column {i} mirrors its partner");
+        }
+        assert!((cols[2].center().x - row.center().x).abs() < 0.01, "play sits on the centre line");
     }
 }

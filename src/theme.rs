@@ -50,7 +50,6 @@ pub mod size {
     pub const ROW: f32 = 56.;
     pub const ROW_COVER: f32 = 40.;
     pub const TOOLBAR: f32 = 56.;
-    pub const PLAYER: f32 = 88.;
     pub const PLAY: f32 = 44.;
     pub const CARD_MIN: f32 = 164.;
 }

@@ -1,9 +1,10 @@
-//! Full-screen Now Playing: artwork (and the embedded official player area) or lyrics, with
-//! song context and the queue alongside.
+//! Full-screen Now Playing: artwork (and the embedded official player area) or lyrics, beside
+//! the floating sidebar, which carries navigation and the player here too.
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
+use super::shell::{Shell, FLOAT_GAP};
 use crate::{lyrics, presentation, Nigtube};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
@@ -51,17 +52,16 @@ impl Nigtube {
         });
     }
 
-    pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
-        let top = full_top(screen);
+    pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32) {
+        let top = layout.top;
         // The Up next card is laid out below, so its glass pane uses last frame's rect.
         let card = self.full_card.take().map(|r| (r, radius::XL)).unwrap_or((Rect::NOTHING, 0.));
-        self.background(ctx, screen, &[(top, radius::XXL), (player, radius::XXL), card]);
+        self.background(ctx, screen, &[(layout.sidebar, radius::XXL), (top, radius::XXL), card]);
+        // The sidebar comes first, so Tab moves through it before the toolbar and the song.
+        self.sidebar(ctx, layout.sidebar, open);
         self.full_toolbar(ctx, top);
-        let area = Rect::from_min_max(Pos2::new(screen.left() + 56., top.bottom() + 32.), Pos2::new(screen.right() - 56., player.top() - 32.));
-        let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else {
-            self.player(ctx, player);
-            return;
-        };
+        let area = Rect::from_min_max(Pos2::new(top.left() + 40., top.bottom() + 32.), Pos2::new(top.right() - 40., screen.bottom() - FLOAT_GAP - 32.));
+        let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else { return; };
         // Artwork column + info column, centred together as one composition.
         let info_w = (area.width() * 0.36).clamp(320., 520.);
         let gap = (area.width() * 0.06).clamp(40., 96.);
@@ -79,7 +79,6 @@ impl Nigtube {
         Self::region(ctx, "full-song-info", info.expand2(Vec2::new(24., 24.)), super::margins::DEFAULT, |ui| {
             self.full_info(ui, &track, info.height());
         });
-        self.player(ctx, player);
     }
 
     fn full_info(&mut self, ui: &mut egui::Ui, track: &Track, height: f32) {
@@ -157,12 +156,14 @@ impl Nigtube {
         if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
     }
 
-    pub(crate) fn full_lyrics_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
-        let top = full_top(screen);
+    pub(crate) fn full_lyrics_view(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32) {
+        let top = layout.top;
         self.full_card = None;
-        self.background(ctx, screen, &[(top, radius::XXL), (player, radius::XXL)]);
+        self.background(ctx, screen, &[(layout.sidebar, radius::XXL), (top, radius::XXL)]);
+        self.sidebar(ctx, layout.sidebar, open);
         self.full_toolbar(ctx, top);
-        let area = Rect::from_min_max(screen.min + Vec2::new(56., top.bottom() + 40.), Pos2::new(screen.right() - 56., player.top() - 24.));
+        let bottom = screen.bottom() - FLOAT_GAP;
+        let area = Rect::from_min_max(Pos2::new(top.left() + 40., top.bottom() + 40.), Pos2::new(top.right() - 40., bottom - 24.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);
         let left = Rect::from_min_size(area.min, Vec2::new(left_width, area.height()));
         Self::region(ctx, "lyrics-artwork", left, super::margins::DEFAULT, |ui| {
@@ -183,17 +184,10 @@ impl Nigtube {
             ui.add_space(space::XL);
             ui.label(text("Lyrics from LRCLIB · click a line to jump to it", Type::Caption));
         });
-        // The lyric column runs the full height between the bars; lines fade out at its edges.
-        let words = Rect::from_min_max(Pos2::new(left.right() + 40., top.bottom() + 8.), Pos2::new(area.right(), player.top() - 8.));
+        // The lyric column runs from under the top bar to the window's foot; lines fade out at its edges.
+        let words = Rect::from_min_max(Pos2::new(left.right() + 40., top.bottom() + 8.), Pos2::new(area.right(), bottom - 8.));
         Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| {
             self.floating_lyrics(ui, words);
         });
-        self.player(ctx, player);
     }
-}
-
-/// The full-screen views' top bar, a glass pane matching the bottom bar's inset.
-fn full_top(screen: Rect) -> Rect {
-    let gap = super::shell::FLOAT_GAP;
-    Rect::from_min_size(screen.min + Vec2::splat(gap), Vec2::new(screen.width() - 2. * gap, size::TOOLBAR))
 }

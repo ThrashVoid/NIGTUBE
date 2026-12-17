@@ -17,7 +17,6 @@ use eframe::egui::{self, Align, Color32, Layout, Rect, Vec2};
 pub(crate) mod margins {
     use eframe::egui::Margin;
     pub const DEFAULT: Margin = Margin::same(24);
-    pub const PLAYER: Margin = Margin::symmetric(20, 8);
     pub const TOOLBAR: Margin = Margin::symmetric(10, 8);
     pub const NOW: Margin = Margin { left: 20, right: 20, top: 12, bottom: 16 };
 }

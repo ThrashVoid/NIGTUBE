@@ -885,15 +885,15 @@ impl eframe::App for Nigtube {
         // The rail hosts the embedded player area, so it stays whenever the embedded player is active.
         // With nothing playing and nothing queued it has nothing to show; its width goes to content.
         let has_session = self.snapshot.current.is_some() || self.snapshot.pending.is_some() || !self.queue.tracks.is_empty();
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) && !self.full_player { self.sidebar_open = !self.sidebar_open; }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) { self.sidebar_open = !self.sidebar_open; }
         // The sidebar's width eases between its folded and open widths (instant with Animations off).
         let open = ctx.animate_bool_with_time(egui::Id::new("sidebar-open"), self.sidebar_open, theme::MOTION * 2.5 * if self.live { 1. } else { 0. });
-        let layout = ui::shell::shell_layout(screen, (screen.width() > 1140. && has_session) || embedded_active, open);
-        let player = ui::shell::full_bar(screen);
+        // Full screen keeps the floating sidebar (navigation and player); only the rail goes.
+        let layout = ui::shell::shell_layout(screen, !self.full_player && ((screen.width() > 1140. && has_session) || embedded_active), open);
         if self.full_player && self.full_lyrics {
-            self.full_lyrics_view(ctx, screen, player);
+            self.full_lyrics_view(ctx, screen, layout, open);
         } else if self.full_player {
-            self.full_player_view(ctx, screen, player);
+            self.full_player_view(ctx, screen, layout, open);
         } else {
             self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.top, theme::radius::XXL), (layout.main, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
             // The sidebar comes first, so Tab moves through it before the toolbar and content.
@@ -1007,7 +1007,6 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
                     if frame==2{first=out.inner;}if frame==7{last=out.inner;offset=out.state.offset.y;}
                 });
                 Nigtube::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),crate::ui::margins::TOOLBAR,|ui|{ui.label("Search");});
-                Nigtube::region(ctx,"player",Rect::from_min_size(Pos2::new(20.,720.),Vec2::new(1240.,100.)),crate::ui::margins::PLAYER,|ui|{ui.label("Player");});
             });
         }
         assert!(offset>100.,"wheel did not move Home: {offset}");
