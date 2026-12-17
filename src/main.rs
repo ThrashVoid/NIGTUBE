@@ -2,6 +2,7 @@
 mod audio;
 mod brand;
 mod buttons;
+mod glass;
 mod icons;
 mod lyrics;
 mod model;
@@ -28,7 +29,7 @@ mod embedded;
 mod signin;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 /// Home warms only this many first-shelf tracks, once the final feed arrives.
 const HOME_WARM_TRACKS: usize = 4;
 #[cfg(not(target_arch = "wasm32"))]
@@ -128,6 +129,12 @@ struct Nigtube {
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
     live: bool,
+    /// Frosted-glass backdrop shader; `None` when the GPU can't run it (the solid look is used).
+    shader: Option<Arc<Mutex<glass::Glass>>>,
+    /// Appearance: glass panels on (default) or the solid, opaque look.
+    glass: bool,
+    /// The library sidebar is open (labels) or folded to an icon strip.
+    sidebar_open: bool,
     accent: [f32; 3],
     target_accent: [f32; 3],
     secondary: [f32; 3],
@@ -176,6 +183,11 @@ impl Nigtube {
         theme::install_fonts(&cc.egui_ctx);
         theme::apply_style(&cc.egui_ctx, preferences["live"].as_bool().unwrap_or(true));
         let (tx, rx) = mpsc::channel();
+        let shader = match cc.gl.as_ref().map(|gl| glass::Glass::new(gl)) {
+            Some(Ok(s)) => Some(Arc::new(Mutex::new(s))),
+            Some(Err(e)) => { eprintln!("Glass backdrop unavailable, using the solid look: {e}"); None }
+            None => None,
+        };
         #[cfg(all(windows,feature="desktop"))]
         let desktop = if std::env::args().any(|a|a=="--render-preview") {None} else {
             let tx=tx.clone();let ctx=cc.egui_ctx.clone();
@@ -227,6 +239,9 @@ impl Nigtube {
             tx,
             rx,
             live: preferences["live"].as_bool().unwrap_or(true),
+            shader,
+            glass: preferences["glass"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-solid"),
+            sidebar_open: preferences["sidebar"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-folded"),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
             secondary: palette::Palette::default().secondary,
@@ -665,24 +680,48 @@ impl Nigtube {
             ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
-    /// Paints the window's flat backdrop: opaque regions separated by 1 px hairlines.
-    /// Library: canvas for content; the rail and the dock float on it as rounded panels.
-    /// Full screen: a deep solid shade of the artwork colour with the same player bar.
-    fn background(&self, ctx: &egui::Context, screen: Rect, rail: Rect, player: Rect) {
+    /// Paints the window's backdrop and the floating panes (sidebar, rail, bar).
+    /// Glass: one shader pass draws a dark field of artwork-coloured light, and frosted,
+    /// rim-lit panes under each floating panel; egui draws text and controls on top.
+    /// Solid: a flat canvas with opaque, outlined panels (also the fallback without a GPU).
+    /// Full screen: the same, with broad ambient artwork light (glass) or a deep solid shade.
+    fn background(&self, ctx: &egui::Context, screen: Rect, panes: &[(Rect, f32)]) {
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let line = egui::Stroke::new(1_f32, theme::color::STROKE);
-        if self.full_player {
-            painter.rect_filled(screen, 0., theme::stage_from(self.accent));
-        } else {
-            painter.rect_filled(screen, 0., theme::color::CANVAS);
-            if rail.width() > 1. {
-                painter.rect_filled(rail, theme::radius::XL, theme::color::CHROME);
-                painter.rect_stroke(rail, theme::radius::XL, line, egui::StrokeKind::Inside);
+        if let (true, Some(shader)) = (self.glass, &self.shader) {
+            let shader = shader.clone();
+            let pointer = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(screen.center());
+            let mut frame = glass::Frame {
+                size: [screen.width(), screen.height()],
+                time: if self.live && self.preview_path.is_none() { self.started.elapsed().as_secs_f32() } else { 0. },
+                pointer: [pointer.x, pointer.y],
+                accent: self.accent,
+                secondary: self.secondary,
+                immersive: if self.full_player { 1. } else { 0. },
+                panes: [[0.; 4]; glass::PANES],
+                radii: [0.; glass::PANES],
+            };
+            for (i, (rect, radius)) in panes.iter().filter(|(r, _)| r.width() > 1.).take(glass::PANES).enumerate() {
+                frame.panes[i] = [rect.min.x - screen.min.x, rect.min.y - screen.min.y, rect.width(), rect.height()];
+                frame.radii[i] = *radius;
             }
+            painter.add(egui::PaintCallback {
+                rect: screen,
+                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| {
+                    shader.lock().unwrap().paint(painter.gl(), &frame);
+                })),
+            });
+            // A faint outline keeps each pane's edge clear for low vision, over any backdrop.
+            for (rect, radius) in panes.iter().filter(|(r, _)| r.width() > 1.) {
+                painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::GLASS_EDGE), egui::StrokeKind::Inside);
+            }
+            if self.live && self.preview_path.is_none() { ctx.request_repaint_after(std::time::Duration::from_millis(66)); }
+            return;
         }
-        // The dock floats as a rounded bar with a clear border on every backdrop.
-        painter.rect_filled(player, theme::radius::XXL, theme::color::CHROME);
-        painter.rect_stroke(player, theme::radius::XXL, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
+        painter.rect_filled(screen, 0., if self.full_player { theme::stage_from(self.accent) } else { theme::color::CANVAS });
+        for (rect, radius) in panes.iter().filter(|(r, _)| r.width() > 1.) {
+            painter.rect_filled(*rect, *radius, theme::color::CHROME);
+            painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
+        }
     }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
@@ -835,18 +874,22 @@ impl eframe::App for Nigtube {
         // The rail hosts the embedded player area, so it stays whenever the embedded player is active.
         // With nothing playing and nothing queued it has nothing to show; its width goes to content.
         let has_session = self.snapshot.current.is_some() || self.snapshot.pending.is_some() || !self.queue.tracks.is_empty();
-        let layout = ui::shell::shell_layout(screen, (screen.width() > 1140. && has_session) || embedded_active);
-        let player = layout.player;
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) && !self.full_player { self.sidebar_open = !self.sidebar_open; }
+        // The sidebar's width eases between its folded and open widths (instant with Animations off).
+        let open = ctx.animate_bool_with_time(egui::Id::new("sidebar-open"), self.sidebar_open, theme::MOTION * 2.5 * if self.live { 1. } else { 0. });
+        let layout = ui::shell::shell_layout(screen, (screen.width() > 1140. && has_session) || embedded_active, open);
+        let player = ui::shell::full_bar(screen);
         if self.full_player && self.full_lyrics {
             self.full_lyrics_view(ctx, screen, player);
         } else if self.full_player {
             self.full_player_view(ctx, screen, player);
         } else {
-            self.background(ctx, screen, layout.rail, player);
+            self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
+            // The sidebar comes first, so Tab moves through it before the toolbar and content.
+            self.sidebar(ctx, layout.sidebar, open);
             self.toolbar(ctx, layout.toolbar);
             self.main_panel(ctx, layout.main);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
-            self.player(ctx, player);
         }
         self.queue_panel(ctx);
         self.notice_toast(ctx);
@@ -896,9 +939,11 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live}),
+            serde_json::json!({"live":self.live,"glass":self.glass,"sidebar":self.sidebar_open}),
         );}
-        let _ = gl;
+        if let (Some(shader), Some(gl)) = (&self.shader, gl) {
+            shader.lock().unwrap().destroy(gl);
+        }
     }
 }
 fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui::Response{

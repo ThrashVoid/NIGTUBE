@@ -136,7 +136,7 @@ impl Nigtube {
         let queue = self.notice.contains("queue") || self.notice.contains("play next");
         let mut action = false;
         let mut dismiss = false;
-        let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::PLAYER_ZONE + space::M)]).show(ctx, |ui| {
+        let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::bottom_zone(self.full_player) + space::M)]).show(ctx, |ui| {
             panel_frame(ctx).inner_margin(egui::Margin { left: 14, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
                 ui.set_width(width - 22.);
                 ui.spacing_mut().item_spacing.x = space::M;
@@ -169,11 +169,11 @@ impl Nigtube {
         let (anchor, offset) = if embedded::active() && !self.full_player {
             (egui::Align2::LEFT_TOP, [(width * 0.16).clamp(212., 248.) + 24., 76.])
         } else {
-            (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)])
+            (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::bottom_zone(self.full_player) + space::S)])
         };
         #[cfg(not(all(windows, feature = "desktop")))]
-        let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)]);
-        let height = (screen.height() - crate::ui::shell::PLAYER_ZONE - 96.).clamp(260., 640.);
+        let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::bottom_zone(self.full_player) + space::S)]);
+        let height = (screen.height() - crate::ui::shell::bottom_zone(self.full_player) - 96.).clamp(260., 640.);
         egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([(width - 64.).min(400.), height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -417,7 +417,11 @@ impl Nigtube {
             None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
         };
         window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "Motion and the logo intro", &mut open);
+            dialog_title(ui, "Appearance", "Glass, motion and the logo intro", &mut open);
+            ui.add_enabled_ui(self.shader.is_some(), |ui| buttons::switch(ui, &mut self.glass, "Glass"));
+            ui.add_space(space::XS);
+            ui.add(egui::Label::new(text(if self.shader.is_some() { "See-through, frosted panels. Turn off for solid panels." } else { "Glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels." }, Type::Caption)).wrap());
+            ui.add_space(space::L);
             buttons::switch(ui, &mut self.live, "Animations");
             ui.add_space(space::XS);
             ui.add(egui::Label::new(text("Turn off to stop playing indicators, loading shimmer and transitions from moving.", Type::Caption)).wrap());

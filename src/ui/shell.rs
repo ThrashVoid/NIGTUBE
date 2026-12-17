@@ -13,37 +13,59 @@ use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 /// Window regions for the library layout.
 #[derive(Clone, Copy, Debug)]
 pub struct Shell {
+    pub sidebar: Rect,
     pub main: Rect,
     pub rail: Rect,
     pub toolbar: Rect,
-    pub player: Rect,
 }
 
-/// Height reserved at the bottom of the window for the floating dock (navigation and player in one bar).
+/// Height kept clear at the bottom of the full-screen player for its floating bar.
 pub const PLAYER_ZONE: f32 = size::PLAYER + 2. * FLOAT_GAP;
 
-/// Space between the window edge and the floating dock and rail.
+/// Space kept clear at the bottom of the window by toasts and the queue: the full-screen bar,
+/// or just the window margin in the library (where the player lives in the sidebar).
+pub fn bottom_zone(full_player: bool) -> f32 { if full_player { PLAYER_ZONE } else { FLOAT_GAP } }
+
+/// Space between the window edge and the floating sidebar, rail and bar.
 pub const FLOAT_GAP: f32 = 12.;
 
-/// Opaque regions: the toolbar runs along the top of the content column; the rail and the
-/// dock float as rounded panels, inset from the window edge, with the dock along the bottom.
-pub fn shell_layout(screen: Rect, rail: bool) -> Shell {
+/// Sidebar width folded to its icon strip, and open with labels.
+pub const SIDEBAR_FOLDED: f32 = 72.;
+pub const SIDEBAR_OPEN: f32 = 264.;
+
+/// The library layout: a floating sidebar down the left (navigation, then the player at its
+/// foot), the toolbar along the top of the content column, and the now-playing rail floating
+/// on the right. `open` runs from 0 (folded) to 1 (open) while the sidebar eases between them.
+pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
     let w = screen.width();
+    let side_w = SIDEBAR_FOLDED + (SIDEBAR_OPEN - SIDEBAR_FOLDED) * open.clamp(0., 1.);
+    let sidebar = Rect::from_min_max(screen.min + Vec2::splat(FLOAT_GAP), Pos2::new(screen.left() + FLOAT_GAP + side_w, screen.bottom() - FLOAT_GAP));
     let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
-    let top_h = screen.height() - PLAYER_ZONE;
     let rail = if rail_w > 0. {
-        Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top() + FLOAT_GAP), Pos2::new(screen.right() - FLOAT_GAP, screen.top() + top_h))
+        Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top() + FLOAT_GAP), Pos2::new(screen.right() - FLOAT_GAP, screen.bottom() - FLOAT_GAP))
     } else {
-        Rect::from_min_max(Pos2::new(screen.right(), screen.top()), Pos2::new(screen.right(), screen.top() + top_h))
+        Rect::from_min_max(Pos2::new(screen.right(), screen.top()), Pos2::new(screen.right(), screen.bottom()))
     };
     let content_right = if rail_w > 0. { rail.left() - FLOAT_GAP } else { screen.right() };
-    let toolbar = Rect::from_min_max(Pos2::new(screen.left() + 16., screen.top() + 8.), Pos2::new(content_right - 16., screen.top() + 8. + size::TOOLBAR));
-    let main = Rect::from_min_max(Pos2::new(screen.left(), toolbar.bottom()), Pos2::new(content_right, screen.top() + top_h));
-    let player = Rect::from_min_max(Pos2::new(screen.left() + FLOAT_GAP, screen.bottom() - FLOAT_GAP - size::PLAYER), Pos2::new(screen.right() - FLOAT_GAP, screen.bottom() - FLOAT_GAP));
-    Shell { main, rail, toolbar, player }
+    let toolbar = Rect::from_min_max(Pos2::new(sidebar.right() + FLOAT_GAP + 8., screen.top() + 8.), Pos2::new(content_right - 16., screen.top() + 8. + size::TOOLBAR));
+    let main = Rect::from_min_max(Pos2::new(sidebar.right(), toolbar.bottom()), Pos2::new(content_right, screen.bottom()));
+    Shell { sidebar, main, rail, toolbar }
 }
 
-/// Destinations at the start of the dock, in order: id, label.
+/// The floating player bar along the bottom of the full-screen player.
+pub fn full_bar(screen: Rect) -> Rect {
+    Rect::from_min_max(Pos2::new(screen.left() + FLOAT_GAP, screen.bottom() - FLOAT_GAP - size::PLAYER), Pos2::new(screen.right() - FLOAT_GAP, screen.bottom() - FLOAT_GAP))
+}
+
+/// Sidebar destinations, in order: id, label.
+pub const SIDEBAR_ITEMS: [(&str, &str); 6] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects")];
+
+/// Height of one sidebar row, and of the player block at its foot (open and folded).
+const SIDE_ROW: f32 = 40.;
+const SIDE_PLAYER_OPEN: f32 = 200.;
+const SIDE_PLAYER_FOLDED: f32 = 108.;
+
+/// Destinations at the start of the full-screen player bar, in order: id, label.
 pub const DOCK_ITEMS: [(&str, &str); 5] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("audio", "Audio")];
 
 /// Width of one labelled dock button, and of one icon-only button in narrow windows.
@@ -119,8 +141,6 @@ impl Nigtube {
         Self::region(ctx, "toolbar", rect, super::margins::TOOLBAR, |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
             ui.horizontal_centered(|ui| {
-                self.brand(ui);
-                ui.add_space(space::L);
                 if ui.add_enabled_ui(!self.nav_back.is_empty(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() {
                     if let Some(page) = self.nav_back.pop() {
                         self.nav_forward.push(self.page.clone());
@@ -188,17 +208,6 @@ impl Nigtube {
         }
     }
 
-    /// Logo and word mark at the start of the toolbar.
-    fn brand(&self, ui: &mut egui::Ui) {
-        let mut job = egui::text::LayoutJob::default();
-        job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT, extra_letter_spacing: 2.2, ..Default::default() });
-        let galley = ui.painter().layout_job(job);
-        let (r, _) = ui.allocate_exact_size(Vec2::new(26. + space::M + galley.size().x, size::HIT), egui::Sense::hover());
-        let logo = Rect::from_center_size(Pos2::new(r.left() + 13., r.center().y), Vec2::splat(26.));
-        egui::Image::new(&self.logo).paint_at(ui, logo);
-        ui.painter().galley(Pos2::new(logo.right() + space::M, r.center().y - galley.size().y * 0.5), galley, color::TEXT);
-    }
-
     fn dock_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, item: Vec2) {
         let selected = !self.full_player && self.page == id;
         let (r, response) = ui.allocate_exact_size(item, egui::Sense::click());
@@ -229,6 +238,220 @@ impl Nigtube {
             }
         }
         if response.clicked() { self.go_to(ui.ctx(), id); }
+    }
+
+    /// The floating sidebar: brand, destinations, the Glass switch, and the player at its foot.
+    /// Folded, it is an icon strip in the same order, each icon named in a tooltip and to
+    /// screen readers. `open` eases from 0 (folded) to 1 (open); labels appear past 0.6.
+    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect, open: f32) {
+        let labels = open > 0.6;
+        let fade = ((open - 0.6) / 0.4).clamp(0., 1.);
+        Self::region(ctx, "sidebar", rect, egui::Margin::same(12), |ui| {
+            ui.spacing_mut().item_spacing = Vec2::new(0., 2.);
+            let width = ui.available_width();
+            // Brand: the logo keeps its place as the sidebar folds, so nothing jumps.
+            let (head, _) = ui.allocate_exact_size(Vec2::new(width, 48.), egui::Sense::hover());
+            let logo = Rect::from_center_size(Pos2::new(head.left() + 24., head.center().y), Vec2::splat(30.));
+            egui::Image::new(&self.logo).paint_at(ui, logo);
+            if labels {
+                let mut job = egui::text::LayoutJob::default();
+                job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(16., theme::strong()), color: color::TEXT.gamma_multiply(fade), extra_letter_spacing: 2.2, ..Default::default() });
+                let galley = ui.painter().layout_job(job);
+                ui.painter().galley(Pos2::new(logo.right() + space::M, head.center().y - galley.size().y * 0.5), galley, color::TEXT);
+            }
+            ui.add_space(space::L);
+            if labels {
+                let (cap, _) = ui.allocate_exact_size(Vec2::new(width, 20.), egui::Sense::hover());
+                ui.painter().text(Pos2::new(cap.left() + 12., cap.center().y), egui::Align2::LEFT_CENTER, "Menu", font(Type::Overline), color::TEXT_3.gamma_multiply(fade));
+            } else {
+                let (cap, _) = ui.allocate_exact_size(Vec2::new(width, 20.), egui::Sense::hover());
+                ui.painter().line_segment([Pos2::new(cap.center().x - 12., cap.center().y), Pos2::new(cap.center().x + 12., cap.center().y)], egui::Stroke::new(1_f32, color::STROKE_STRONG));
+            }
+            ui.add_space(space::XS);
+            for (id, label) in SIDEBAR_ITEMS {
+                self.side_item(ui, id, label, width, labels, fade);
+            }
+            let player_h = if labels { SIDE_PLAYER_OPEN } else { SIDE_PLAYER_FOLDED };
+            ui.add_space((ui.available_height() - SIDE_ROW - space::M - player_h).max(space::M));
+            // Glass: the sidebar's quick switch for the see-through panels (also in Appearance).
+            let can_glass = self.shader.is_some();
+            let glass_note = if can_glass { "See-through glass panels" } else { "Glass needs OpenGL 3.3 graphics; using the solid look" };
+            ui.add_enabled_ui(can_glass, |ui| {
+                if labels {
+                    buttons::switch_row(ui, &mut self.glass, Icon::Appearance, "Glass", width).on_hover_text(glass_note);
+                } else {
+                    let (row, _) = ui.allocate_exact_size(Vec2::new(width, SIDE_ROW), egui::Sense::hover());
+                    let mut centre = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(row.center(), Vec2::splat(size::HIT))));
+                    if icons::toggle(&mut centre, Icon::Appearance, if self.glass { "Glass: on" } else { "Glass: off" }, self.glass).on_hover_text(glass_note).clicked() { self.glass = !self.glass; }
+                }
+            });
+            ui.add_space(space::M);
+            self.side_player(ctx, ui, width, labels);
+        });
+        // Fold / unfold: a round handle on the sidebar's edge, level with the logo.
+        let at = Pos2::new(rect.right(), rect.top() + 12. + 24.);
+        egui::Area::new(egui::Id::new("sidebar-toggle")).fixed_pos(at - Vec2::splat(size::HIT * 0.5)).order(egui::Order::Middle).constrain(false).show(ctx, |ui| {
+            let (r, response) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::click());
+            let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered(), ui.style().animation_time);
+            let c = r.center();
+            ui.painter().circle_filled(c, 13., icons::lerp(color::RAISED, theme::state::HOVER, hover));
+            ui.painter().circle_stroke(c, 13., egui::Stroke::new(1_f32, color::CONTROL));
+            icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(12.)), if self.sidebar_open { Icon::Back } else { Icon::Forward }, icons::lerp(color::TEXT_2, color::TEXT, hover));
+            if response.has_focus() { ui.painter().circle_stroke(c, 13. + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS)); }
+            let label = if self.sidebar_open { "Fold sidebar" } else { "Open sidebar" };
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{label} (Ctrl+B)")).clicked() { self.sidebar_open = !self.sidebar_open; }
+        });
+    }
+
+    fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, width: f32, labels: bool, fade: f32) {
+        let selected = if id == "audio" { self.audio_settings } else { id != "lyrics" && self.page == id };
+        let (r, response) = ui.allocate_exact_size(Vec2::new(width, SIDE_ROW), egui::Sense::click());
+        buttons::surface(ui, r, &response, selected, radius::L);
+        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("side-hover"), response.hovered(), ui.style().animation_time);
+        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
+        // The icon sits at the centre of the folded strip in both states.
+        let icon_at = Pos2::new(r.left() + 24., r.center().y);
+        icons::paint(ui.painter(), Rect::from_center_size(icon_at, Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
+        if labels {
+            theme::paint_line(ui.painter(), Pos2::new(r.left() + 48., r.center().y), egui::Align2::LEFT_CENTER, label, font(if selected { Type::BodyStrong } else { Type::Body }), fg.gamma_multiply(fade), r.right() - r.left() - 48. - 44.);
+        }
+        if selected {
+            // A short bar on the sidebar's edge marks the current page as well as the colour.
+            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(r.left() - 8., r.center().y), Vec2::new(3., 18.)), 1.5, theme::accent(ui.ctx()));
+        }
+        if id == "downloads" {
+            let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
+            if active > 0 {
+                let badge = if labels { Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::new(24., 18.)) } else { Rect::from_center_size(Pos2::new(icon_at.x + 12., icon_at.y - 9.), Vec2::new(18., 15.)) };
+                ui.painter().rect_filled(badge, badge.height() * 0.5, theme::accent(ui.ctx()));
+                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
+            }
+        }
+        let response = if labels { response } else { response.on_hover_text(label) };
+        if response.clicked() { self.go_to(ui.ctx(), id); }
+    }
+
+    /// The player at the sidebar's foot. Open: song, seek bar, transport, then volume, lyrics
+    /// and queue. Folded: the cover (opens the full-screen player) and play / pause.
+    fn side_player(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
+        let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone());
+        let has_track = self.snapshot.current.is_some();
+        let has_queue = has_track || !self.queue.tracks.is_empty();
+        let cover_side = 48.;
+        let (row, _) = ui.allocate_exact_size(Vec2::new(width, if labels { 52. } else { cover_side }), egui::Sense::hover());
+        let cover = if labels { Rect::from_min_size(Pos2::new(row.left(), row.center().y - cover_side * 0.5), Vec2::splat(cover_side)) } else { Rect::from_center_size(row.center(), Vec2::splat(cover_side)) };
+        if let Some(track) = &track {
+            ui.painter().rect_filled(cover, radius::M, color::SKELETON);
+            Self::cover(track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
+            ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+            let response = ui.interact(cover, egui::Id::new("side-cover"), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open full-screen player"));
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open full-screen player");
+            let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
+            if hover > 0.01 {
+                ui.painter().rect_filled(cover, radius::M, Color32::from_black_alpha((120. * hover) as u8));
+                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), Icon::Expand, Color32::WHITE.gamma_multiply(hover));
+            }
+            buttons::focus_ring(ui, &response, cover, radius::M);
+            if response.clicked() { self.open_full_player(ctx); }
+        } else {
+            ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
+            icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
+        }
+        if labels {
+            let text_x = cover.right() + space::M;
+            let max_w = row.right() - text_x - size::HIT - space::XS;
+            let (title, sub) = match &track {
+                Some(t) => (lyrics::clean(t).0, if self.snapshot.preparing { if has_track { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(t) }),
+                None => ("Nothing playing".to_string(), "Pick a song to start".to_string()),
+            };
+            theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
+            theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
+            let mut end = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(row.right() - size::HIT, row.top()), row.max)).layout(Layout::right_to_left(Align::Center)));
+            if end.add_enabled_ui(track.is_some(), |ui| icons::button(ui, Icon::Expand, "Full-screen player")).inner.clicked() { self.open_full_player(ctx); }
+            // Seek bar with elapsed and total time.
+            ui.add_space(space::S);
+            let (seek_row, _) = ui.allocate_exact_size(Vec2::new(width, 24.), egui::Sense::hover());
+            let time_w = 34.;
+            let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
+            ui.painter().text(Pos2::new(seek_row.left(), seek_row.center().y), egui::Align2::LEFT_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
+            ui.painter().text(Pos2::new(seek_row.right(), seek_row.center().y), egui::Align2::RIGHT_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
+            let seek = Rect::from_min_max(Pos2::new(seek_row.left() + time_w + space::XS, seek_row.top()), Pos2::new(seek_row.right() - time_w - space::XS, seek_row.bottom()));
+            let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
+            let mut pos = if has_track { self.snapshot.position as f32 } else { 0. };
+            let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("side-seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
+            if seek_resp.changed() {
+                #[cfg(feature = "desktop")] native::seek(pos as f64);
+            }
+            // Transport
+            ui.add_space(space::XS);
+            let (t_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
+            let cluster_w = 2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::XS;
+            let mut controls = ui.new_child(egui::UiBuilder::new().id_salt("side-transport").max_rect(Rect::from_center_size(t_row.center(), Vec2::new(cluster_w, t_row.height()))).layout(Layout::left_to_right(Align::Center)));
+            controls.spacing_mut().item_spacing.x = space::XS;
+            self.transport_controls(&mut controls, has_queue);
+            // Volume, lyrics and queue
+            ui.add_space(space::XS);
+            let (v_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
+            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt("side-actions").max_rect(v_row).layout(Layout::right_to_left(Align::Center)));
+            actions.spacing_mut().item_spacing.x = space::XS;
+            if actions.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
+            if actions.add_enabled_ui(has_track, |ui| icons::toggle(ui, Icon::Lyrics, "Full-screen lyrics", false)).inner.clicked() { self.open_lyrics(ctx); }
+            let mut percent = crate::audio::volume_percent(self.snapshot.volume);
+            let number = actions.scope(|ui| {
+                let v = ui.visuals_mut();
+                v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                v.widgets.inactive.bg_fill = Color32::TRANSPARENT;
+                v.widgets.inactive.fg_stroke.color = color::TEXT_2;
+                v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                ui.style_mut().override_font_id = Some(font(Type::Caption));
+                ui.add_sized([38., 24.], egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
+            }).inner;
+            let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
+            let mut volume = percent as f32;
+            let slider_w = (actions.available_width() - 20. - space::S).max(40.);
+            let slider_changed = buttons::bar_slider(&mut actions, egui::Id::new("side-volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume)).changed();
+            if slider_changed { percent = volume.round() as _; }
+            if number_changed || slider_changed {
+                let volume = crate::audio::volume_from_percent(percent.round());
+                self.snapshot.volume = volume;
+                #[cfg(feature = "desktop")] native::volume(volume);
+            }
+            let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
+            let (vr, _) = actions.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
+            icons::paint(actions.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
+        } else {
+            ui.add_space(space::S);
+            let (p_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
+            let mut centre = ui.new_child(egui::UiBuilder::new().id_salt("side-play").max_rect(Rect::from_center_size(p_row.center(), Vec2::splat(size::PLAY + 4.))).layout(Layout::left_to_right(Align::Center)));
+            if transport(&mut centre, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        }
+    }
+
+    /// Play / pause: toggles the current song, or starts the featured one when nothing plays.
+    fn play_pause(&mut self) {
+        if self.snapshot.current.is_some() {
+            #[cfg(feature = "desktop")] native::toggle();
+        } else if let Some(t) = self.featured() { self.play_selection(t); }
+    }
+
+    /// Shuffle, previous, play / pause, next and repeat, in the current layout.
+    fn transport_controls(&mut self, controls: &mut egui::Ui, has_queue: bool) {
+        if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
+            self.queue.toggle_shuffle();
+            #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+        }
+        if transport(controls, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
+        if transport(controls, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        if transport(controls, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
+        if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
+            self.queue.repeat = self.queue.repeat.next();
+            #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+        }
     }
 
     /// Account avatar at the end of the toolbar; opens the account menu.
@@ -428,21 +651,7 @@ impl Nigtube {
             let has_queue = has_track || !self.queue.tracks.is_empty();
             let mut controls = ui.new_child(egui::UiBuilder::new().id_salt("transport").max_rect(cluster).layout(Layout::left_to_right(Align::Center)));
             controls.spacing_mut().item_spacing.x = space::M;
-            if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
-                self.queue.toggle_shuffle();
-                #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
-            }
-            if transport(&mut controls, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
-            if transport(&mut controls, 0, self.featured().is_some(), self.snapshot.playing).clicked() {
-                if self.snapshot.current.is_some() {
-                    #[cfg(feature = "desktop")] native::toggle();
-                } else if let Some(t) = self.featured() { self.play_selection(t); }
-            }
-            if transport(&mut controls, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
-            if controls.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
-                self.queue.repeat = self.queue.repeat.next();
-                #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
-            }
+            self.transport_controls(&mut controls, has_queue);
             let seek_y = middle.bottom() - 9.;
             let time_w = 40.;
             let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
@@ -586,9 +795,9 @@ mod tests {
     use super::*;
     #[test]
     fn dock_columns_do_not_overlap_and_keep_room_for_the_transport() {
-        // 1040 is the smallest window; the dock's content is inset by the float gap and its margins.
+        // 1040 is the smallest window; the full-screen bar's content is inset by the float gap and its margins.
         for window in [1040., 1081., 1163., 1165., 1400., 1460., 1860., 2500.] {
-            let dock = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(window, 900.)), true).player;
+            let dock = full_bar(Rect::from_min_size(Pos2::ZERO, Vec2::new(window, 900.)));
             let bounds = dock.shrink2(Vec2::new(super::super::margins::PLAYER.left as f32, super::super::margins::PLAYER.top as f32));
             let width = bounds.width();
             let [nav, song, transport, actions] = player_layout(bounds);
@@ -605,15 +814,33 @@ mod tests {
         }
     }
     #[test]
-    fn shell_regions_do_not_overlap_and_keep_content_above_the_player() {
-        for (w, h, rail) in [(1040., 700., false), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
-            let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail);
-            assert!(s.main.bottom() + 8. <= s.player.top(), "content must end above the dock");
-            assert!(!rail || s.main.right() + 8. <= s.rail.left(), "content keeps a gap before the floating rail");
-            assert!(s.main.right() <= s.rail.left() + 0.1);
-            assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
-            assert!(s.player.left() >= 0. && s.player.right() <= w && s.player.bottom() <= h);
-            assert!(s.main.width() >= 560., "main column too narrow at {w}");
+    fn shell_regions_do_not_overlap_with_the_sidebar_open_or_folded() {
+        for (w, h, rail) in [(1040., 700., false), (1160., 760., true), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
+            for open in [0., 0.5, 1.] {
+                let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail, open);
+                assert!(s.sidebar.left() >= FLOAT_GAP && s.sidebar.bottom() <= h - FLOAT_GAP + 0.1, "sidebar floats inside the window");
+                assert!(s.main.left() >= s.sidebar.right(), "content starts after the sidebar");
+                assert!(s.toolbar.left() >= s.sidebar.right() + size::HIT * 0.5, "the fold handle's target ends before the toolbar starts");
+                assert!(!rail || s.main.right() + 8. <= s.rail.left(), "content keeps a gap before the floating rail");
+                assert!(s.main.right() <= s.rail.left() + 0.1);
+                assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
+                assert!(s.main.width() >= 560., "main column too narrow at {w} (open {open})");
+            }
         }
+    }
+    #[test]
+    fn sidebar_content_fits_the_smallest_window() {
+        // Brand, caption, six destinations (2 pt apart), the Glass row and the open player,
+        // inside the sidebar's 12 pt padding, in the shortest window (700 pt).
+        let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(1040., 700.)), false, 1.);
+        let needed = 48. + space::L + 20. + space::XS + SIDEBAR_ITEMS.len() as f32 * (SIDE_ROW + 2.) + space::M + SIDE_ROW + space::M + SIDE_PLAYER_OPEN;
+        assert!(needed <= s.sidebar.height() - 24., "sidebar needs {needed}, has {}", s.sidebar.height() - 24.);
+        // The open player's rows: song, seek, transport and volume, with their gaps.
+        assert!(52. + space::S + 24. + space::XS + size::PLAY + 4. + space::XS + size::HIT + 4. * 2. <= SIDE_PLAYER_OPEN);
+        assert!(48. + space::S + size::PLAY + 4. + 2. <= SIDE_PLAYER_FOLDED);
+        // The transport row fits the open sidebar's inner width.
+        assert!(2. * size::HIT + 2. * size::HIT_L + size::PLAY + 4. * space::XS <= SIDEBAR_OPEN - 24.);
+        // Folded, each destination is still a comfortable target.
+        assert!(SIDEBAR_FOLDED - 24. >= size::HIT_L);
     }
 }

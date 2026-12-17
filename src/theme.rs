@@ -55,8 +55,11 @@ pub mod size {
     pub const CARD_MIN: f32 = 164.;
 }
 
-/// Solid, opaque colours. Nothing in the interface is translucent or blurred: every surface
-/// is a flat fill, and hierarchy comes from three steps of grey plus a 1 px border.
+/// Colours. With the glass look on, the window's backdrop and its floating panes (sidebar,
+/// rail, full-screen bar) come from the glass shader, which caps their brightness so the
+/// text colours below keep the contrast listed here; everything drawn above them (menus,
+/// dialogs, cards, fields) stays a flat, opaque fill. With glass off, the canvas and panes
+/// are the flat fills below, and hierarchy comes from three steps of grey plus a 1 px border.
 /// Contrast (WCAG 2.1): TEXT ≥ 14:1, TEXT_2 ≥ 8:1, TEXT_3 ≥ 5.9:1 on every surface;
 /// CONTROL and FOCUS ≥ 3:1 against every surface they sit on.
 pub mod color {
@@ -88,6 +91,8 @@ pub mod color {
     pub const SUCCESS: Color32 = Color32::from_rgb(126, 220, 166);
     /// Keyboard focus ring: a fixed light blue, independent of the artwork accent.
     pub const FOCUS: Color32 = Color32::from_rgb(141, 185, 255);
+    /// Hairline around a glass pane, on top of the shader's rim light.
+    pub const GLASS_EDGE: Color32 = Color32::from_rgba_premultiplied(22, 23, 26, 22);
 }
 
 /// Opaque state fills for rows and buttons, from resting to selected.

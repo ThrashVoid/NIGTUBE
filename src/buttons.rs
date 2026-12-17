@@ -212,9 +212,19 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
         *on = !*on;
         response.mark_changed();
     }
-    let t = ui.ctx().animate_bool_with_time(response.id.with("switch"), *on, ui.style().animation_time);
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
     let tr = Rect::from_min_size(Pos2::new(r.left(), r.center().y - track.y * 0.5), track);
+    switch_track(ui, &response, tr, *on, enabled);
+    focus_ring(ui, &response, tr, track.y * 0.5);
+    ui.painter().galley(Pos2::new(tr.right() + space::S + 2., r.center().y - galley.size().y * 0.5), galley, if enabled { color::TEXT } else { color::TEXT_DISABLED });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
+    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
+}
+
+/// Paints a switch's track and knob in `tr` (34 × 20).
+fn switch_track(ui: &egui::Ui, response: &egui::Response, tr: Rect, on: bool, enabled: bool) {
+    let track = tr.size();
+    let t = ui.ctx().animate_bool_with_time(response.id.with("switch"), on, ui.style().animation_time);
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
     let accent = crate::theme::accent(ui.ctx());
     let dim = if enabled { 1. } else { 0.7 };
     let off_fill = icons::lerp(color::FIELD, state::HOVER, hover);
@@ -230,8 +240,22 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     let knob_c = if enabled { icons::lerp(Color32::from_gray(200), knob_on, t) } else { color::TEXT_DISABLED };
     if t > 0.5 { ui.painter().circle_filled(knob + Vec2::new(0., 1.), radius_k, Color32::from_black_alpha((60. * dim) as u8)); }
     ui.painter().circle_filled(knob, radius_k, knob_c);
-    focus_ring(ui, &response, tr, track.y * 0.5);
-    ui.painter().galley(Pos2::new(tr.right() + space::S + 2., r.center().y - galley.size().y * 0.5), galley, if enabled { color::TEXT } else { color::TEXT_DISABLED });
+}
+
+/// A full-width settings row: leading icon and label, with the switch at the end. The whole
+/// row is one target, announced as a checkbox with its label.
+pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, icon: Icon, label: &str, width: f32) -> egui::Response {
+    let (r, mut response) = ui.allocate_exact_size(Vec2::new(width, size::HIT_L), egui::Sense::click());
+    let enabled = ui.is_enabled() && response.enabled();
+    if enabled && response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    surface(ui, r, &response, false, crate::theme::radius::L);
+    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 20., r.center().y), Vec2::splat(size::ICON)), icon, color::TEXT_2);
+    ui.painter().text(Pos2::new(r.left() + 44., r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Body), color::TEXT);
+    let tr = Rect::from_min_size(Pos2::new(r.right() - 34. - 10., r.center().y - 10.), Vec2::new(34., 20.));
+    switch_track(ui, &response, tr, *on, enabled);
     response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
