@@ -265,8 +265,9 @@ impl Nigtube {
                 continue;
             }
             let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
-            ui.painter().rect_filled(r, radius::L, color::SURFACE);
-            ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+            let (fill, edge) = theme::card();
+            ui.painter().rect_filled(r, radius::L, fill);
+            ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, edge), egui::StrokeKind::Inside);
             let response = if job.status == "completed" {
                 if response.hovered() { ui.painter().rect_filled(r, radius::L, color::SURFACE_STRONG); }
                 if response.double_clicked() { chosen = Some((JobAction::Play, index)); }

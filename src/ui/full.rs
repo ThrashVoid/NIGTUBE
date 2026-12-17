@@ -52,8 +52,10 @@ impl Nigtube {
     }
 
     pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
-        let top = Rect::from_min_size(screen.min + Vec2::new(14., 14.), Vec2::new(screen.width() - 28., size::TOOLBAR));
-        self.background(ctx, screen, &[(player, crate::theme::radius::XXL)]);
+        let top = full_top(screen);
+        // The Up next card is laid out below, so its glass pane uses last frame's rect.
+        let card = self.full_card.take().map(|r| (r, radius::XL)).unwrap_or((Rect::NOTHING, 0.));
+        self.background(ctx, screen, &[(top, radius::XXL), (player, radius::XXL), card]);
         self.full_toolbar(ctx, top);
         let area = Rect::from_min_max(Pos2::new(screen.left() + 56., top.bottom() + 32.), Pos2::new(screen.right() - 56., player.top() - 32.));
         let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else {
@@ -120,7 +122,7 @@ impl Nigtube {
                 ui.add(egui::Label::new(text(error, Type::Label).color(color::DANGER)).wrap());
             }
         }
-        // Up next, as a solid card filling the remaining height.
+        // Up next, as a card filling the remaining height (a glass pane when glass is on).
         let start = match self.queue.cursor { Some(c) if current => c + 1, _ => self.queue.tracks.len() };
         let used = ui.cursor().top() - ui.max_rect().top();
         let room = ((height - used - 100.) / 52.).floor().max(0.) as usize;
@@ -128,9 +130,10 @@ impl Nigtube {
         ui.add_space(space::XXL);
         let mut play = None;
         let mut open_queue = false;
-        egui::Frame::NONE
-            .fill(theme::mix(theme::stage_from(self.accent), color::FIELD, 0.6))
-            .stroke(egui::Stroke::new(1_f32, color::STROKE))
+        let glass = theme::glass();
+        let shown = egui::Frame::NONE
+            .fill(if glass { egui::Color32::TRANSPARENT } else { theme::mix(theme::stage_from(self.accent), color::FIELD, 0.6) })
+            .stroke(if glass { egui::Stroke::NONE } else { egui::Stroke::new(1_f32, color::STROKE) })
             .corner_radius(radius::XL)
             .inner_margin(egui::Margin { left: 16, right: 16, top: 10, bottom: 10 })
             .show(ui, |ui| {
@@ -146,13 +149,18 @@ impl Nigtube {
                     if super::shell::compact_row(ui, t, 52., false, ("full-next", index)).clicked() { play = Some(index); }
                 }
             });
+        if glass {
+            if self.full_card != Some(shown.response.rect) { ui.ctx().request_repaint(); }
+            self.full_card = Some(shown.response.rect);
+        }
         if open_queue { self.queue_open = true; }
         if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
     }
 
     pub(crate) fn full_lyrics_view(&mut self, ctx: &egui::Context, screen: Rect, player: Rect) {
-        let top = Rect::from_min_size(screen.min + Vec2::new(14., 14.), Vec2::new(screen.width() - 28., size::TOOLBAR));
-        self.background(ctx, screen, &[(player, crate::theme::radius::XXL)]);
+        let top = full_top(screen);
+        self.full_card = None;
+        self.background(ctx, screen, &[(top, radius::XXL), (player, radius::XXL)]);
         self.full_toolbar(ctx, top);
         let area = Rect::from_min_max(screen.min + Vec2::new(56., top.bottom() + 40.), Pos2::new(screen.right() - 56., player.top() - 24.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);
@@ -175,14 +183,17 @@ impl Nigtube {
             ui.add_space(space::XL);
             ui.label(text("Lyrics from LRCLIB · click a line to jump to it", Type::Caption));
         });
-        let words = Rect::from_min_max(Pos2::new(left.right() + 40., area.top()), area.max);
-        Self::region(ctx, "immersive-lyrics", words, super::margins::DEFAULT, |ui| {
-            // No leading space: the first line (the "Live lyrics" overline) shares the artwork's top edge.
-            egui::ScrollArea::vertical().id_salt(("immersive-lyrics", &self.lyrics_key)).auto_shrink([false, false]).show(ui, |ui| {
-                self.lyrics_content(ui, true);
-                ui.add_space(words.height() * 0.4);
-            });
+        // The lyric column runs the full height between the bars; lines fade out at its edges.
+        let words = Rect::from_min_max(Pos2::new(left.right() + 40., top.bottom() + 8.), Pos2::new(area.right(), player.top() - 8.));
+        Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| {
+            self.floating_lyrics(ui, words);
         });
         self.player(ctx, player);
     }
+}
+
+/// The full-screen views' top bar, a glass pane matching the bottom bar's inset.
+fn full_top(screen: Rect) -> Rect {
+    let gap = super::shell::FLOAT_GAP;
+    Rect::from_min_size(screen.min + Vec2::splat(gap), Vec2::new(screen.width() - 2. * gap, size::TOOLBAR))
 }

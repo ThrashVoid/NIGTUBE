@@ -93,7 +93,37 @@ pub mod color {
     pub const FOCUS: Color32 = Color32::from_rgb(141, 185, 255);
     /// Hairline around a glass pane, on top of the shader's rim light.
     pub const GLASS_EDGE: Color32 = Color32::from_rgba_premultiplied(22, 23, 26, 22);
+    /// Cards on a glass pane: smoked glass, a 16 % dark film with a light rim instead of an
+    /// opaque fill. It only darkens the pane, so text contrast rises.
+    pub const GLASS_CARD: Color32 = Color32::from_rgba_premultiplied(2, 2, 3, 40);
+    /// Light rim on glass cards, menus and dialogs.
+    pub const GLASS_RIM: Color32 = Color32::from_rgba_premultiplied(26, 27, 29, 26);
 }
+
+static GLASS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether surfaces are drawn as glass this frame (the switch is on and the shader runs).
+pub fn glass() -> bool {
+    GLASS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Turns glass on or off for menu and dialog rims and for cards. Cheap to call every frame.
+pub fn set_glass(ctx: &egui::Context, on: bool) {
+    if GLASS.swap(on, std::sync::atomic::Ordering::Relaxed) == on && ctx.style().visuals.window_stroke.color == rim() { return; }
+    ctx.style_mut(|s| {
+        s.visuals.window_fill = raised();
+        s.visuals.window_stroke = egui::Stroke::new(1_f32, rim());
+    });
+}
+
+/// Fill for menus, dialogs, toasts and other floating panels. These float above text, and
+/// egui cannot blur what is beneath them, so a see-through fill would show the words behind
+/// through their own. They stay opaque in glass too and take the glass rim instead.
+pub fn raised() -> Color32 { color::RAISED }
+/// Outline for floating panels.
+pub fn rim() -> Color32 { if glass() { color::GLASS_RIM } else { color::STROKE_STRONG } }
+/// Fill and outline for cards that sit on a pane.
+pub fn card() -> (Color32, Color32) { if glass() { (color::GLASS_CARD, color::GLASS_RIM) } else { (color::SURFACE, color::STROKE) } }
 
 /// Opaque state fills for rows and buttons, from resting to selected.
 pub mod state {
@@ -374,6 +404,20 @@ mod tests {
     fn contrast(a: Color32, b: Color32) -> f32 {
         let (x, y) = (luminance(a), luminance(b));
         (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+    /// `top` drawn over `under` with premultiplied alpha.
+    fn over(top: Color32, under: Color32) -> Color32 {
+        let a = top.a() as f32 / 255.;
+        let ch = |t: u8, u: u8| (t as f32 + u as f32 * (1. - a)).round().min(255.) as u8;
+        Color32::from_rgb(ch(top.r(), under.r()), ch(top.g(), under.g()), ch(top.b(), under.b()))
+    }
+    #[test]
+    fn glass_cards_keep_text_readable() {
+        // The brightest glass pane measured on renders is about sRGB 52; cards smoke it slightly.
+        let pane = Color32::from_rgb(52, 52, 56);
+        let card = over(color::GLASS_CARD, pane);
+        assert!(contrast(color::TEXT_3, card) >= 4.5, "tertiary text on a glass card: {}", contrast(color::TEXT_3, card));
+        assert!(contrast(color::TEXT_2, card) >= 4.5);
     }
     #[test]
     fn surfaces_are_opaque() {

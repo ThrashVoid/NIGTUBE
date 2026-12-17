@@ -7,8 +7,8 @@ uniform float u_time;
 uniform float u_immersive;
 uniform vec3 u_accent;
 uniform vec3 u_secondary;
-uniform vec4 u_panes[4];
-uniform vec4 u_radii;
+uniform vec4 u_panes[8];
+uniform float u_radii[8];
 
 // Contrast caps (relative luminance). Text is drawn on top of this pass, so capping the
 // backdrop keeps every text colour at WCAG AA: TEXT_3 (L 0.35) on 0.030 is 5.0:1 and on a
@@ -57,7 +57,7 @@ void main() {
   vec3 bg = cap(scene(q), FIELD_CAP);
   // Soft vignette, darker toward the bottom.
   bg *= 0.86 + 0.14 * (1.0 - q.y);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 8; i++) {
     vec4 pane = u_panes[i];
     if (pane.z < 1.0) continue;
     float radius = u_radii[i];

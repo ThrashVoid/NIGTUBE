@@ -175,8 +175,8 @@ impl Nigtube {
     pub(crate) fn connect_prompt(&mut self, ui: &mut egui::Ui, failed: bool) {
         let width = ui.available_width().min(560.);
         egui::Frame::NONE
-            .fill(color::SURFACE)
-            .stroke(egui::Stroke::new(1_f32, color::STROKE))
+            .fill(theme::card().0)
+            .stroke(egui::Stroke::new(1_f32, theme::card().1))
             .corner_radius(radius::XL)
             .inner_margin(egui::Margin::same(28))
             .show(ui, |ui| {

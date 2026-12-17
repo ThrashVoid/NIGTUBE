@@ -1,12 +1,13 @@
 //! Frosted-glass backdrop: one full-window shader pass painted behind every egui layer.
 //! It draws a dark, slowly drifting field of artwork-coloured light, and frosted panes
-//! (blurred, lightly refracted, with a bright rim) under the floating sidebar, rail and bar.
+//! (blurred, lightly refracted, with a bright rim) under every floating panel: sidebar,
+//! toolbar, content, rail, the full-screen bars and the Up next card.
 //! Text and controls are drawn by egui on top, so they stay crisp. The shader caps how
 //! bright the field and panes can get, which keeps text contrast at WCAG AA (see `glass.frag`).
 use eframe::glow::{self, HasContext};
 
-/// Up to four floating panes: `[x, y, width, height]` in points, and a corner radius each.
-pub const PANES: usize = 4;
+/// Up to eight floating panes: `[x, y, width, height]` in points, and a corner radius each.
+pub const PANES: usize = 8;
 
 pub struct Glass {
     program: glow::Program,
@@ -69,7 +70,7 @@ impl Glass {
             gl.uniform_3_f32(at("u_secondary").as_ref(), f.secondary[0], f.secondary[1], f.secondary[2]);
             let flat: Vec<f32> = f.panes.iter().flatten().copied().collect();
             gl.uniform_4_f32_slice(at("u_panes[0]").as_ref(), &flat);
-            gl.uniform_4_f32(at("u_radii").as_ref(), f.radii[0], f.radii[1], f.radii[2], f.radii[3]);
+            gl.uniform_1_f32_slice(at("u_radii[0]").as_ref(), &f.radii);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
             gl.bind_vertex_array(None);
             gl.use_program(None);

@@ -14,9 +14,13 @@ use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 #[derive(Clone, Copy, Debug)]
 pub struct Shell {
     pub sidebar: Rect,
+    /// The content pane (pages scroll inside it).
     pub main: Rect,
     pub rail: Rect,
+    /// The toolbar's controls, inside `top`.
     pub toolbar: Rect,
+    /// The toolbar's glass pane.
+    pub top: Rect,
 }
 
 /// Height kept clear at the bottom of the full-screen player for its floating bar.
@@ -46,10 +50,14 @@ pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
     } else {
         Rect::from_min_max(Pos2::new(screen.right(), screen.top()), Pos2::new(screen.right(), screen.bottom()))
     };
-    let content_right = if rail_w > 0. { rail.left() - FLOAT_GAP } else { screen.right() };
-    let toolbar = Rect::from_min_max(Pos2::new(sidebar.right() + FLOAT_GAP + 8., screen.top() + 8.), Pos2::new(content_right - 16., screen.top() + 8. + size::TOOLBAR));
-    let main = Rect::from_min_max(Pos2::new(sidebar.right(), toolbar.bottom()), Pos2::new(content_right, screen.bottom()));
-    Shell { sidebar, main, rail, toolbar }
+    // Toolbar and content float as two panes between the sidebar and the rail. The gap after
+    // the sidebar is a little wider than FLOAT_GAP so the fold handle on its edge stays clear.
+    let left = sidebar.right() + FLOAT_GAP + 4.;
+    let right = if rail_w > 0. { rail.left() - FLOAT_GAP } else { screen.right() - FLOAT_GAP };
+    let top = Rect::from_min_max(Pos2::new(left, screen.top() + FLOAT_GAP), Pos2::new(right, screen.top() + FLOAT_GAP + size::TOOLBAR));
+    let toolbar = top.shrink2(Vec2::new(8., 0.));
+    let main = Rect::from_min_max(Pos2::new(left, top.bottom() + FLOAT_GAP), Pos2::new(right, screen.bottom() - FLOAT_GAP));
+    Shell { sidebar, main, rail, toolbar, top }
 }
 
 /// The floating player bar along the bottom of the full-screen player.
@@ -824,6 +832,9 @@ mod tests {
                 assert!(!rail || s.main.right() + 8. <= s.rail.left(), "content keeps a gap before the floating rail");
                 assert!(s.main.right() <= s.rail.left() + 0.1);
                 assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
+                assert!(s.top.bottom() + FLOAT_GAP <= s.main.top() + 0.1, "toolbar and content panes keep a gap");
+                assert!(s.top.left() >= s.sidebar.right() + 13. + 2., "the fold handle (13 pt past the edge) clears the toolbar pane");
+                assert!(s.main.bottom() <= h - FLOAT_GAP + 0.1, "content pane floats inside the window");
                 assert!(s.main.width() >= 560., "main column too narrow at {w} (open {open})");
             }
         }

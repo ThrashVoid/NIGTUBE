@@ -91,6 +91,12 @@ struct Nigtube {
     queue_drag: Option<usize>,
     ended_seen: u64,
     lyrics_manual_until: f64,
+    /// Floating lyrics: per-line springs, the scroll they head for, and the lyrics they belong to.
+    lyric_springs: Vec<ui::float_lyrics::Spring>,
+    lyric_scroll: f32,
+    lyric_motion_key: String,
+    /// The full-screen Up next card's rect from the last frame, drawn as a glass pane.
+    full_card: Option<Rect>,
     #[cfg(all(windows,feature="desktop"))]
     desktop: Option<desktop::Integration>,
     suggestions: suggestions::Suggestions,
@@ -204,6 +210,10 @@ impl Nigtube {
             queue_drag: None,
             ended_seen: 0,
             lyrics_manual_until: 0.,
+            lyric_springs: Vec::new(),
+            lyric_scroll: 0.,
+            lyric_motion_key: String::new(),
+            full_card: None,
             #[cfg(all(windows,feature="desktop"))]
             desktop,
             suggestions: suggestions::Suggestions::default(),
@@ -867,6 +877,7 @@ impl eframe::App for Nigtube {
         let screen = ctx.content_rect();
         self.online_bounds=None;
         theme::set_accent(ctx, self.accent);
+        theme::set_glass(ctx, self.glass && self.shader.is_some());
         #[cfg(all(windows,feature="desktop"))]
         let embedded_active=embedded::active();
         #[cfg(not(all(windows,feature="desktop")))]
@@ -884,7 +895,7 @@ impl eframe::App for Nigtube {
         } else if self.full_player {
             self.full_player_view(ctx, screen, player);
         } else {
-            self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
+            self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.top, theme::radius::XXL), (layout.main, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
             // The sidebar comes first, so Tab moves through it before the toolbar and content.
             self.sidebar(ctx, layout.sidebar, open);
             self.toolbar(ctx, layout.toolbar);

@@ -25,8 +25,8 @@ pub(crate) fn overlay_covers(ctx: &egui::Context, bounds: Rect) -> bool {
 /// Frame for floating panels (popovers, queue, toast).
 pub(crate) fn panel_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::popup(&ctx.style())
-        .fill(color::RAISED)
-        .stroke(egui::Stroke::new(1_f32, color::STROKE_STRONG))
+        .fill(theme::raised())
+        .stroke(egui::Stroke::new(1_f32, theme::rim()))
         .corner_radius(radius::XL)
         .shadow(ctx.style().visuals.window_shadow)
 }
@@ -350,7 +350,7 @@ impl Nigtube {
             });
             ui.add_space(space::M);
             ui.add_enabled_ui(self.audio_form.enabled, |ui| {
-                egui::Frame::NONE.fill(color::SURFACE).stroke(egui::Stroke::new(1_f32, color::STROKE)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                egui::Frame::NONE.fill(theme::card().0).stroke(egui::Stroke::new(1_f32, theme::card().1)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                     let inner = ui.available_width();
                     ui.set_width(inner);
                     changed |= buttons::value_slider(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner);
