@@ -24,6 +24,8 @@ pub struct Frame {
     pub secondary: [f32; 3],
     /// 0 for the library, 1 for the full-screen player (broad ambient artwork light).
     pub immersive: f32,
+    /// How much of the desktop shows through the window: 0 opaque, 1 the clearest setting.
+    pub clear: f32,
     pub panes: [[f32; 4]; PANES],
     pub radii: [f32; PANES],
 }
@@ -66,6 +68,7 @@ impl Glass {
             gl.uniform_2_f32(at("u_pointer").as_ref(), f.pointer[0], f.pointer[1]);
             gl.uniform_1_f32(at("u_time").as_ref(), f.time);
             gl.uniform_1_f32(at("u_immersive").as_ref(), f.immersive);
+            gl.uniform_1_f32(at("u_clear").as_ref(), f.clear);
             gl.uniform_3_f32(at("u_accent").as_ref(), f.accent[0], f.accent[1], f.accent[2]);
             gl.uniform_3_f32(at("u_secondary").as_ref(), f.secondary[0], f.secondary[1], f.secondary[2]);
             let flat: Vec<f32> = f.panes.iter().flatten().copied().collect();

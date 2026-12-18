@@ -44,7 +44,9 @@ fn main() -> eframe::Result {
             .with_maximized(!preview)
             .with_visible(!preview)
             .with_inner_size(size)
-            .with_min_inner_size([1040., 700.]),
+            .with_min_inner_size([1040., 700.])
+            // The window can let the desktop show through (Appearance > See-through window).
+            .with_transparent(true),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -146,6 +148,9 @@ struct Nigtube {
     shader: Option<Arc<Mutex<glass::Glass>>>,
     /// Appearance: glass panels on (default) or the solid, opaque look.
     glass: bool,
+    /// Appearance: let the desktop show through the window, and how much (0–1).
+    see_through: bool,
+    clearness: f32,
     /// The library sidebar is open (labels) or folded to an icon strip.
     sidebar_open: bool,
     accent: [f32; 3],
@@ -262,6 +267,9 @@ impl Nigtube {
             live: preferences["live"].as_bool().unwrap_or(true),
             shader,
             glass: preferences["glass"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-solid"),
+            see_through: preferences["seeThrough"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-opaque"),
+            clearness: std::env::args().skip_while(|a| a != "--preview-clearness").nth(1).and_then(|v| v.parse::<f32>().ok())
+                .or(preferences["clearness"].as_f64().map(|v| v as f32)).unwrap_or(0.5).clamp(0., 1.),
             sidebar_open: preferences["sidebar"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-folded"),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
@@ -718,6 +726,7 @@ impl Nigtube {
                 accent: self.accent,
                 secondary: self.secondary,
                 immersive: if self.full_player { 1. } else { 0. },
+                clear: if self.see_through { 0.25 + self.clearness * 0.75 } else { 0. },
                 panes: [[0.; 4]; glass::PANES],
                 radii: [0.; glass::PANES],
             };
@@ -744,6 +753,8 @@ impl Nigtube {
             painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
         }
     }
+    /// See-through needs the glass pass, which is what paints the window's translucent layers.
+    pub(crate) fn see_through_active(&self) -> bool { self.see_through && self.glass && self.shader.is_some() }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
         tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
@@ -843,6 +854,11 @@ impl Nigtube {
     }
 }
 impl eframe::App for Nigtube {
+    /// With See-through window on, the window starts fully clear and the glass pass decides
+    /// how much of the desktop shows through each part of it.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.see_through_active() { [0.; 4] } else { [0.012, 0.012, 0.016, 1.] }
+    }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(path)=&self.preview_path {
             if let Some(image)=ctx.input(|i|i.events.iter().find_map(|e|if let egui::Event::Screenshot{image,..}=e{Some(image.clone())}else{None})) {
@@ -961,7 +977,7 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"glass":self.glass,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread}),
+            serde_json::json!({"live":self.live,"glass":self.glass,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"seeThrough":self.see_through,"clearness":self.clearness}),
         );}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.lock().unwrap().destroy(gl);

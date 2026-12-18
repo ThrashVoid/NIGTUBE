@@ -5,6 +5,7 @@ uniform vec2 u_size;
 uniform vec2 u_pointer;
 uniform float u_time;
 uniform float u_immersive;
+uniform float u_clear;
 uniform vec3 u_accent;
 uniform vec3 u_secondary;
 uniform vec4 u_panes[8];
@@ -51,10 +52,20 @@ vec3 frosted(vec2 q, vec2 offset) {
   return sum / 10.0;
 }
 
+// See-through window: how opaque each layer stays. Panes hold the text, so they stay dense
+// enough, and darker, that TEXT_3 keeps 4.5:1 even over a white desktop at the default
+// clearness; the field between and around them lets far more of the desktop through.
+float paneAlpha() { return 1.0 - 0.25 * pow(u_clear, 1.6); }
+float fieldAlpha() { return 1.0 - 0.88 * u_clear; }
+
 void main() {
   vec2 q = vec2(uv.x, 1.0 - uv.y);
   vec2 p = q * u_size;
   vec3 bg = cap(scene(q), FIELD_CAP);
+  // Full screen puts lyrics straight on the field, so there it stays as dense as a pane.
+  float alpha = mix(fieldAlpha(), paneAlpha(), u_immersive);
+  bg *= mix(1.0, 0.6, step(0.001, u_clear) * u_immersive);
+  float paneA = paneAlpha();
   // Soft vignette, darker toward the bottom.
   bg *= 0.86 + 0.14 * (1.0 - q.y);
   for (int i = 0; i < 8; i++) {
@@ -65,7 +76,7 @@ void main() {
     vec2 h = pane.zw * 0.5;
     float d = sdRound(p - c, h, radius);
     // A soft drop shadow lifts each pane off the field.
-    if (d > 0.0) bg *= 1.0 - exp(-d / 18.0) * 0.30;
+    if (d > 0.0) { float s = exp(-d / 18.0) * 0.30; bg *= 1.0 - s; alpha = alpha + (1.0 - alpha) * s * 0.8; }
     if (d > 0.7) continue;
     vec2 n = normalize(vec2(sdRound(p - c + vec2(0.75, 0.0), h, radius) - d, sdRound(p - c + vec2(0.0, 0.75), h, radius) - d) + vec2(0.00001));
     // The glass bends light only near its rim, like a thick, rounded slab.
@@ -84,9 +95,14 @@ void main() {
     float key = pow(max(dot(n, normalize(vec2(-0.45, -1.0))), 0.0), 3.0);
     vec2 toward = normalize(u_pointer - c + vec2(0.01));
     float spec = pow(max(dot(n, toward), 0.0), 10.0);
+    // See-through: the pane darkens as it clears, so what shows through can't wash out its text.
+    glass *= mix(1.0, 0.44, step(0.001, u_clear));
     glass += vec3(0.96, 0.98, 1.0) * edge * (0.05 + 0.16 * key + 0.06 * spec);
-    bg = mix(bg, glass, 1.0 - smoothstep(-0.7, 0.7, d));
+    float inside = 1.0 - smoothstep(-0.7, 0.7, d);
+    bg = mix(bg, glass, inside);
+    alpha = mix(alpha, max(paneA, edge * 0.9), inside);
   }
   float grain = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  color = vec4(bg + grain * 0.004, 1.0);
+  // Premultiplied, as the window compositor expects.
+  color = vec4((bg + grain * 0.004) * alpha, alpha);
 }
