@@ -422,7 +422,7 @@ impl Nigtube {
                 let mut percent = self.clearness * 100.;
                 if buttons::value_slider(ui, "Clearness", &mut percent, 0.0..=100., "%", 300.) { self.clearness = (percent / 100.).clamp(0., 1.); }
                 ui.add_space(space::XS);
-                ui.add(egui::Label::new(text("How much of your desktop shows through the window. Nothing behind it is blurred. Text can get harder to read over a bright wallpaper above 50%.", Type::Caption)).wrap());
+                ui.add(egui::Label::new(text("How much of your desktop shows through the window when nothing is playing. While a song plays, its cover art, blurred, fills the background instead. Text can get harder to read over a bright wallpaper above 50%.", Type::Caption)).wrap());
             } else {
                 ui.add(egui::Label::new(text("See-through glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.", Type::Caption)).wrap());
             }

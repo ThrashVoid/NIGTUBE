@@ -83,6 +83,8 @@ enum Message {
     Login(Result<(), String>),
     Lyrics(String, Result<lyrics::Lyrics, String>),
     Accent(String, palette::Palette),
+    /// The smudged cover of a song, for the backdrop while it plays.
+    Smudge(String, Option<Arc<glass::Smudge>>),
     Suggestions(u64,Result<Vec<String>,String>),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
@@ -159,6 +161,13 @@ struct Nigtube {
     target_secondary: [f32; 3],
     art_key: String,
     palette_cache: std::collections::HashMap<String, palette::Palette>,
+    /// Smudged covers by track id (`None` once a cover failed to load), and the backdrop
+    /// they make: the cover shown, the one it fades in over, the fade, and how much shows.
+    smudges: std::collections::HashMap<String, Option<Arc<glass::Smudge>>>,
+    art_now: Option<Arc<glass::Smudge>>,
+    art_before: Option<Arc<glass::Smudge>>,
+    art_mix: f32,
+    art_amount: f32,
     recent: Vec<Recent>,
     last_recorded: String,
     focus: Option<Track>,
@@ -277,6 +286,11 @@ impl Nigtube {
             target_secondary: palette::Palette::default().secondary,
             art_key: String::new(),
             palette_cache: Default::default(),
+            smudges: Default::default(),
+            art_now: None,
+            art_before: None,
+            art_mix: 1.,
+            art_amount: 0.,
             recent: {
                 #[cfg(feature = "desktop")]
                 {
@@ -608,6 +622,9 @@ impl Nigtube {
                         }
                     }
                 }
+                Message::Smudge(id, smudge) => {
+                    self.smudges.insert(id, smudge);
+                }
                 Message::Accent(id, accent) => {
                     self.palette_cache.insert(id.clone(), accent);
                     if id == self.art_key {
@@ -696,6 +713,7 @@ impl Nigtube {
             self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
             self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
         }
+        self.update_backdrop(ctx);
         if self.live {
             ctx.request_repaint_after(std::time::Duration::from_millis(33));
         } else if self.snapshot.playing
@@ -729,6 +747,10 @@ impl Nigtube {
                 clear: 0.25 + self.clearness * 0.75,
                 panes: [[0.; 4]; glass::PANES],
                 radii: [0.; glass::PANES],
+                art: self.art_now.clone(),
+                art_before: self.art_before.clone(),
+                art_mix: self.art_mix,
+                art_amount: self.art_amount,
             };
             for (i, (rect, radius)) in panes.iter().filter(|(r, _)| r.width() > 1.).take(glass::PANES).enumerate() {
                 frame.panes[i] = [rect.min.x - screen.min.x, rect.min.y - screen.min.y, rect.width(), rect.height()];
@@ -784,6 +806,49 @@ impl Nigtube {
                     .find(|j| j.status == "completed")
                     .map(|j| j.track.clone())
             })
+    }
+    /// The cover backdrop: while a song is loaded (playing, or paused mid-song), its cover,
+    /// smudged, fills the window behind the glass; it fades between songs and away on stop.
+    fn update_backdrop(&mut self, ctx: &egui::Context) {
+        let track = self.snapshot.current.clone().filter(|t| !t.image.is_empty());
+        if let Some(track) = &track {
+            if !self.smudges.contains_key(&track.id) {
+                self.smudges.insert(track.id.clone(), None);
+                let tx = self.tx.clone();
+                let id = track.id.clone();
+                let ctx = ctx.clone();
+                ehttp::fetch(ehttp::Request::get(&track.image), move |r| {
+                    let smudge = r.ok().and_then(|r| image::load_from_memory(&r.bytes).ok())
+                        .map(|image| Arc::new(glass::Smudge::from_image(id.clone(), &image)));
+                    let _ = tx.send(Message::Smudge(id, smudge));
+                    ctx.request_repaint();
+                });
+            }
+        }
+        let ready = track.as_ref().and_then(|t| self.smudges.get(&t.id).cloned().flatten());
+        if let Some(smudge) = &ready {
+            if self.art_now.as_ref().map(|a| a.id != smudge.id).unwrap_or(true) {
+                // Fade from the cover on screen, if one still shows; otherwise just appear.
+                self.art_before = if self.art_amount > 0.01 { self.art_now.take() } else { None };
+                self.art_now = Some(smudge.clone());
+                self.art_mix = if self.art_before.is_some() { 0. } else { 1. };
+            }
+        }
+        let (mix, amount) = if self.live && self.preview_path.is_none() {
+            let dt = ctx.input(|i| i.stable_dt).min(0.1);
+            (1. - (-dt / 0.35).exp(), 1. - (-dt / 0.3).exp())
+        } else {
+            (1., 1.)
+        };
+        self.art_mix += (1. - self.art_mix) * mix;
+        let target = if ready.is_some() { 1. } else { 0. };
+        self.art_amount += (target - self.art_amount) * amount;
+        if self.art_mix > 0.995 { self.art_mix = 1.; self.art_before = None; }
+        if (self.art_amount - target).abs() < 0.005 { self.art_amount = target; }
+        if self.art_amount < 0.005 && ready.is_none() { self.art_now = None; }
+        if self.art_mix < 1. || self.art_amount != target {
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+        }
     }
     fn select_art(&mut self, track: &Track) {
         if self.art_key == track.id {

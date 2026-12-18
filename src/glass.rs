@@ -5,6 +5,37 @@
 //! Text and controls are drawn by egui on top, so they stay crisp. The shader caps how
 //! bright the field and panes can get, which keeps text contrast at WCAG AA (see `glass.frag`).
 use eframe::glow::{self, HasContext};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Edge of the smudged cover thumbnail, in pixels. It is blurred hard on the CPU, so the
+/// GPU's linear filtering stretches it over the whole window without visible steps.
+pub const SMUDGE: u32 = 64;
+
+/// A tiny, heavily blurred square of a song's cover art: the backdrop while it plays.
+pub struct Smudge {
+    pub id: String,
+    pub rgba: Vec<u8>,
+}
+
+impl Smudge {
+    /// Crops the cover to its centre square (dropping the black bars of a 4:3 YouTube
+    /// thumbnail first), shrinks it and blurs it until no detail is left, only colour.
+    pub fn from_image(id: String, image: &image::DynamicImage) -> Self {
+        let rgb = image.to_rgb8();
+        let (w, h) = rgb.dimensions();
+        // hqdefault: a 16:9 picture letterboxed inside 4:3. Keep the middle three quarters.
+        let (y0, ch) = if w * 3 == h * 4 { (h / 8, h * 3 / 4) } else { (0, h) };
+        let side = w.min(ch).max(1);
+        let x0 = (w - side) / 2;
+        let y0 = y0 + (ch - side) / 2;
+        let square = image::imageops::crop_imm(&rgb, x0, y0, side, side).to_image();
+        let small = image::imageops::resize(&square, SMUDGE, SMUDGE, image::imageops::FilterType::Triangle);
+        let soft = image::imageops::blur(&small, 3.2);
+        let rgba = soft.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        Self { id, rgba }
+    }
+}
 
 /// Up to eight floating panes: `[x, y, width, height]` in points, and a corner radius each.
 pub const PANES: usize = 8;
@@ -12,10 +43,12 @@ pub const PANES: usize = 8;
 pub struct Glass {
     program: glow::Program,
     vao: glow::VertexArray,
+    /// Uploaded cover smudges, by track id. Only the two in use are kept.
+    art: HashMap<String, glow::Texture>,
 }
 
 /// Everything the shader needs for one frame.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Frame {
     pub size: [f32; 2],
     pub time: f32,
@@ -28,6 +61,13 @@ pub struct Frame {
     pub clear: f32,
     pub panes: [[f32; 4]; PANES],
     pub radii: [f32; PANES],
+    /// The playing song's smudged cover, and the one it is fading in over.
+    pub art: Option<Arc<Smudge>>,
+    pub art_before: Option<Arc<Smudge>>,
+    /// 0 shows `art_before`, 1 shows `art` (the crossfade between songs).
+    pub art_mix: f32,
+    /// How much of the cover backdrop shows: 0 none (stopped), 1 all (playing).
+    pub art_amount: f32,
 }
 
 impl Glass {
@@ -55,11 +95,49 @@ impl Glass {
                 gl.delete_shader(shader)
             }
             let vao = gl.create_vertex_array()?;
-            Ok(Self { program, vao })
+            Ok(Self { program, vao, art: HashMap::new() })
         }
     }
 
-    pub fn paint(&self, gl: &glow::Context, f: &Frame) {
+    /// Uploads a smudge the first time it is needed, and frees ones no longer shown.
+    fn texture(&mut self, gl: &glow::Context, smudge: &Smudge) -> Option<glow::Texture> {
+        if let Some(t) = self.art.get(&smudge.id) {
+            return Some(*t);
+        }
+        unsafe {
+            let t = gl.create_texture().ok()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            for (key, value) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+            }
+            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+            gl.tex_image_2d(
+                glow::TEXTURE_2D, 0, glow::RGBA8 as i32, SMUDGE as i32, SMUDGE as i32, 0,
+                glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&smudge.rgba)),
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            self.art.insert(smudge.id.clone(), t);
+            Some(t)
+        }
+    }
+
+    pub fn paint(&mut self, gl: &glow::Context, f: &Frame) {
+        let keep: Vec<&str> = [&f.art, &f.art_before].iter().filter_map(|a| a.as_ref().map(|s| s.id.as_str())).collect();
+        let stale: Vec<String> = self.art.keys().filter(|k| !keep.contains(&k.as_str())).cloned().collect();
+        for key in stale {
+            if let Some(t) = self.art.remove(&key) {
+                unsafe { gl.delete_texture(t) }
+            }
+        }
+        let now = f.art.as_ref().and_then(|s| self.texture(gl, s));
+        let before = f.art_before.as_ref().and_then(|s| self.texture(gl, s));
+        // With one cover, both slots show it; the crossfade only matters between two.
+        let (now, before) = (now.or(before), before.or(now));
         unsafe {
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
@@ -74,14 +152,29 @@ impl Glass {
             let flat: Vec<f32> = f.panes.iter().flatten().copied().collect();
             gl.uniform_4_f32_slice(at("u_panes[0]").as_ref(), &flat);
             gl.uniform_1_f32_slice(at("u_radii[0]").as_ref(), &f.radii);
+            let amount = if now.is_some() { f.art_amount } else { 0. };
+            gl.uniform_1_f32(at("u_art").as_ref(), amount);
+            gl.uniform_1_f32(at("u_art_mix").as_ref(), f.art_mix);
+            for (unit, (name, texture)) in [("u_art_now", now), ("u_art_before", before)].into_iter().enumerate() {
+                gl.active_texture(glow::TEXTURE0 + unit as u32);
+                gl.bind_texture(glow::TEXTURE_2D, texture);
+                gl.uniform_1_i32(at(name).as_ref(), unit as i32);
+            }
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            for unit in [1, 0] {
+                gl.active_texture(glow::TEXTURE0 + unit);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+            }
             gl.bind_vertex_array(None);
             gl.use_program(None);
         }
     }
 
-    pub fn destroy(&self, gl: &glow::Context) {
+    pub fn destroy(&mut self, gl: &glow::Context) {
         unsafe {
+            for (_, t) in self.art.drain() {
+                gl.delete_texture(t)
+            }
             gl.delete_program(self.program);
             gl.delete_vertex_array(self.vao)
         }

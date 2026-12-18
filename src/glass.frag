@@ -10,6 +10,12 @@ uniform vec3 u_accent;
 uniform vec3 u_secondary;
 uniform vec4 u_panes[8];
 uniform float u_radii[8];
+// The cover backdrop: the playing song's smudged cover, the one it fades in over,
+// the fade between them, and how much of the backdrop shows (0 stopped, 1 playing).
+uniform sampler2D u_art_now;
+uniform sampler2D u_art_before;
+uniform float u_art_mix;
+uniform float u_art;
 
 // Contrast caps (relative luminance). Text is drawn on top of this pass, so capping the
 // backdrop keeps every text colour at WCAG AA: TEXT_3 (L 0.35) on 0.030 is 5.0:1 and on a
@@ -20,6 +26,23 @@ const float PANE_CAP = 0.031;
 float sdRound(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
 float luma(vec3 c) { return dot(pow(max(c, 0.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722)); }
 vec3 cap(vec3 c, float most) { float l = luma(c); return l > most ? c * pow(most / l, 1.0 / 2.2) : c; }
+
+// The cover, smudged: scaled to fill the window (cropping its sides or top), zoomed in so
+// its edges never show, drifting very slowly, then darkened and a little more saturated so
+// it reads as coloured light rather than a picture. The caps in main() keep text readable.
+vec3 cover(vec2 q) {
+  float t = u_time * 0.05;
+  float aspect = u_size.x / u_size.y;
+  vec2 c = q - 0.5;
+  c *= aspect > 1.0 ? vec2(1.0, 1.0 / aspect) : vec2(aspect, 1.0);
+  vec2 st = 0.5 + c / 1.3 + vec2(sin(t) * 0.03, cos(t * 0.8) * 0.03);
+  vec3 now = texture(u_art_now, st).rgb;
+  vec3 before = texture(u_art_before, st).rgb;
+  vec3 art = mix(before, now, u_art_mix);
+  float grey = dot(art, vec3(0.299, 0.587, 0.114));
+  art = max(mix(vec3(grey), art, 1.35), 0.0);
+  return art * 0.26 + vec3(0.012, 0.012, 0.016);
+}
 
 // The field behind everything: near-black ink with broad, slowly drifting artwork light.
 // The brightest bloom sits behind the sidebar, as a glow seen through the glass.
@@ -38,7 +61,9 @@ vec3 scene(vec2 q) {
   float warm = exp(-length((q - vec2(0.22, 0.42) - drift) * vec2(1.2, 1.0)) * 2.2);
   float cool = exp(-length((q - vec2(0.85, 0.72) + drift) * vec2(1.0, 1.2)) * 2.5);
   vec3 ambient = ink + u_accent * warm * 0.55 + u_secondary * cool * 0.42;
-  return mix(calm, ambient, u_immersive);
+  vec3 field = mix(calm, ambient, u_immersive);
+  if (u_art < 0.001) return field;
+  return mix(field, cover(q), u_art);
 }
 
 // Frosted sample: the field averaged over a small disc (cheap blur), offset by refraction.
@@ -63,9 +88,11 @@ void main() {
   vec2 p = q * u_size;
   vec3 bg = cap(scene(q), FIELD_CAP);
   // Full screen puts lyrics straight on the field, so there it stays as dense as a pane.
-  float alpha = mix(fieldAlpha(), paneAlpha(), u_immersive);
-  bg *= mix(1.0, 0.6, step(0.001, u_clear) * u_immersive);
-  float paneA = paneAlpha();
+  // While a song plays its cover replaces the desktop, so every layer turns opaque and the
+  // extra darkening that guards text against a bright wallpaper is no longer needed.
+  float alpha = mix(mix(fieldAlpha(), paneAlpha(), u_immersive), 1.0, u_art);
+  bg *= mix(1.0, 0.6, step(0.001, u_clear) * u_immersive * (1.0 - u_art));
+  float paneA = mix(paneAlpha(), 1.0, u_art);
   // Soft vignette, darker toward the bottom.
   bg *= 0.86 + 0.14 * (1.0 - q.y);
   for (int i = 0; i < 8; i++) {
@@ -87,7 +114,8 @@ void main() {
     vec3 glass = frosted(q, offset);
     // Milky frost: lift the blurred field toward a cool white, brighter toward the top.
     float top = 1.0 - clamp((p.y - pane.y) / pane.w, 0.0, 1.0);
-    glass = glass * 1.15 + vec3(0.075, 0.078, 0.086) + vec3(0.014) * top;
+    // Over a cover the frost is thinner, so the cover's colour carries through the pane.
+    glass = glass * mix(1.15, 1.3, u_art) + mix(vec3(0.075, 0.078, 0.086), vec3(0.03, 0.031, 0.035), u_art) + vec3(0.014) * top;
     glass = cap(glass, PANE_CAP);
     // Rim light: a bright hairline on the top-left edge, a dimmer one opposite, and a
     // highlight that follows the pointer. It sits within 2 px of the edge, clear of text.
@@ -96,7 +124,7 @@ void main() {
     vec2 toward = normalize(u_pointer - c + vec2(0.01));
     float spec = pow(max(dot(n, toward), 0.0), 10.0);
     // See-through: the pane darkens as it clears, so what shows through can't wash out its text.
-    glass *= mix(1.0, 0.44, step(0.001, u_clear));
+    glass *= mix(1.0, 0.44, step(0.001, u_clear) * (1.0 - u_art));
     glass += vec3(0.96, 0.98, 1.0) * edge * (0.05 + 0.16 * key + 0.06 * spec);
     float inside = 1.0 - smoothstep(-0.7, 0.7, d);
     bg = mix(bg, glass, inside);

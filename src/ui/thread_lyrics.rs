@@ -71,13 +71,15 @@ impl Nigtube {
         // Header: a round cover, the artist, and the song, centred like a conversation's title.
         let header_h = 92.;
         // A broad, soft light in the song's colour behind the header, like a lamp over the thread.
-        {
+        // The smudged cover already lights the thread while a song plays, so the lamp fades out.
+        let lamp = 0.0045 * (1. - self.art_amount);
+        if lamp > 0.0001 {
             let glow = theme::accent(&ctx);
             let centre = Pos2::new(area.center().x, area.top() + area.height() * 0.22);
             let reach = (area.width() * 0.34).clamp(220., 420.);
             for ring in 0..28 {
                 let r = reach * (1. - ring as f32 / 28.);
-                ui.painter().circle_filled(centre, r, glow.gamma_multiply(0.0045));
+                ui.painter().circle_filled(centre, r, glow.gamma_multiply(lamp));
             }
         }
         if let Some(track) = &track {
