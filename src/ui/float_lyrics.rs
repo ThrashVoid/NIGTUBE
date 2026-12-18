@@ -191,7 +191,7 @@ impl Nigtube {
                 let filled = if animate { sweep(position, line.time, lines.get(index + 1).map(|n| n.time), chars) } else { 1. };
                 if filled < 1. { moving = true; }
                 let bright = color::TEXT.gamma_multiply(edge * lit);
-                paint_sweep(&painter, galley, rect.min, filled, bright);
+                paint_fill(&painter, galley, rect.min, filled, bright);
             }
         }
         if let Some(time) = seek {
@@ -210,7 +210,7 @@ fn smoothstep(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-fn paint_sweep(painter: &egui::Painter, galley: &Arc<egui::Galley>, at: Pos2, share: f32, color: Color32) {
+pub(crate) fn paint_fill(painter: &egui::Painter, galley: &Arc<egui::Galley>, at: Pos2, share: f32, color: Color32) {
     if share <= 0. { return; }
     let rows: Vec<Rect> = galley.rows.iter().map(|r| r.rect().translate(at.to_vec2())).collect();
     let total: f32 = rows.iter().map(|r| r.width()).sum();

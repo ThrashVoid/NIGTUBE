@@ -95,6 +95,13 @@ struct Nigtube {
     lyric_springs: Vec<ui::float_lyrics::Spring>,
     lyric_scroll: f32,
     lyric_motion_key: String,
+    /// Lyrics shown as a text thread (default) or as the floating, Apple Music-style column.
+    lyrics_thread: bool,
+    /// Text-thread lyrics: per-line springs, the reader's scroll back through history, and the
+    /// lyrics they belong to.
+    thread_springs: Vec<Option<ui::float_lyrics::Spring>>,
+    thread_scroll: f32,
+    thread_key: String,
     /// The full-screen Up next card's rect from the last frame, drawn as a glass pane.
     full_card: Option<Rect>,
     #[cfg(all(windows,feature="desktop"))]
@@ -212,6 +219,10 @@ impl Nigtube {
             lyrics_manual_until: 0.,
             lyric_springs: Vec::new(),
             lyric_scroll: 0.,
+            lyrics_thread: preferences["lyricsThread"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-floating-lyrics"),
+            thread_springs: Vec::new(),
+            thread_scroll: 0.,
+            thread_key: String::new(),
             lyric_motion_key: String::new(),
             full_card: None,
             #[cfg(all(windows,feature="desktop"))]
@@ -950,7 +961,7 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"glass":self.glass,"sidebar":self.sidebar_open}),
+            serde_json::json!({"live":self.live,"glass":self.glass,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread}),
         );}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.lock().unwrap().destroy(gl);

@@ -26,6 +26,10 @@ The app can export its own OpenGL-rendered frame using `--render-preview <absolu
 
 Reviewed Home at desktop and compact widths, plus the immersive player. Unit checks cover metadata separation, shelf ordering, palette extraction and the existing audio/lyrics routines. The wasm build is also checked. These render checks are visual/layout checks, not a new live playback benchmark.
 
+## Text-thread lyrics
+
+The default lyric view reads like a message thread. A centred header carries the 44 px round cover, artist and title over a soft accent glow. Lines pair up on the right, then the left, with bracketed ad-libs replying from the opposite side. The sung line is a 26 px bold bubble (22 px in narrow windows) with a brighter rim and glow; its fill sweeps white across the words, and the words still to come sit in a cool blue-grey. When the next line starts, the old bubble springs down to 14 px history and everything above slides up and fades under the header. Instrumental breaks show a typing bubble on the side of the next line. Bubbles are buttons that seek, wheel scrolling pauses follow for eight seconds, and with Animations off nothing moves. The lyrics ⋯ menu's Show as a text thread switch brings back the floating style.
+
 ## Floating lyrics
 
 Full-screen lyrics follow Apple Music's pattern: large bold lines, the sung line bright and sharp with a sweep that fills it as it is sung, resting lines in the tertiary grey (4.9:1 or better on the capped backdrop), and lines two or more away from the sung one softly blurred. Each line rides its own spring, slightly softer the further below the sung line it sits, so a line change ripples down the column. Lines fade at the column's top and bottom. Hover, keyboard focus and manual scrolling sharpen the text; clicking a line seeks to it, and each line is announced as a button. With Animations off there is no motion, blur or sweep.

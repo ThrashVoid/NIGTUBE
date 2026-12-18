@@ -6,6 +6,7 @@ pub mod home;
 pub mod lists;
 pub mod overlays;
 pub mod shell;
+pub mod thread_lyrics;
 
 use crate::buttons;
 use crate::icons::{self, Icon};

@@ -47,7 +47,9 @@ render home-loading preview-loading.json 1460x960
 render nothing-playing preview-idle.json 1460x960
 render player preview-home.json 1460x960 --preview-full
 render player-compact preview-home.json 1040x700 --preview-full
-render lyrics preview-home.json 1460x960 --preview-lyrics
+render lyrics preview-thread.json 1460x960 --preview-lyrics
+render lyrics-compact preview-thread.json 1040x700 --preview-lyrics
+render lyrics-floating preview-home.json 1460x960 --preview-lyrics --preview-floating-lyrics
 render queue preview-home.json 1460x960 --preview-queue
 render queue-hover preview-queue-hover.json 1460x960 --preview-queue
 render menu-account preview-menu-account.json 1460x960

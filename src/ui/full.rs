@@ -33,6 +33,7 @@ impl Nigtube {
                         egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| {
                             ui.set_min_width(280.);
                             buttons::menu_heading(ui, "Lyrics");
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.lyrics_thread, "Show as a text thread"); });
                             ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
                             ui.horizontal(|ui| {
                                 ui.add_space(space::S);
@@ -168,6 +169,14 @@ impl Nigtube {
         self.sidebar(ctx, layout.sidebar, open);
         self.full_toolbar(ctx, top);
         let bottom = screen.bottom() - FLOAT_GAP;
+        if self.lyrics_thread {
+            // The thread takes the whole stage: its own header names the song.
+            let stage = Rect::from_min_max(Pos2::new(top.left(), top.bottom() + FLOAT_GAP + 8.), Pos2::new(top.right(), bottom));
+            Self::region(ctx, "thread-lyrics", stage, egui::Margin::ZERO, |ui| {
+                self.thread_lyrics(ui, stage);
+            });
+            return;
+        }
         let area = Rect::from_min_max(Pos2::new(top.left() + 32., top.bottom() + 32.), Pos2::new(top.right() - 32., bottom - 32.));
         let left_width = (area.width() * 0.3).clamp(260., 400.);
         let left = Rect::from_min_size(area.min, Vec2::new(left_width, area.height()));
