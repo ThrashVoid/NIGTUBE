@@ -420,7 +420,7 @@ impl Nigtube {
             dialog_title(ui, "Appearance", "Glass, see-through, motion and the logo intro", &mut open);
             ui.add_enabled_ui(self.shader.is_some(), |ui| buttons::switch(ui, &mut self.glass, "Glass"));
             ui.add_space(space::XS);
-            ui.add(egui::Label::new(text(if self.shader.is_some() { "See-through, frosted panels. Turn off for solid panels." } else { "Glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels." }, Type::Caption)).wrap());
+            ui.add(egui::Label::new(text(if self.shader.is_some() { "Panels lit by the artwork, with glowing edges. Turn off for solid panels." } else { "Glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels." }, Type::Caption)).wrap());
             ui.add_space(space::L);
             let can = self.glass && self.shader.is_some();
             ui.add_enabled_ui(can, |ui| buttons::switch(ui, &mut self.see_through, "See-through window"));
