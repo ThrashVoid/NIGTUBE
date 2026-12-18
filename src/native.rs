@@ -572,12 +572,49 @@ fn executable(name: &str) -> PathBuf {
 }
 fn command(name: &str) -> Command {
     let mut c = Command::new(executable(name));
+    // yt-dlp otherwise prints in the console code page, and its messages
+    // (curly quotes included) arrive garbled when read as UTF-8.
+    c.env("PYTHONIOENCODING", "utf-8");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         c.creation_flags(0x08000000);
     }
     c
+}
+/// The signed-in session as a Netscape cookie file for one yt-dlp run. It is
+/// written to the app's private data folder and removed when dropped.
+struct SessionCookies(PathBuf);
+impl SessionCookies {
+    fn write() -> Option<Self> {
+        let header = crate::music::session_cookie_header()?;
+        Self::write_header(&header, &data_dir().join("run"))
+    }
+    fn write_header(header: &str, dir: &Path) -> Option<Self> {
+        let expires = now() + 3600;
+        let mut text = String::from("# Netscape HTTP Cookie File\n");
+        let mut count = 0;
+        for part in header.split(';') {
+            let Some((name, value)) = part.trim().split_once('=') else { continue };
+            if name.is_empty() || name.contains(['\t', '\r', '\n', ' ']) || value.contains(['\t', '\r', '\n']) { continue; }
+            text.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t{expires}\t{name}\t{value}\n"));
+            count += 1;
+        }
+        if count == 0 { return None; }
+        std::fs::create_dir_all(dir).ok()?;
+        let mut nonce = [0u8; 8];
+        rand::thread_rng().fill_bytes(&mut nonce);
+        let path = dir.join(format!("session-{}.txt", nonce.iter().map(|b| format!("{b:02x}")).collect::<String>()));
+        std::fs::write(&path, text).ok()?;
+        Some(Self(path))
+    }
+}
+impl Drop for SessionCookies {
+    fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); }
+}
+/// YouTube's "Sign in to confirm you're not a bot" refusal.
+fn is_bot_check(error: &str) -> bool {
+    error.contains("not a bot") || error.contains("Sign in to confirm")
 }
 fn download_command(id: &str, dir: &Path) -> Command {
     let mut c = command("yt-dlp.exe");
@@ -1045,16 +1082,30 @@ fn resolve_stream(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedS
 }
 fn resolve_stream_ytdlp(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedStream>{
     let _t = crate::trace::span("stream.resolve_ytdlp", id);
-    match resolve_stream_profile(state,id,generation,true){
-        Err(e) if e.contains("Requested format is not available")||e.contains("No direct audio stream is available")=>resolve_stream_profile(state,id,generation,false),
+    let result = match resolve_stream_profile(state,id,generation,true,None){
+        Err(e) if e.contains("Requested format is not available")||e.contains("No direct audio stream is available")=>resolve_stream_profile(state,id,generation,false,None),
         result=>result,
+    };
+    match result {
+        // YouTube refuses some anonymous lookups; the signed-in session gets through.
+        Err(e) if is_bot_check(&e) => match SessionCookies::write() {
+            Some(cookies) => {
+                crate::trace::log("stream.ytdlp", format_args!("bot check ({id}); retrying signed in"));
+                resolve_stream_profile(state, id, generation, false, Some(&cookies.0)).map_err(|e| {
+                    if is_bot_check(&e) { "YouTube is still asking to confirm you're not a bot. Sign out and sign in with Google again, then retry.".into() } else { e }
+                })
+            }
+            None => Err("YouTube asked to confirm you're not a bot. Sign in with Google, then play the song again.".into()),
+        },
+        result => result,
     }
 }
-fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast:bool) -> Result<ResolvedStream> {
+fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast:bool, cookies:Option<&Path>) -> Result<ResolvedStream> {
     let mut c = command("yt-dlp.exe");
     c.args(["--ignore-config", "--force-ipv4", "--no-playlist", "--no-warnings", "--skip-download", "--dump-single-json", "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0", "--js-runtimes"])
         .arg(format!("node:{}", executable("node.exe").display()));
     if fast{c.args(["--extractor-args","youtube:player_client=visionos;player_skip=initial_data"]);}
+    if let Some(path) = cookies { c.arg("--cookies").arg(path); }
     c.args(["-f", "bestaudio[ext=m4a][protocol=https]/bestaudio[ext=mp4][protocol=https]", "--"])
         .arg(format!("https://www.youtube.com/watch?v={id}"))
         .stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -1953,4 +2004,34 @@ pub fn save_history(history: &[Recent]) {
         data_dir().join("recent.json"),
         serde_json::to_vec(history).unwrap_or_default(),
     );
+}
+#[cfg(test)]
+mod session_cookie_tests {
+    use super::*;
+    #[test]
+    fn writes_youtube_cookie_file_and_removes_it() {
+        let dir = std::env::temp_dir().join(format!("nigtube-cookie-test-{}", std::process::id()));
+        let file = SessionCookies::write_header("SAPISID=abc/1; __Secure-3PAPISID=x=y; bad\tname=1; PREF=f6=40; novalue", &dir).unwrap();
+        let path = file.0.clone();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# Netscape HTTP Cookie File\n"));
+        assert!(text.contains(".youtube.com\tTRUE\t/\tTRUE\t"));
+        assert!(text.contains("\tSAPISID\tabc/1\n"));
+        assert!(text.contains("\t__Secure-3PAPISID\tx=y\n"));
+        assert!(text.contains("\tPREF\tf6=40\n"));
+        assert!(!text.contains("bad"));
+        assert_eq!(text.lines().count(), 4);
+        drop(file);
+        assert!(!path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn empty_header_writes_nothing() {
+        assert!(SessionCookies::write_header("  ; novalue", &std::env::temp_dir()).is_none());
+    }
+    #[test]
+    fn spots_the_bot_check() {
+        assert!(is_bot_check("Could not start this stream: ERROR: [youtube] h-zuG75Ds-w: Sign in to confirm you\u{2019}re not a bot. This helps protect our community."));
+        assert!(!is_bot_check("Could not start this stream: ERROR: Video unavailable"));
+    }
 }

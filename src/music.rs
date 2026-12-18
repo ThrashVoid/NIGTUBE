@@ -483,6 +483,12 @@ mod session {
 pub fn has_browser_session() -> bool {
     session::load().is_some()
 }
+/// The saved session's Cookie header, for the stream resolver when YouTube
+/// refuses an anonymous lookup. Never logged or written anywhere by this call.
+#[cfg(feature = "desktop")]
+pub fn session_cookie_header() -> Option<String> {
+    session::load().map(|browser| browser.cookie)
+}
 #[cfg(feature = "desktop")]
 pub fn clear_browser_session() {
     session::clear();
