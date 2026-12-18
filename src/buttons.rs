@@ -43,6 +43,134 @@ pub fn surface(ui: &egui::Ui, r: Rect, response: &egui::Response, selected: bool
     if r.height() > size::HIT_L { focus_ring_inside(ui, response, r, rounding) } else { focus_ring(ui, response, r, rounding) }
 }
 
+/// Liquid glass: a clear lens whose edges catch the light. It is not frosted, so nothing
+/// behind it is blurred: the centre stays nearly clear, the rim thickens and brightens toward
+/// the light, and a soft caustic gathers along the lower inside edge. The light leans toward
+/// the pointer while it is over the control, and pressing squeezes the lens like a drop of
+/// liquid. Only the painted shape moves; the hit area never does.
+pub struct Liquid {
+    /// The glass colour. White makes clear glass; the primary colour makes milky glass.
+    pub tint: Color32,
+    /// How much tint sits at the rim (0–1). The centre carries about 40 % of it.
+    pub body: f32,
+    pub hover: f32,
+    pub down: f32,
+    /// Pointer position, when it is over the control.
+    pub pointer: Option<Pos2>,
+}
+
+/// The lens's painted bounds for its hover and press state: it swells a little on hover and
+/// squashes on press, wider and shorter, so it reads as liquid rather than a hard key.
+fn liquid_bounds(r: Rect, hover: f32, down: f32) -> Rect {
+    let grow = 1. + hover * 0.03;
+    let sx = grow + down * 0.05;
+    let sy = grow - down * 0.07;
+    Rect::from_center_size(r.center(), Vec2::new(r.width() * sx, r.height() * sy))
+}
+
+fn unmultiplied(c: Color32, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (alpha.clamp(0., 1.) * 255.) as u8)
+}
+
+pub fn liquid(painter: &egui::Painter, r: Rect, rounding: f32, glass: &Liquid) {
+    let Liquid { tint, body, hover, down, pointer } = *glass;
+    if body <= 0.005 { return; }
+    let r = liquid_bounds(r, hover, down);
+    let rounding = rounding.min(r.height() * 0.5).min(r.width() * 0.5);
+    let c = r.center();
+    let vis = (body / 0.2).min(1.);
+    // A soft contact shadow lifts the lens off the surface; it tightens as the lens is pressed.
+    for (i, a) in [(3., 10.), (2., 16.), (1., 22.)] {
+        let lift = (1. - down * 0.6) * vis;
+        painter.rect_filled(r.translate(Vec2::new(0., i * 0.8 * (1. - down * 0.5))).expand(i), rounding + i, Color32::from_black_alpha((a * lift) as u8));
+    }
+    // Light comes from the upper left, leaning toward the pointer while it is near.
+    let mut light = Vec2::new(-0.55, -0.85).normalized();
+    if let Some(p) = pointer {
+        let to = (p - c) / (r.size() * 0.5).max(Vec2::splat(1.));
+        if to.length() > 0.05 { light = (light * (1. - hover * 0.7) + to.normalized() * hover * 0.7).normalized(); }
+    }
+    let half = (r.size() * 0.5).max(Vec2::splat(1.));
+    let facing = move |p: Pos2| { let n = (p - c) / half; if n.length() < 1e-3 { 0. } else { n.normalized().dot(light) } };
+    // Body: a fan from a nearly clear centre to a denser, light-catching rim.
+    let mut outline = Vec::new();
+    egui::epaint::tessellator::path::rounded_rectangle(&mut outline, r, egui::epaint::CornerRadiusF32::same(rounding));
+    let mut mesh = egui::epaint::Mesh::default();
+    // The body is painted as rings from the rim inward, so the light can vary across it:
+    // a sheen across the upper half, a caustic gathered along the lower edge, and a rim that
+    // thickens where it faces the light. Clear glass keeps a nearly clear centre; milky glass
+    // (the primary colour) stays dense, so dark text and glyphs on it keep their contrast.
+    let milky = body > 0.5;
+    let smooth = |a: f32, b: f32, x: f32| { let t = ((x - a) / (b - a)).clamp(0., 1.); t * t * (3. - 2. * t) };
+    let field = move |p: Pos2, e: f32| -> Color32 {
+        let k = facing(p);
+        let y = ((p.y - r.top()) / r.height()).clamp(0., 1.);
+        let sheen = smooth(0.58, 0.04, y);
+        let caustic = smooth(0.55, 1., y) * e * e;
+        let rim = k.max(0.) * e.powi(6);
+        if milky {
+            let base = icons::lerp(tint, Color32::from_rgb(206, 210, 217), 0.55);
+            let base = icons::lerp(base, Color32::WHITE, (sheen * 0.85 + rim * 0.6).min(1.));
+            let base = icons::lerp(base, Color32::from_rgb(232, 235, 240), caustic * 0.8);
+            unmultiplied(base, body)
+        } else {
+            let a = 0.38 + e * e * 0.45 + sheen * 0.35 + caustic * (0.6 + hover * 0.3) + rim * 0.5;
+            unmultiplied(tint, body * a)
+        }
+    };
+    let edge = move |p: Pos2| field(p, 1.);
+    const RINGS: [f32; 4] = [1., 0.8, 0.55, 0.3];
+    let n = outline.len() as u32;
+    for e in RINGS {
+        for p in &outline { let q = c + (*p - c) * e; mesh.colored_vertex(q, field(q, e)); }
+    }
+    for ring in 0..RINGS.len() as u32 - 1 {
+        for i in 0..n {
+            let (a, b) = (ring * n + i, ring * n + (i + 1) % n);
+            mesh.add_triangle(a, b, a + n);
+            mesh.add_triangle(b, b + n, a + n);
+        }
+    }
+    let centre = mesh.vertices.len() as u32;
+    mesh.colored_vertex(c, field(c, 0.));
+    let last = (RINGS.len() as u32 - 1) * n;
+    for i in 0..n { mesh.add_triangle(centre, last + i, last + (i + 1) % n); }
+    painter.add(egui::Shape::mesh(mesh));
+    // The fan has hard edges, so trace them once with an anti-aliased line in the same colours.
+    painter.add(egui::Shape::Path(egui::epaint::PathShape { points: outline.clone(), closed: true, fill: Color32::TRANSPARENT, stroke: egui::epaint::PathStroke::new_uv(1_f32, move |_, p| edge(p)) }));
+    // Rim: thick and bright where it faces the light, a fainter back-light opposite.
+    let strength = (0.75 + hover * 0.25 + down * 0.15) * vis;
+    let rim = egui::epaint::PathStroke::new_uv(1.25_f32, move |_, p| {
+        let k = facing(p);
+        let a = k.max(0.).powf(1.6) * 0.85 + (-k).max(0.).powf(2.2) * 0.4 + 0.1;
+        Color32::from_white_alpha((a * strength * 200.) as u8)
+    });
+    painter.add(egui::Shape::Path(egui::epaint::PathShape { points: outline.clone(), closed: true, fill: Color32::TRANSPARENT, stroke: rim }));
+    // A second, inner edge on the lit side gives the glass its thickness.
+    let inner = r.shrink(1.75);
+    if inner.width() > 4. && inner.height() > 4. {
+        let mut edge = Vec::new();
+        egui::epaint::tessellator::path::rounded_rectangle(&mut edge, inner, egui::epaint::CornerRadiusF32::same((rounding - 1.75).max(0.)));
+        let glint = egui::epaint::PathStroke::new_uv(1_f32, move |_, p| {
+            let k = facing(p);
+            Color32::from_white_alpha(((k - 0.35).max(0.) * 1.5 * strength * 110.) as u8)
+        });
+        painter.add(egui::Shape::Path(egui::epaint::PathShape { points: edge, closed: true, fill: Color32::TRANSPARENT, stroke: glint }));
+    }
+}
+
+/// Liquid glass for an icon or round button: clear glass that appears on hover and stays for
+/// the selected state, so a resting toolbar is calm and the lens shows where the pointer is.
+pub fn glass_surface(ui: &egui::Ui, r: Rect, response: &egui::Response, selected: bool, rounding: f32) {
+    let (enabled, hover, down) = states(ui, response);
+    let shown = if enabled { (if selected { 1_f32 } else { 0. }).max(hover).max(down) } else if selected { 0.6 } else { 0. };
+    let body = shown * (0.13 + hover * 0.03 + down * 0.04);
+    let pointer = if response.hovered() { ui.ctx().pointer_hover_pos() } else { None };
+    liquid(ui.painter(), r, rounding, &Liquid { tint: Color32::WHITE, body, hover, down, pointer });
+    if hover > 0.01 && hover < 0.99 || down > 0.01 && down < 0.99 { ui.ctx().request_repaint(); }
+    focus_ring(ui, response, r, rounding);
+}
+
 /// The one high-emphasis action on a surface: a light pill with dark text, neutral so it
 /// never fights the artwork colour.
 #[derive(Clone, Copy, PartialEq)]
@@ -65,17 +193,18 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, kind: Kind, size
     let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let (enabled, hover, down) = states(ui, &response);
     let rounding = r.height() * 0.5;
-    let (fill, fg) = match kind {
-        Kind::Primary if enabled => (icons::lerp(color::PRIMARY, color::TEXT_2, hover * 0.3 + down * 0.3), color::ON_PRIMARY),
-        Kind::Primary => (state::DISABLED, color::TEXT_DISABLED),
-        Kind::Secondary => (if enabled { state_layer(0.25 + hover * 0.35 + down * 0.25) } else { Color32::TRANSPARENT }, if enabled { color::TEXT } else { color::TEXT_DISABLED }),
-        Kind::Ghost => (state_layer(hover * 0.4 + down * 0.25), if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED }),
+    let pointer = if response.hovered() { ui.ctx().pointer_hover_pos() } else { None };
+    // Primary is milky glass dense enough to keep dark text at 7:1; Secondary is clear glass
+    // with a lit rim; Ghost turns into clear glass on hover.
+    let (tint, body, fg) = match kind {
+        Kind::Primary if enabled => (color::PRIMARY, 0.9 + hover * 0.05, color::ON_PRIMARY),
+        Kind::Primary => (state::DISABLED, 1., color::TEXT_DISABLED),
+        Kind::Secondary => (Color32::WHITE, if enabled { 0.1 + hover * 0.04 + down * 0.04 } else { 0.05 }, if enabled { color::TEXT } else { color::TEXT_DISABLED }),
+        Kind::Ghost => (Color32::WHITE, (hover.max(down)) * (0.13 + down * 0.04), if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED }),
     };
-    let body = r;
-    ui.painter().rect_filled(body, rounding, fill);
-    if kind == Kind::Secondary {
-        ui.painter().rect_stroke(body, rounding, Stroke::new(1_f32, if enabled { color::CONTROL } else { color::STROKE_STRONG }), egui::StrokeKind::Inside);
-    }
+    let lens = if enabled { (hover, down) } else { (0., 0.) };
+    liquid(ui.painter(), r, rounding, &Liquid { tint, body, hover: lens.0, down: lens.1, pointer });
+    let body = liquid_bounds(r, lens.0, lens.1);
     focus_ring(ui, &response, r, rounding);
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), fg);
     let icon_w = if icon.is_some() { size::ICON_S + space::S } else { 0. };
@@ -112,14 +241,11 @@ pub fn link(ui: &mut egui::Ui, label: &str) -> egui::Response {
 pub fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::TEXT);
     let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 2. * space::L, size::HIT), egui::Sense::click());
-    let (enabled, hover, _) = states(ui, &response);
+    let (enabled, hover, down) = states(ui, &response);
     let rounding = r.height() * 0.5;
-    if selected {
-        ui.painter().rect_filled(r, rounding, color::PRIMARY);
-    } else {
-        ui.painter().rect_filled(r, rounding, state_layer(0.2 + hover * 0.35));
-        ui.painter().rect_stroke(r, rounding, Stroke::new(1_f32, color::CONTROL), egui::StrokeKind::Inside);
-    }
+    let pointer = if response.hovered() { ui.ctx().pointer_hover_pos() } else { None };
+    let (tint, body) = if selected { (color::PRIMARY, 0.9) } else { (Color32::WHITE, 0.08 + hover * 0.05) };
+    liquid(ui.painter(), r, rounding, &Liquid { tint, body, hover, down, pointer });
     let fg = if selected { color::ON_PRIMARY } else if enabled { color::TEXT } else { color::TEXT_DISABLED };
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, font(Type::BodyStrong), fg);
     focus_ring(ui, &response, r, rounding);
@@ -147,7 +273,9 @@ pub fn segmented(ui: &mut egui::Ui, id: &str, options: &[&str], selected: usize)
     let mut chosen = None;
     let thumb_x = ui.ctx().animate_value_with_time(egui::Id::new((id, "thumb")), outer.left() + 4. + widths[..selected].iter().sum::<f32>(), ui.style().animation_time);
     let thumb = Rect::from_min_size(Pos2::new(thumb_x, outer.top() + 4.), Vec2::new(widths[selected], outer.height() - 8.));
-    ui.painter().rect_filled(thumb, thumb.height() * 0.5, color::PRIMARY);
+    // The thumb is a milky glass lens that slides over the sunken track.
+    let moving = (thumb_x - (outer.left() + 4. + widths[..selected].iter().sum::<f32>())).abs().min(24.) / 24.;
+    liquid(ui.painter(), thumb, thumb.height() * 0.5, &Liquid { tint: color::PRIMARY, body: 0.9, hover: 0., down: moving * 0.6, pointer: None });
     for (i, (label, w)) in options.iter().zip(&widths).enumerate() {
         let r = Rect::from_min_size(Pos2::new(x, outer.top() + 4.), Vec2::new(*w, outer.height() - 8.));
         let response = ui.interact(r, egui::Id::new((id, i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -264,7 +392,17 @@ fn switch_track(ui: &egui::Ui, response: &egui::Response, tr: Rect, on: bool, en
     let knob_on = if crate::theme::luminance(accent) > 0.45 { color::ON_PRIMARY } else { Color32::WHITE };
     let knob_c = if enabled { icons::lerp(color::TEXT_2, knob_on, t) } else { color::TEXT_DISABLED };
     if t > 0.5 { ui.painter().circle_filled(knob + Vec2::new(0., 1.), radius_k, Color32::from_black_alpha((60. * dim) as u8)); }
-    ui.painter().circle_filled(knob, radius_k, knob_c);
+    // A glass bead: the knob swells into clear glass while the switch is pressed or moving.
+    let down = ui.ctx().animate_bool_with_time(response.id.with("press"), enabled && response.is_pointer_button_down_on(), ui.style().animation_time * 0.6);
+    let travel = (t * (1. - t) * 4.).max(down);
+    let bead = Rect::from_center_size(knob, Vec2::new(radius_k * 2. * (1. + travel * 0.45), radius_k * 2. * (1. + travel * 0.2)));
+    if travel > 0.02 {
+        ui.painter().circle_filled(knob, radius_k * (1. - travel * 0.25), knob_c.gamma_multiply(1. - travel * 0.6));
+        liquid(ui.painter(), bead, bead.height() * 0.5, &Liquid { tint: Color32::WHITE, body: 0.1 + 0.15 * (1. - travel), hover: 0., down: 0., pointer: None });
+        if travel < 0.99 { ui.ctx().request_repaint(); }
+    } else {
+        ui.painter().circle_filled(knob, radius_k, knob_c);
+    }
 }
 
 /// A full-width settings row: leading icon and label, with the switch at the end. The whole
@@ -509,6 +647,23 @@ pub fn avatar(painter: &egui::Painter, centre: Pos2, diameter: f32, name: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_pressed_lens_squashes_around_its_centre() {
+        let r = Rect::from_center_size(Pos2::new(50., 20.), Vec2::new(100., 40.));
+        let rest = liquid_bounds(r, 0., 0.);
+        let pressed = liquid_bounds(r, 1., 1.);
+        assert_eq!(rest, r);
+        assert!((pressed.center() - r.center()).length() < 1e-4);
+        assert!(pressed.width() > r.width() && pressed.height() < r.height(), "pressing spreads the lens like a drop");
+    }
+    #[test]
+    fn dark_text_stays_readable_on_the_shaded_part_of_milky_glass() {
+        let lum = |c: Color32| crate::theme::luminance(c);
+        // The darkest colour milky glass reaches, at its lower edge away from the light.
+        let shade = icons::lerp(color::PRIMARY, Color32::from_rgb(206, 210, 217), 0.55);
+        let ratio = (lum(shade) + 0.05) / (lum(color::ON_PRIMARY) + 0.05);
+        assert!(ratio >= 7., "{ratio}");
+    }
     #[test]
     fn disabled_primary_ignores_pointer_clicks() {
         let ctx=egui::Context::default();

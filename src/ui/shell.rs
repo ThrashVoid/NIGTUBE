@@ -206,7 +206,7 @@ impl Nigtube {
                 let cell = Rect::from_center_size(logo.center(), Vec2::splat(size::HIT));
                 let response = ui.interact(cell, egui::Id::new("sidebar-unfold"), egui::Sense::click());
                 let show = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), ui.style().animation_time);
-                buttons::surface(ui, cell, &response, false, size::HIT * 0.5);
+                buttons::glass_surface(ui, cell, &response, false, size::HIT * 0.5);
                 if show < 0.99 { egui::Image::new(&self.logo).tint(Color32::WHITE.gamma_multiply(1. - show)).paint_at(ui, logo); }
                 if show > 0.01 { icons::paint(ui.painter(), Rect::from_center_size(cell.center(), Vec2::splat(size::ICON)), Icon::Sidebar, color::TEXT.gamma_multiply(show)); }
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, fold_label));
@@ -226,7 +226,7 @@ impl Nigtube {
         let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player && self.full_lyrics, _ => !self.full_player && self.page == id };
         let (r, response) = ui.allocate_exact_size(Vec2::new(width, SIDE_ROW), egui::Sense::click());
         // 16 = the pane's 28 px corner less its 12 px inset, so the rows nest in the pane.
-        buttons::surface(ui, r, &response, selected, 16.);
+        buttons::glass_surface(ui, r, &response, selected, 16.);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
         let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
@@ -410,7 +410,7 @@ impl Nigtube {
         let (r, response) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::click());
         let connected = self.snapshot.connected;
         let name = if connected && !self.home_profile.is_empty() { self.home_profile.clone() } else if connected { "Your account".into() } else { "Sign in".into() };
-        buttons::surface(ui, r, &response, false, size::HIT * 0.5);
+        buttons::glass_surface(ui, r, &response, false, size::HIT * 0.5);
         if connected {
             buttons::avatar(ui.painter(), r.center(), 28., &name, theme::accent(ui.ctx()));
         } else {
@@ -622,8 +622,10 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
     let c = r.center();
     let label = if kind < 0 { "Previous" } else if kind > 0 { "Next" } else if playing { "Pause" } else { "Play" };
     if kind == 0 {
-        let radius = hit * 0.5 * (1. + hover * 0.04 - down * 0.06);
-        ui.painter().circle_filled(c, radius, if enabled { color::PRIMARY } else { crate::theme::state::DISABLED });
+        // Play is a milky glass bead: dense enough for the dark glyph, lit at the rim.
+        let pointer = if response.hovered() { ui.ctx().pointer_hover_pos() } else { None };
+        let tint = if enabled { color::PRIMARY } else { crate::theme::state::DISABLED };
+        buttons::liquid(ui.painter(), r, hit * 0.5, &buttons::Liquid { tint, body: if enabled { 0.92 } else { 1. }, hover, down, pointer });
         let glyph = if playing { Icon::Pause } else { Icon::Play };
         let g = (hit * 0.42).round();
         let offset = if playing { 0. } else { g * 0.06 };
@@ -632,7 +634,7 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
             ui.painter().circle_stroke(c, hit * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS));
         }
     } else {
-        buttons::surface(ui, r, &response, false, hit * 0.5);
+        buttons::glass_surface(ui, r, &response, false, hit * 0.5);
         let _ = down;
         let tint = if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED };
         icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(16.)), if kind < 0 { Icon::Previous } else { Icon::Next }, tint);

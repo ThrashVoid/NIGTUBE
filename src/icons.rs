@@ -200,7 +200,7 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     let enabled = ui.is_enabled() && response.enabled();
     // Selected toggles get a solid fill as well as the accent tint, so "on" never relies on colour alone.
     // Round, like the transport buttons beside them.
-    crate::buttons::surface(ui, r, &response, selected, hit * 0.5);
+    crate::buttons::glass_surface(ui, r, &response, selected, hit * 0.5);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("icon-hover"), enabled && (response.hovered() || response.has_focus()), ui.style().animation_time);
     let tint = if !enabled {
         color::TEXT_DISABLED
