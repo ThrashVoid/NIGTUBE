@@ -41,7 +41,6 @@ render() { # name fixture size [extra flags]
 }
 render home preview-home.json 1460x960
 render home-clear preview-home.json 1460x960 --preview-clearness 1
-render home-opaque preview-home.json 1460x960 --preview-opaque
 render home-compact preview-home.json 1040x700
 render home-wide preview-home.json 1920x1080
 render home-hover preview-hover.json 1460x960

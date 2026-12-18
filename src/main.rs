@@ -146,10 +146,10 @@ struct Nigtube {
     live: bool,
     /// Frosted-glass backdrop shader; `None` when the GPU can't run it (the solid look is used).
     shader: Option<Arc<Mutex<glass::Glass>>>,
-    /// Appearance: glass panels on (default) or the solid, opaque look.
+    /// Glass panels. Always on; false only when rendering the no-GPU fallback preview.
     glass: bool,
-    /// Appearance: let the desktop show through the window, and how much (0–1).
-    see_through: bool,
+    /// Appearance: how much of the desktop shows through the window (0–1). The window is
+    /// always glass and see-through; there is no solid setting.
     clearness: f32,
     /// The library sidebar is open (labels) or folded to an icon strip.
     sidebar_open: bool,
@@ -266,8 +266,8 @@ impl Nigtube {
             rx,
             live: preferences["live"].as_bool().unwrap_or(true),
             shader,
-            glass: preferences["glass"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-solid"),
-            see_through: preferences["seeThrough"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-opaque"),
+            // Always glass; `--preview-solid` only renders the fallback used without OpenGL 3.3.
+            glass: !std::env::args().any(|a| a == "--preview-solid"),
             clearness: std::env::args().skip_while(|a| a != "--preview-clearness").nth(1).and_then(|v| v.parse::<f32>().ok())
                 .or(preferences["clearness"].as_f64().map(|v| v as f32)).unwrap_or(0.5).clamp(0., 1.),
             sidebar_open: preferences["sidebar"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-folded"),
@@ -726,7 +726,7 @@ impl Nigtube {
                 accent: self.accent,
                 secondary: self.secondary,
                 immersive: if self.full_player { 1. } else { 0. },
-                clear: if self.see_through { 0.25 + self.clearness * 0.75 } else { 0. },
+                clear: 0.25 + self.clearness * 0.75,
                 panes: [[0.; 4]; glass::PANES],
                 radii: [0.; glass::PANES],
             };
@@ -754,7 +754,7 @@ impl Nigtube {
         }
     }
     /// See-through needs the glass pass, which is what paints the window's translucent layers.
-    pub(crate) fn see_through_active(&self) -> bool { self.see_through && self.glass && self.shader.is_some() }
+    pub(crate) fn see_through_active(&self) -> bool { self.glass && self.shader.is_some() }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
         tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
@@ -977,7 +977,7 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"glass":self.glass,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"seeThrough":self.see_through,"clearness":self.clearness}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"clearness":self.clearness}),
         );}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.lock().unwrap().destroy(gl);

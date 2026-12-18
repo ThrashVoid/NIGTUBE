@@ -417,20 +417,14 @@ impl Nigtube {
             None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
         };
         window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "Glass, see-through, motion and the logo intro", &mut open);
-            ui.add_enabled_ui(self.shader.is_some(), |ui| buttons::switch(ui, &mut self.glass, "Glass"));
-            ui.add_space(space::XS);
-            ui.add(egui::Label::new(text(if self.shader.is_some() { "Panels lit by the artwork, with glowing edges. Turn off for solid panels." } else { "Glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels." }, Type::Caption)).wrap());
-            ui.add_space(space::L);
-            let can = self.glass && self.shader.is_some();
-            ui.add_enabled_ui(can, |ui| buttons::switch(ui, &mut self.see_through, "See-through window"));
-            ui.add_space(space::XS);
-            ui.add(egui::Label::new(text(if can { "Your desktop shows through the window. Nothing behind it is blurred." } else { "Needs Glass on." }, Type::Caption)).wrap());
-            if can && self.see_through {
-                ui.add_space(space::S);
+            dialog_title(ui, "Appearance", "See-through, motion and the logo intro", &mut open);
+            if self.shader.is_some() {
                 let mut percent = self.clearness * 100.;
                 if buttons::value_slider(ui, "Clearness", &mut percent, 0.0..=100., "%", 300.) { self.clearness = (percent / 100.).clamp(0., 1.); }
-                ui.add(egui::Label::new(text("Higher lets more of the desktop through. Text can get harder to read over a bright wallpaper above 50%.", Type::Caption)).wrap());
+                ui.add_space(space::XS);
+                ui.add(egui::Label::new(text("How much of your desktop shows through the window. Nothing behind it is blurred. Text can get harder to read over a bright wallpaper above 50%.", Type::Caption)).wrap());
+            } else {
+                ui.add(egui::Label::new(text("See-through glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.", Type::Caption)).wrap());
             }
             ui.add_space(space::L);
             buttons::switch(ui, &mut self.live, "Animations");
