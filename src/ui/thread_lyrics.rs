@@ -65,11 +65,13 @@ struct Bubble {
 impl Nigtube {
     /// Header with the cover, artist and song, then the thread. Falls back to the plain list
     /// for unsynced, missing or loading lyrics.
-    pub(crate) fn thread_lyrics(&mut self, ui: &mut egui::Ui, area: Rect) {
+    /// `header`: draw the song's cover and name above the thread (off when Now Playing
+    /// already shows them beside it).
+    pub(crate) fn thread_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, header: bool) {
         let ctx = ui.ctx().clone();
         let track = self.snapshot.current.clone().or_else(|| self.featured());
         // Header: a round cover, the artist, and the song, centred like a conversation's title.
-        let header_h = 92.;
+        let header_h = if header { 92. } else { 8. };
         // A broad, soft light in the song's colour behind the header, like a lamp over the thread.
         // The smudged cover already lights the thread while a song plays, so the lamp fades out.
         let lamp = 0.0045 * (1. - self.art_amount);
@@ -82,7 +84,7 @@ impl Nigtube {
                 ui.painter().circle_filled(centre, r, glow.gamma_multiply(lamp));
             }
         }
-        if let Some(track) = &track {
+        if let Some(track) = track.as_ref().filter(|_| header) {
             let avatar = Rect::from_center_size(Pos2::new(area.center().x, area.top() + 26.), Vec2::splat(44.));
             theme::art_shadow(ui.painter(), avatar, 22., 12.);
             ui.painter().circle_filled(avatar.center(), 22., color::SKELETON);

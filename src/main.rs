@@ -90,6 +90,8 @@ enum Message {
     Suggestions(u64,Result<Vec<String>,String>),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
+    /// The download folder chosen in the system picker (`None`: cancelled).
+    Folder(Option<std::path::PathBuf>),
 }
 struct Nigtube {
     queue: queue::Queue,
@@ -115,6 +117,8 @@ struct Nigtube {
     suggestions: suggestions::Suggestions,
     #[cfg(all(windows,feature="desktop"))]
     online: Option<embedded::Player>,
+    #[cfg(all(windows,feature="desktop"))]
+    online_idle: Option<std::time::Instant>,
     /// In-app Google sign-in page while it is open.
     #[cfg(all(windows,feature="desktop"))]
     signin: Option<signin::SignIn>,
@@ -154,7 +158,10 @@ struct Nigtube {
     glass: bool,
     /// Appearance: how much of the desktop shows through the window (0–1). The window is
     /// always glass and see-through; there is no solid setting.
-    clearness: f32,
+    /// Glass style: liquid (clear, lens-like) instead of frosted.
+    liquid: bool,
+    /// Open Now Playing in operating-system full screen.
+    fullscreen_now_playing: bool,
     /// The library sidebar is open (labels) or folded to an icon strip.
     sidebar_open: bool,
     accent: [f32; 3],
@@ -187,7 +194,6 @@ struct Nigtube {
     last_poll: std::time::Instant,
     /// When `snapshot.position` was last read, so the position can advance smoothly between reads.
     position_at: std::time::Instant,
-    settings: bool,
     audio_settings: bool,
     audio_form: audio::Effects,
     last_current: String,
@@ -210,6 +216,10 @@ impl Nigtube {
         // Tried before egui's HTTP loader: bounded, retrying cover downloads.
         #[cfg(not(target_arch = "wasm32"))]
         cc.egui_ctx.add_bytes_loader(Arc::new(cover_loader::CoverLoader::new()));
+        #[cfg(not(target_arch = "wasm32"))]
+        cc.egui_ctx.add_image_loader(Arc::new(cover_loader::CoverImages::new()));
+        // Drop decoded pixels once they are on the GPU: the texture is what gets drawn.
+        cc.egui_ctx.options_mut(|o| o.reduce_texture_memory = true);
         #[cfg(feature = "desktop")]
         let preferences = native::preferences();
         #[cfg(not(feature = "desktop"))]
@@ -230,7 +240,9 @@ impl Nigtube {
             }
         };
         #[cfg(all(windows,feature="desktop"))]
-        let online=if std::env::args().any(|a|a=="--render-preview"){None}else{match embedded::Player::new(cc){Ok(player)=>Some(player),Err(e)=>{eprintln!("Online player unavailable: {e}");None}}};
+        // The online player (a WebView2 page) costs well over 100 MB, so it is only opened when a
+        // song needs it; `--online-check` opens it at once to test it.
+        let online=if !std::env::args().any(|a|a=="--online-check"){None}else{match embedded::Player::new(cc,&cc.egui_ctx){Ok(player)=>Some(player),Err(e)=>{embedded::unavailable(&e);None}}};
         let launch_args:Vec<String>=if cfg!(target_arch="wasm32"){Vec::new()}else{std::env::args().collect()};
         Self {
             queue: queue::Queue::default(),
@@ -251,6 +263,8 @@ impl Nigtube {
             suggestions: suggestions::Suggestions::default(),
             #[cfg(all(windows,feature="desktop"))]
             online,
+            #[cfg(all(windows,feature="desktop"))]
+            online_idle: None,
             #[cfg(all(windows,feature="desktop"))]
             signin: None,
             signin_request: None,
@@ -284,8 +298,8 @@ impl Nigtube {
             shader,
             // Always glass; `--preview-solid` only renders the fallback used without OpenGL 3.3.
             glass: !std::env::args().any(|a| a == "--preview-solid"),
-            clearness: std::env::args().skip_while(|a| a != "--preview-clearness").nth(1).and_then(|v| v.parse::<f32>().ok())
-                .or(preferences["clearness"].as_f64().map(|v| v as f32)).unwrap_or(0.5).clamp(0., 1.),
+            liquid: preferences["glassStyle"].as_str() == Some("liquid") || std::env::args().any(|a| a == "--preview-liquid"),
+            fullscreen_now_playing: preferences["fullscreenNowPlaying"].as_bool().unwrap_or(false),
             sidebar_open: preferences["sidebar"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-folded"),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
@@ -323,7 +337,6 @@ impl Nigtube {
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
             position_at: std::time::Instant::now(),
-            settings: false,
             audio_settings: launch_args.iter().any(|a|a=="--preview-audio"),
             audio_form: audio::Effects::default(),
             last_current: String::new(),
@@ -634,6 +647,17 @@ impl Nigtube {
                 Message::Smudge(id, smudge) => {
                     self.smudges.insert(id, smudge);
                 }
+                Message::Folder(folder) => {
+                    #[cfg(feature = "desktop")]
+                    if let Some(folder) = folder {
+                        native::set_download_folder(Some(folder));
+                        self.snapshot = native::snapshot();
+                        let message = format!("Downloads will be saved to {}", self.snapshot.folder);
+                        self.show_notice(&message);
+                    }
+                    #[cfg(not(feature = "desktop"))]
+                    let _ = folder;
+                }
                 Message::Accent(id, accent) => {
                     self.palette_cache.insert(id.clone(), accent);
                     if id == self.art_key {
@@ -710,7 +734,7 @@ impl Nigtube {
                 self.select_art(&track);
             }
         }
-        if (self.page == "lyrics" || (self.full_player && self.full_lyrics)) && self.lyrics_key.is_empty() && self.snapshot.current.is_some() {
+        if (self.page == "lyrics" || self.full_player) && self.lyrics_key.is_empty() && self.snapshot.current.is_some() {
             self.fetch_lyrics();
         }
         let blend = if self.live {
@@ -753,8 +777,7 @@ impl Nigtube {
                 accent: self.accent,
                 secondary: self.secondary,
                 immersive: if self.full_player { 1. } else { 0. },
-                // 0 keeps every layer opaque: no desktop shows through the window.
-                clear: 0.,
+                liquid: if self.liquid { 1. } else { 0. },
                 panes: [[0.; 4]; glass::PANES],
                 radii: [0.; glass::PANES],
                 art: self.art_now.clone(),
@@ -797,12 +820,17 @@ impl Nigtube {
         let ahead = p + self.position_at.elapsed().as_secs_f64().min(0.25);
         if self.snapshot.duration > 0. { ahead.min(self.snapshot.duration) } else { ahead }
     }
+    pub(crate) fn save_preferences(&self) {
+        #[cfg(feature = "desktop")]
+        if self.preview_path.is_none(){native::save_preferences(
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing}),
+        );}
+    }
     fn show_notice(&mut self,message:&str){self.notice=message.into();self.notice_since=std::time::Instant::now();}
+    /// Now Playing shows the lyrics beside the song, so opening the lyrics opens it.
     fn open_lyrics(&mut self, ctx: &egui::Context) {
-        self.full_player = true;
-        self.full_lyrics = true;
+        self.open_full_player(ctx);
         if self.lyrics_key.is_empty() { self.fetch_lyrics(); }
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
     }
     fn featured(&self) -> Option<Track> {
         if self.page == "collection" {
@@ -904,6 +932,8 @@ impl Nigtube {
                 }
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        cover_loader::mark_used(&url);
         egui::Image::new(url)
             .show_loading_spinner(false)
             .maintain_aspect_ratio(false)
@@ -967,18 +997,32 @@ impl eframe::App for Nigtube {
             if let Some(query)=fixture["suggestion_query"].as_str(){if self.query!=query{self.query=query.into();let local=serde_json::from_value(fixture["suggestion_items"].clone()).unwrap_or_default();self.suggestions.edit(query,local,std::time::Instant::now());self.suggestions.step(false);}}
         }
         self.update_state(ctx);
+        // Release cover textures that have not been on screen for a while.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let now = ctx.input(|i| i.time);
+            let key = egui::Id::new("covers-released-at");
+            let last: f64 = ctx.data(|d| d.get_temp(key)).unwrap_or(0.);
+            if now - last > 15. {
+                ctx.data_mut(|d| d.insert_temp(key, now));
+                cover_loader::release_unused(ctx, std::time::Duration::from_secs(40));
+            }
+        }
         if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
         if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
             self.search_focus=true;
-            if self.full_player{self.full_player=false;ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));}
+            if self.full_player{self.close_full_player(ctx);}
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && self.full_player {
-            self.full_player = false;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
+        // request: F11, the Full screen button, or the setting that opens Now Playing in it.
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
+            else if self.full_player { self.close_full_player(ctx); }
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
-            self.full_player = !self.full_player;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.full_player));
+            let fullscreen = !Self::os_fullscreen(ctx);
+            if fullscreen && !self.full_player { self.full_player = true; }
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
         let screen = ctx.content_rect();
         self.online_bounds=None;
@@ -996,9 +1040,7 @@ impl eframe::App for Nigtube {
         let open = ctx.animate_bool_with_time(egui::Id::new("sidebar-open"), self.sidebar_open, theme::MOTION * 2.5 * if self.live { 1. } else { 0. });
         // Full screen keeps the floating sidebar (navigation and player); only the rail goes.
         let layout = ui::shell::shell_layout(screen, !self.full_player && ((screen.width() > 1140. && has_session) || embedded_active), open);
-        if self.full_player && self.full_lyrics {
-            self.full_lyrics_view(ctx, screen, layout, open);
-        } else if self.full_player {
+        if self.full_player {
             self.full_player_view(ctx, screen, layout, open);
         } else {
             self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.top, theme::radius::XXL), (layout.main, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
@@ -1014,7 +1056,6 @@ impl eframe::App for Nigtube {
         if self.audio_settings {
             self.audio_panel(ctx);
         }
-        self.appearance_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]
         self.sign_in_frame(ctx, frame);
         #[cfg(not(all(windows,feature="desktop")))]
@@ -1031,6 +1072,18 @@ impl eframe::App for Nigtube {
         }
         // Positioned after every overlay is laid out: the native player window would paint over
         // any menu, dialog or panel that overlaps it, so it is parked while one does.
+        #[cfg(all(windows,feature="desktop"))]
+        if embedded::active() {
+            self.online_idle=None;
+            if self.online.is_none() && embedded::available() && self.preview_path.is_none() {
+                match embedded::Player::new(&*frame,ctx){Ok(player)=>self.online=Some(player),Err(e)=>embedded::unavailable(&e)}
+            }
+        } else if self.online.is_some() {
+            // Close the page (and its WebView2 processes) once it has been unused for a while.
+            let since=*self.online_idle.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed()>std::time::Duration::from_secs(30) { self.online=None; self.online_idle=None; }
+            else { ctx.request_repaint_after(std::time::Duration::from_secs(5)); }
+        }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(player)=&mut self.online {
             let parked=self.online_bounds.is_some_and(|bounds|ui::overlays::overlay_covers(ctx,bounds));
@@ -1055,9 +1108,7 @@ impl eframe::App for Nigtube {
     }
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
-        if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"clearness":self.clearness}),
-        );}
+        self.save_preferences();
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.lock().unwrap().destroy(gl);
         }

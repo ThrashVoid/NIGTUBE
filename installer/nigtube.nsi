@@ -1,6 +1,6 @@
-; NIGTUBE one-click installer.
-; Installs for the current user only (no administrator prompt) into
-; %LOCALAPPDATA%\Programs\NIGTUBE, adds Start menu and desktop shortcuts and
+; NIGTUBE installer.
+; Installs for the current user only (no administrator prompt). The folder is chosen on
+; the first page (default %LOCALAPPDATA%\Programs\NIGTUBE; an update reuses the last one), adds Start menu and desktop shortcuts and
 ; an Apps & features entry, installs the WebView2 Runtime if it is missing,
 ; then opens NIGTUBE. Built by scripts/build-installer.sh.
 Unicode true
@@ -17,19 +17,20 @@ Unicode true
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NIGTUBE"
 !define WEBVIEW2_GUID "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 
+!include "MUI2.nsh"
+
 Name "${APP}"
 OutFile "${OUTFILE}"
 Icon "${STAGE}\nigtube.ico"
 UninstallIcon "${STAGE}\nigtube.ico"
 RequestExecutionLevel user
 InstallDir "$LOCALAPPDATA\Programs\${APP}"
+; An update goes where the last install went.
+InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 SetCompressor /SOLID lzma
 ShowInstDetails nevershow
 ShowUninstDetails nevershow
-AutoCloseWindow true
 BrandingText "${APP} ${VERSION}"
-Caption "Installing ${APP}"
-SubCaption 3 " "
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} installer"
@@ -38,9 +39,33 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "CompanyName" "ThrashVoid"
 VIAddVersionKey "LegalCopyright" "ThrashVoid"
 
-Page instfiles
-UninstPage uninstConfirm
-UninstPage instfiles
+!define MUI_ICON "${STAGE}\nigtube.ico"
+!define MUI_UNICON "${STAGE}\nigtube.ico"
+!define MUI_ABORTWARNING
+!define MUI_DIRECTORYPAGE_TEXT_TOP "Choose the folder to install ${APP} in. Your settings, history and downloads are kept in your user folders, whichever folder you choose. Folders that need administrator rights, such as Program Files, can't be used."
+!define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "${APP} is installed"
+!define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "It opens in a moment."
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+!insertmacro MUI_LANGUAGE "English"
+
+; Installing per user, without administrator rights: refuse system folders, which would fail.
+Function .onVerifyInstDir
+  StrLen $1 "$PROGRAMFILES"
+  StrCpy $2 "$INSTDIR" $1
+  StrCmp $2 "$PROGRAMFILES" bad
+  StrLen $1 "$PROGRAMFILES64"
+  StrCpy $2 "$INSTDIR" $1
+  StrCmp $2 "$PROGRAMFILES64" bad
+  StrLen $1 "$WINDIR"
+  StrCpy $2 "$INSTDIR" $1
+  StrCmp $2 "$WINDIR" bad
+  Return
+  bad:
+  Abort
+FunctionEnd
 
 Function WebView2Present
   ; Per-machine or per-user WebView2 Runtime, as Microsoft documents.
@@ -103,6 +128,7 @@ Section "Install"
 
   DetailPrint "Opening NIGTUBE…"
   Exec '"$INSTDIR\NIGTUBE.exe"'
+  SetAutoClose true
 SectionEnd
 
 Section "Uninstall"

@@ -93,7 +93,8 @@ impl Nigtube {
         let follow = self.follow && !manual;
 
         // Measure each line at the column's width.
-        let size = if area.width() > 650. { 40. } else { 32. };
+        // Larger as the column widens: full screen gives the lyrics the stage.
+        let size = (area.width() * 0.044).clamp(28., 54.);
         let font = egui::FontId::new(size, theme::strong());
         let inner = area.shrink2(Vec2::new(24., 0.));
         let galleys: Vec<Arc<egui::Galley>> = lines.iter().map(|line| {

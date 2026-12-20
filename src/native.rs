@@ -41,6 +41,8 @@ struct ResolvedStream {
     ttl: Duration,
     /// Resolved by the direct player lookup rather than yt-dlp.
     direct: bool,
+    /// The YouTube video id, so a URL the audio server refuses mid-song can be replaced.
+    video: String,
 }
 impl ResolvedStream {
     fn fresh(&self) -> bool { self.resolved.elapsed() < self.ttl }
@@ -84,9 +86,59 @@ pub(crate) fn data_dir() -> PathBuf {
         .unwrap_or_default()
         .join("NIGTUBE-Rust")
 }
-fn downloads_dir() -> PathBuf {
+fn default_downloads_dir() -> PathBuf {
     dirs::download_dir().unwrap_or_else(data_dir)
 }
+/// Where downloads are saved: the folder chosen in Settings, while it exists, else the
+/// computer's Downloads folder.
+fn downloads_dir() -> PathBuf {
+    if cfg!(test) { return default_downloads_dir(); }
+    fs::read_to_string(data_dir().join("download-folder.txt")).ok()
+        .map(|s| PathBuf::from(s.trim()))
+        .filter(|p| !p.as_os_str().is_empty() && p.is_dir())
+        .unwrap_or_else(default_downloads_dir)
+}
+/// Saves downloads to `folder` from now on; `None` goes back to the Downloads folder.
+pub fn set_download_folder(folder: Option<PathBuf>) {
+    let file = data_dir().join("download-folder.txt");
+    match &folder {
+        Some(path) => { let _ = fs::write(&file, path.to_string_lossy().as_bytes()); }
+        None => { let _ = fs::remove_file(&file); }
+    }
+    app().data.lock().unwrap().folder = downloads_dir().to_string_lossy().into();
+}
+/// Whether downloads go to a folder chosen in Settings.
+pub fn custom_download_folder() -> bool {
+    downloads_dir() != default_downloads_dir()
+}
+/// The system folder picker, starting in the current download folder. Blocks until the
+/// person chooses or cancels, so call it off the UI thread.
+#[cfg(windows)]
+pub fn pick_download_folder() -> Option<PathBuf> {
+    use windows::core::{HSTRING, w};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let result = (|| {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+            let _ = dialog.SetTitle(w!("Choose where NIGTUBE saves downloads"));
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(downloads_dir().as_os_str()), None) { let _ = dialog.SetFolder(&item); }
+            dialog.Show(None).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = name.to_string().ok();
+            CoTaskMemFree(Some(name.0 as *const _));
+            path.map(PathBuf::from)
+        })();
+        if started { CoUninitialize(); }
+        result
+    }
+}
+#[cfg(not(windows))]
+pub fn pick_download_folder() -> Option<PathBuf> { None }
 fn credential() -> Result<keyring::Entry> {
     keyring::Entry::new("NIGTUBE-Rust", "google-oauth").map_err(|e| e.to_string())
 }
@@ -702,7 +754,22 @@ fn process_download(state: Arc<State>, key: String) {
     *state.active_key.lock().unwrap() = None;
     save_jobs(&state);
 }
-pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&track.id); play_route(track,file,true); }
+/// Plays with NIGTUBE's own audio engine. The online (WebView2) player is only a fallback
+/// for songs the engine cannot open, since keeping a browser page alive for every song costs
+/// far more memory than the song itself.
+pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&track.id); play_route(track,file,false); }
+/// The fallback: the song in the online player, with no race against the audio engine.
+#[cfg(windows)]
+fn play_embedded(state: &Arc<State>, track: Track) {
+    state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    state.native_race.store(0, std::sync::atomic::Ordering::SeqCst);
+    let mut d = state.data.lock().unwrap();
+    d.current = Some(track.clone()); d.pending = Some(track.clone()); d.preparing = true;
+    d.playing = false; d.finished = false; d.position = 0.; d.duration = 0.; d.error.clear();
+    crate::embedded::load(&track.id);
+    let _ = state.audio.send(Audio::Suspend);
+    crate::embedded::control("volume", (d.volume * 100.) as f64);
+}
 #[cfg_attr(not(windows), allow(unused_variables))]
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     #[cfg(windows)]{
@@ -798,6 +865,14 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
                 if state.play_generation.load(std::sync::atomic::Ordering::SeqCst)!=generation{return;}
                 state.native_race.compare_exchange(generation,0,std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst).ok();
                 #[cfg(windows)] if crate::embedded::active(){return;}
+                #[cfg(windows)]
+                if valid_id(&track.id) && crate::embedded::available() && !crate::embedded::prefer_native(&track.id)
+                    && !error.contains("cancelled") && !error.contains("local file") {
+                    crate::trace::log("play.fallback", format_args!("{}: {error}; trying the online player", track.id));
+                    drop(d);
+                    play_embedded(&state, track);
+                    return;
+                }
                 d.preparing = false;
                 d.pending = None;
                 d.error = error;
@@ -881,7 +956,8 @@ fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option
     };
     let Media::Stream(previous) = &media else { return Err(error) };
     let reused = previous.resolved.elapsed() > Duration::from_secs(60);
-    if !previous.direct && !reused { return Err(error); }
+    let refused = error.contains("403");
+    if !previous.direct && !reused && !refused { return Err(error); }
     crate::trace::log("stream.retry", format_args!("{id}: {error}; resolving again"));
     if previous.direct { crate::player_api::note_failure(); }
     // Drop the refused URL, unless a concurrent retry already replaced it.
@@ -891,8 +967,24 @@ fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option
     // both hit the refused URL resolve it once.
     let stream = get_stream_via(state, id, generation, Some(previous))?;
     let media = Media::Stream(stream);
-    let _t = crate::trace::span("play.open_and_decode", format_args!("{id}, retry"));
-    prepare_audio(&media).map(|prepared| (media, prepared))
+    let retried = { let _t = crate::trace::span("play.open_and_decode", format_args!("{id}, retry")); prepare_audio(&media) };
+    match retried {
+        Ok(prepared) => Ok((media, prepared)),
+        // Still refused: one last lookup with yt-dlp's default clients and, when signed in,
+        // the Google session, which YouTube trusts more than an anonymous request.
+        Err(e) if e.contains("403") => {
+            if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
+            crate::trace::log("stream.retry", format_args!("{id}: still refused; resolving with the full yt-dlp lookup"));
+            let cookies = SessionCookies::write();
+            let stream = resolve_stream_profile(state, id, generation, false, cookies.as_ref().map(|c| c.0.as_path()))
+                .map_err(|_| "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.".to_string())?;
+            state.streams.lock().unwrap().insert(id.to_owned(), stream.clone());
+            let media = Media::Stream(stream);
+            prepare_audio(&media).map(|prepared| (media, prepared))
+                .map_err(|e| if e.contains("403") { "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.".to_string() } else { e })
+        }
+        Err(e) => Err(e),
+    }
 }
 fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<ResolvedStream> {
     get_stream_via(state, id, generation, None)
@@ -945,7 +1037,7 @@ fn resolve_stream(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedS
                 let mut headers = reqwest::header::HeaderMap::new();
                 headers.insert(reqwest::header::USER_AGENT, reqwest::header::HeaderValue::from_static(found.user_agent));
                 let ttl = stream_ttl(&found.url, now());
-                return Ok(ResolvedStream { url: found.url, headers, duration: found.duration, resolved: std::time::Instant::now(), available_at: None, ttl, direct: true });
+                return Ok(ResolvedStream { url: found.url, headers, duration: found.duration, resolved: std::time::Instant::now(), available_at: None, ttl, direct: true, video: id.to_owned() });
             }
             Err(error) => {
                 drop(lookup);
@@ -1016,7 +1108,7 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
         }
     }
     let ttl = stream_ttl(&url, now());
-    Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64(), ttl, direct: false })
+    Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64(), ttl, direct: false, video: id.to_owned() })
 }
 #[cfg(windows)]
 pub fn embedded_event(v:Value){
@@ -1089,7 +1181,7 @@ pub fn folder() {
 }
 pub fn reveal(file: String) {
     let p = PathBuf::from(file);
-    if p.parent() == Some(downloads_dir().as_path()) {
+    if p.is_file() {
         let _ = Command::new("explorer.exe")
             .arg(format!("/select,{}", p.display()))
             .spawn();
@@ -1178,10 +1270,47 @@ struct AudioRoute {
 }
 trait MediaReader: Read + Seek + Send + Sync {}
 impl<T: Read + Seek + Send + Sync> MediaReader for T {}
-struct RangeClient(reqwest::Client);
+/// Range requests for one song's audio. Signed audio URLs can stop working part-way
+/// through a song (they expire, or the server starts refusing them); on a 403 the song's
+/// URL is looked up again and the same range retried, as long as the new URL serves the
+/// same file (same format and size), so playback continues where it was.
+struct RangeClient { client: reqwest::Client, refresh: Option<Arc<Mutex<ResolvedStream>>> }
+/// Two audio URLs serve the same bytes when they name the same format (`itag`) and
+/// length (`clen`).
+fn same_media(a: &str, b: &str) -> bool {
+    let key = |u: &str| url::Url::parse(u).ok().map(|u| {
+        let get = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+        (get("itag"), get("clen"))
+    });
+    matches!((key(a), key(b)), (Some((Some(i1), c1)), Some((Some(i2), c2))) if i1 == i2 && c1 == c2)
+}
 impl RangeClient {
     async fn request(&self, url: &reqwest::Url, range: String) -> std::result::Result<reqwest::Response, reqwest::Error> {
-        let mut response = self.0.get(url.clone()).header(reqwest::header::RANGE, range).send().await?;
+        let current = self.refresh.as_ref().map(|r| r.lock().unwrap().clone());
+        let (target, headers) = match &current {
+            Some(stream) => (stream.url.parse().unwrap_or_else(|_| url.clone()), stream.headers.clone()),
+            None => (url.clone(), Default::default()),
+        };
+        let mut response = self.client.get(target).headers(headers).header(reqwest::header::RANGE, range.clone()).send().await?;
+        if response.status() == reqwest::StatusCode::FORBIDDEN {
+            if let (Some(shared), Some(previous)) = (self.refresh.clone(), current) {
+                let replaced = tokio::task::spawn_blocking(move || {
+                    // A just-resolved URL refused at once is handled by the caller's own retry.
+                    if previous.video.is_empty() || previous.resolved.elapsed() < Duration::from_secs(20) { return None; }
+                    crate::trace::log("stream.refresh", format_args!("{}: audio URL refused mid-song; looking it up again", previous.video));
+                    let state = app();
+                    state.streams.lock().unwrap().remove(&previous.video);
+                    let fresh = get_stream_via(state, &previous.video, None, Some(&previous)).ok()?;
+                    same_media(&previous.url, &fresh.url).then_some(fresh)
+                }).await.ok().flatten();
+                if let Some(fresh) = replaced {
+                    let target: reqwest::Url = fresh.url.parse().unwrap_or_else(|_| url.clone());
+                    let headers = fresh.headers.clone();
+                    *shared.lock().unwrap() = fresh;
+                    response = self.client.get(target).headers(headers).header(reqwest::header::RANGE, range).send().await?;
+                }
+            }
+        }
         // Googlevideo supports byte ranges but may omit Accept-Ranges. Advertise
         // support to the spool only after the server proves it with a valid 206.
         if response.status() == reqwest::StatusCode::PARTIAL_CONTENT && response.headers().contains_key(reqwest::header::CONTENT_RANGE) {
@@ -1195,12 +1324,21 @@ impl stream_download::http::Client for RangeClient {
     type Headers = reqwest::header::HeaderMap;
     type Response = reqwest::Response;
     type Error = reqwest::Error;
-    fn create() -> Self { Self(reqwest::Client::builder().no_gzip().build().unwrap_or_default()) }
+    fn create() -> Self { Self { client: reqwest::Client::builder().no_gzip().build().unwrap_or_default(), refresh: None } }
     async fn get(&self, url: &Self::Url) -> std::result::Result<Self::Response, Self::Error> {
         self.request(url, "bytes=0-".into()).await
     }
     async fn get_range(&self, url: &Self::Url, start: u64, end: Option<u64>) -> std::result::Result<Self::Response, Self::Error> {
         self.request(url, format!("bytes={start}-{}", end.map(|n| n.to_string()).unwrap_or_default())).await
+    }
+}
+#[cfg(test)] mod same_media_tests {
+    #[test] fn only_the_same_format_and_length_match() {
+        let a = "https://rr1.googlevideo.com/videoplayback?expire=1&itag=140&clen=100&sig=a";
+        assert!(super::same_media(a, "https://rr5.googlevideo.com/videoplayback?itag=140&clen=100&sig=b"));
+        assert!(!super::same_media(a, "https://rr5.googlevideo.com/videoplayback?itag=251&clen=100"));
+        assert!(!super::same_media(a, "https://rr5.googlevideo.com/videoplayback?itag=140&clen=99"));
+        assert!(!super::same_media("https://x/?clen=1", "https://x/?clen=1"));
     }
 }
 fn stream_runtime() -> &'static tokio::runtime::Runtime {
@@ -1233,10 +1371,11 @@ fn media_reader(media: &Media) -> Result<(Box<dyn MediaReader>, Option<u64>)> {
                     .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
                     .connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
                 let url:reqwest::Url=remote.url.parse().map_err(|_|"Invalid stream URL")?;
-                let mut attempt=HttpStream::new(RangeClient(client.clone()),url.clone()).await;
+                let shared=Arc::new(Mutex::new(remote.clone()));
+                let mut attempt=HttpStream::new(RangeClient{client:client.clone(),refresh:Some(shared.clone())},url.clone()).await;
                 let forbidden=matches!(&attempt,Err(stream_download::http::HttpStreamError::ResponseFailure(e)) if e.response().status()==reqwest::StatusCode::FORBIDDEN);
                 if forbidden{if let Some(delay)=stream_retry_delay(remote.available_at,SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),remote.resolved.elapsed()){
-                    tokio::time::sleep(delay).await;attempt=HttpStream::new(RangeClient(client),url).await;
+                    tokio::time::sleep(delay).await;attempt=HttpStream::new(RangeClient{client,refresh:Some(shared)},url).await;
                 }}
                 let stream=attempt.map_err(|e| match e {
                         stream_download::http::HttpStreamError::FetchFailure(e) => format!("Audio connection: {}", e.without_url()),
@@ -1709,7 +1848,7 @@ mod tests {
     fn download_saves_ranges_into_a_playable_m4a() {
         use rodio::Source;
         let bytes = fs::read(std::env::var("NIGTUBE_TEST_M4A").expect("NIGTUBE_TEST_M4A")).expect("read NIGTUBE_TEST_M4A");
-        let stream = ResolvedStream { url: range_server(bytes.clone()), headers: Default::default(), duration: 0., resolved: std::time::Instant::now(), available_at: None, ttl: Duration::from_secs(60), direct: true };
+        let stream = ResolvedStream { url: range_server(bytes.clone()), headers: Default::default(), duration: 0., resolved: std::time::Instant::now(), available_at: None, ttl: Duration::from_secs(60), direct: true, video: String::new() };
         let path = std::env::temp_dir().join(format!("nigtube-range-{}.m4a", std::process::id()));
         let seen = Mutex::new(Vec::new());
         save_stream(&stream, &path, &|p| seen.lock().unwrap().push(p), &|| false).expect("save");

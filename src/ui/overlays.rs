@@ -9,8 +9,6 @@ use crate::embedded;
 use crate::native;
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
-/// Where the toolbar's Appearance button was drawn this frame (the popover hangs from it).
-pub(crate) const APPEARANCE_ANCHOR: &str = "appearance-anchor";
 
 /// Whether any floating layer (menu, popup, modal backdrop, panel, toast, intro) covers `bounds`.
 /// Native child windows (the embedded WebView2 player) paint above everything egui draws,
@@ -403,37 +401,6 @@ impl Nigtube {
             #[cfg(feature = "desktop")]
             native::effects(self.audio_form.clone());
         }
-    }
-
-    pub(crate) fn appearance_dialog(&mut self, ctx: &egui::Context) {
-        if !self.settings { return; }
-        let mut open = self.settings;
-        // A popover under its toolbar button, which sits left of the rail: never over the
-        // embedded player's artwork area.
-        let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(APPEARANCE_ANCHOR))).filter(|_| !self.full_player);
-        let window = egui::Window::new("Appearance").order(egui::Order::Foreground).title_bar(false);
-        let window = match anchor {
-            Some(button) => window.pivot(egui::Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + Vec2::new(0., space::M)),
-            None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
-        };
-        window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "Glass, motion and the logo intro", &mut open);
-            if self.shader.is_some() {
-                ui.add(egui::Label::new(text("Panels are frosted glass over a dark backdrop. While a song plays, its cover art, blurred, fills the backdrop.", Type::Caption)).wrap());
-            } else {
-                ui.add(egui::Label::new(text("Frosted glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.", Type::Caption)).wrap());
-            }
-            ui.add_space(space::L);
-            buttons::switch(ui, &mut self.live, "Animations");
-            ui.add_space(space::XS);
-            ui.add(egui::Label::new(text("Turn off to stop playing indicators, loading shimmer and transitions from moving.", Type::Caption)).wrap());
-            ui.add_space(space::L);
-            if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
-                self.intro_started = None;
-                self.intro_finished = false;
-            }
-        });
-        self.settings = open;
     }
 
     pub(crate) fn connect_dialog(&mut self, ctx: &egui::Context) {

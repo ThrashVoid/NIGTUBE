@@ -5,6 +5,7 @@ pub mod full;
 pub mod home;
 pub mod lists;
 pub mod overlays;
+pub mod settings;
 pub mod shell;
 pub mod thread_lyrics;
 
@@ -59,6 +60,7 @@ impl Nigtube {
                     ui.set_width(ui.available_width());
                     match page.as_str() {
                         "downloads" => self.downloads(ui),
+                        "settings" => self.settings_page(ui),
                         "lyrics" => self.lyrics_view(ui),
                         "home" => self.home_page(ui),
                         "search" => self.search_page(ui),

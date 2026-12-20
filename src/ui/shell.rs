@@ -58,7 +58,7 @@ pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
 }
 
 /// Sidebar destinations, in order: id, label.
-pub const SIDEBAR_ITEMS: [(&str, &str); 6] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects")];
+pub const SIDEBAR_ITEMS: [(&str, &str); 7] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
 
 /// Height of one sidebar row, and of the player block at its foot (open and folded).
 const SIDE_ROW: f32 = 40.;
@@ -82,15 +82,16 @@ fn centred(ui: &mut egui::Ui, salt: impl std::hash::Hash, centre: Pos2, side: f3
 }
 
 impl Nigtube {
+    /// Opens Now Playing in the window; full screen only if Settings asks for it.
     pub(crate) fn open_full_player(&mut self, ctx: &egui::Context) {
         self.full_lyrics = false;
         self.full_player = true;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        if self.fullscreen_now_playing && !Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true)); }
     }
     pub(crate) fn close_full_player(&mut self, ctx: &egui::Context) {
         self.full_player = false;
         self.full_lyrics = false;
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
     }
 
     pub(crate) fn toolbar(&mut self, ctx: &egui::Context, rect: Rect) {
@@ -158,9 +159,7 @@ impl Nigtube {
                 if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
-                    let appearance = icons::toggle(ui, Icon::Appearance, "Appearance", self.settings);
-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new(super::overlays::APPEARANCE_ANCHOR), appearance.rect));
-                    if appearance.clicked() { self.settings = !self.settings; }
+                    if icons::toggle(ui, Icon::Appearance, "Settings", self.page == "settings").clicked() { self.go_to(ctx, "settings"); }
                     if ui.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
                 });
             });
@@ -223,13 +222,13 @@ impl Nigtube {
     }
 
     fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, width: f32, labels: bool, fade: f32) {
-        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player && self.full_lyrics, _ => !self.full_player && self.page == id };
+        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && self.page == id };
         let (r, response) = ui.allocate_exact_size(Vec2::new(width, SIDE_ROW), egui::Sense::click());
         // 16 = the pane's 28 px corner less its 12 px inset, so the rows nest in the pane.
         buttons::glass_surface(ui, r, &response, selected, 16.);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, _ => Icon::Lyrics };
+        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, "settings" => Icon::Appearance, _ => Icon::Lyrics };
         let hover = ui.ctx().animate_bool_with_time(response.id.with("side-hover"), response.hovered(), ui.style().animation_time);
         let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
         // The icon sits at the centre of the folded strip in both states.
@@ -259,7 +258,7 @@ impl Nigtube {
         let has_track = self.snapshot.current.is_some();
         let has_queue = has_track || !self.queue.tracks.is_empty();
         let full = self.full_player;
-        let (expand_icon, expand_label) = if full { (Icon::Collapse, "Back to library (Esc)") } else { (Icon::Expand, "Open full-screen player") };
+        let (expand_icon, expand_label) = if full { (Icon::Collapse, "Back to library (Esc)") } else { (Icon::Expand, "Open Now Playing") };
         let cover_side = 48.;
         let (row, _) = ui.allocate_exact_size(Vec2::new(width, if labels { 52. } else { cover_side }), egui::Sense::hover());
         let cols = side_columns(row);
@@ -327,10 +326,10 @@ impl Nigtube {
         ui.add_space(space::XS);
         let (v_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
         let cols = side_columns(v_row);
-        let lyrics_on = full && self.full_lyrics;
+        let lyrics_on = full;
         let mut lyrics_ui = centred(ui, "side-lyrics", cols[0].center(), size::HIT);
-        if lyrics_ui.add_enabled_ui(has_track || full, |ui| icons::toggle(ui, Icon::Lyrics, if lyrics_on { "Show album artwork" } else { "Full-screen lyrics" }, lyrics_on)).inner.clicked() {
-            if lyrics_on { self.full_lyrics = false; } else { self.open_lyrics(ctx); }
+        if lyrics_ui.add_enabled_ui(has_track || full, |ui| icons::toggle(ui, Icon::Lyrics, if lyrics_on { "Back to library" } else { "Lyrics" }, lyrics_on)).inner.clicked() {
+            if lyrics_on { self.close_full_player(ctx); } else { self.open_lyrics(ctx); }
         }
         let mut queue_ui = centred(ui, "side-queue", cols[4].center(), size::HIT);
         if queue_ui.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
@@ -503,7 +502,7 @@ impl Nigtube {
             let art_rect = Rect::from_min_size(art_pos, Vec2::splat(side));
             theme::art_shadow(ui.painter(), art_rect, radius::L, 16.);
             ui.painter().rect_filled(art_rect, radius::L, color::SKELETON);
-            if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open full-screen player").clicked() { self.open_full_player(ctx); }
+            if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open Now Playing").clicked() { self.open_full_player(ctx); }
             ui.add_space(space::L);
             let (title, _) = lyrics::clean(&track);
             let mut job = egui::text::LayoutJob::simple(title, font(Type::Title), color::TEXT, width);

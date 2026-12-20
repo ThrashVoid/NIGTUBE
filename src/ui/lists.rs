@@ -221,12 +221,13 @@ impl Nigtube {
             ui.vertical(|ui| {
                 ui.label(text("Downloads", Type::Display));
                 ui.add_space(space::XXS);
-                ui.label(text(if saved == 1 { "1 song saved".to_string() } else { format!("{saved} songs saved") }, Type::Label));
+                ui.label(text(format!("{} · saving to {}", if saved == 1 { "1 song saved".to_string() } else { format!("{saved} songs saved") }, self.snapshot.folder), Type::Label));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if buttons::pill(ui, Some(Icon::Folder), "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
                     #[cfg(feature = "desktop")] native::folder();
                 }
+                if cfg!(windows) && buttons::pill(ui, None, "Change folder…", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text(self.snapshot.folder.clone()).clicked() { self.choose_download_folder(); }
             });
         });
         ui.add_space(space::XL);

@@ -5,7 +5,8 @@ uniform vec2 u_size;
 uniform vec2 u_pointer;
 uniform float u_time;
 uniform float u_immersive;
-uniform float u_clear;
+// 0 frosted glass (milky, blurred), 1 liquid glass (clear, lens-like rims).
+uniform float u_liquid;
 uniform vec3 u_accent;
 uniform vec3 u_secondary;
 uniform vec4 u_panes[8];
@@ -77,24 +78,26 @@ vec3 frosted(vec2 q, vec2 offset) {
   return sum / 10.0;
 }
 
-// See-through window: how opaque each layer stays. Panes hold the text, so they stay dense
-// enough, and darker, that TEXT_3 keeps 4.5:1 even over a white desktop at the default
-// clearness; the field between and around them lets far more of the desktop through.
-float paneAlpha() { return 1.0 - 0.25 * pow(u_clear, 1.6); }
-float fieldAlpha() { return 1.0 - 0.88 * u_clear; }
+// Liquid sample: barely blurred, with the colours split slightly where the rim bends
+// light (chromatic dispersion), so the glass reads as a clear lens rather than frost.
+vec3 liquid(vec2 q, vec2 offset) {
+  vec2 px = 1.0 / u_size;
+  vec3 c = vec3(scene(q + offset * 1.08).r, scene(q + offset).g, scene(q + offset * 0.92).b);
+  vec3 sum = c * 2.0;
+  for (int i = 0; i < 6; i++) {
+    float ang = float(i) * 1.047198;
+    sum += scene(q + offset + vec2(cos(ang), sin(ang)) * 12.0 * px);
+  }
+  return sum / 8.0;
+}
 
 void main() {
   vec2 q = vec2(uv.x, 1.0 - uv.y);
   vec2 p = q * u_size;
   vec3 bg = cap(scene(q), FIELD_CAP);
-  // Full screen puts lyrics straight on the field, so there it stays as dense as a pane.
-  // While a song plays its cover replaces the desktop, so every layer turns opaque and the
-  // extra darkening that guards text against a bright wallpaper is no longer needed.
-  float alpha = mix(mix(fieldAlpha(), paneAlpha(), u_immersive), 1.0, u_art);
-  bg *= mix(1.0, 0.6, step(0.001, u_clear) * u_immersive * (1.0 - u_art));
-  float paneA = mix(paneAlpha(), 1.0, u_art);
   // Soft vignette, darker toward the bottom.
   bg *= 0.86 + 0.14 * (1.0 - q.y);
+  float lq = clamp(u_liquid, 0.0, 1.0);
   for (int i = 0; i < 8; i++) {
     vec4 pane = u_panes[i];
     if (pane.z < 1.0) continue;
@@ -103,34 +106,46 @@ void main() {
     vec2 h = pane.zw * 0.5;
     float d = sdRound(p - c, h, radius);
     // A soft drop shadow lifts each pane off the field.
-    if (d > 0.0) { float s = exp(-d / 18.0) * 0.30; bg *= 1.0 - s; alpha = alpha + (1.0 - alpha) * s * 0.8; }
+    if (d > 0.0) { float s = exp(-d / 18.0) * 0.30; bg *= 1.0 - s; }
     if (d > 0.7) continue;
     vec2 n = normalize(vec2(sdRound(p - c + vec2(0.75, 0.0), h, radius) - d, sdRound(p - c + vec2(0.0, 0.75), h, radius) - d) + vec2(0.00001));
-    // The glass bends light only near its rim, like a thick, rounded slab.
-    float bulge = sqrt(max(0.0, 1.0 - pow(clamp(-d / 22.0, 0.0, 1.0), 2.0)));
-    vec3 normal = normalize(vec3(n * bulge * 0.8, 1.0));
+    // The glass bends light only near its rim, like a thick, rounded slab; liquid glass has
+    // a wider, stronger lens there.
+    float rim = mix(22.0, 34.0, lq);
+    float bulge = sqrt(max(0.0, 1.0 - pow(clamp(-d / rim, 0.0, 1.0), 2.0)));
+    vec3 normal = normalize(vec3(n * bulge * mix(0.8, 1.7, lq), 1.0));
     vec3 ray = refract(vec3(0.0, 0.0, -1.0), normal, 1.0 / 1.46);
-    vec2 offset = ray.xy * 26.0 / u_size;
-    vec3 glass = frosted(q, offset);
-    // Milky frost: lift the blurred field toward a cool white, brighter toward the top.
+    vec2 offset = ray.xy * mix(26.0, 72.0, lq) / u_size;
     float top = 1.0 - clamp((p.y - pane.y) / pane.w, 0.0, 1.0);
-    // Over a cover the frost is thinner, so the cover's colour carries through the pane.
-    glass = glass * mix(1.15, 1.3, u_art) + mix(vec3(0.075, 0.078, 0.086), vec3(0.03, 0.031, 0.035), u_art) + vec3(0.014) * top;
+    vec3 glass;
+    if (lq < 0.5) {
+      glass = frosted(q, offset);
+      // Milky frost: lift the blurred field toward a cool white, brighter toward the top.
+      // Over a cover the frost is thinner, so the cover's colour carries through the pane.
+      glass = glass * mix(1.15, 1.3, u_art) + mix(vec3(0.075, 0.078, 0.086), vec3(0.03, 0.031, 0.035), u_art) + vec3(0.014) * top;
+    } else {
+      glass = liquid(q, offset);
+      // Clear glass: the backdrop's own colour, slightly brightened, with a sheen that
+      // runs along the inside of the top edge.
+      // No frost is added, so the pane stays as dark and clear as what is behind it; the
+      // glass shows in its thick rim instead: a meniscus that brightens toward the edge.
+      float sheen = exp(d / 14.0) * top * top;
+      float meniscus = smoothstep(-12.0, 0.0, d);
+      glass = glass * mix(0.98, 1.12, u_art) + vec3(0.004) + vec3(0.045) * sheen + vec3(0.05, 0.052, 0.058) * meniscus * meniscus;
+    }
     glass = cap(glass, PANE_CAP);
     // Rim light: a bright hairline on the top-left edge, a dimmer one opposite, and a
-    // highlight that follows the pointer. It sits within 2 px of the edge, clear of text.
-    float edge = exp(-abs(d + 1.0) * 1.4);
+    // highlight that follows the pointer. It sits within a few px of the edge, clear of text.
+    float edge = exp(-abs(d + mix(1.0, 2.0, lq)) * mix(1.4, 0.55, lq));
     float key = pow(max(dot(n, normalize(vec2(-0.45, -1.0))), 0.0), 3.0);
+    float back = pow(max(dot(n, normalize(vec2(0.45, 1.0))), 0.0), 3.0);
     vec2 toward = normalize(u_pointer - c + vec2(0.01));
     float spec = pow(max(dot(n, toward), 0.0), 10.0);
-    // See-through: the pane darkens as it clears, so what shows through can't wash out its text.
-    glass *= mix(1.0, 0.44, step(0.001, u_clear) * (1.0 - u_art));
-    glass += vec3(0.96, 0.98, 1.0) * edge * (0.05 + 0.16 * key + 0.06 * spec);
+    float light = mix(0.05 + 0.16 * key + 0.06 * spec, 0.10 + 0.42 * key + 0.20 * back + 0.22 * spec, lq);
+    glass += vec3(0.96, 0.98, 1.0) * edge * light;
     float inside = 1.0 - smoothstep(-0.7, 0.7, d);
     bg = mix(bg, glass, inside);
-    alpha = mix(alpha, max(paneA, edge * 0.9), inside);
   }
   float grain = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-  // Premultiplied, as the window compositor expects.
-  color = vec4((bg + grain * 0.004) * alpha, alpha);
+  color = vec4(bg + grain * 0.004, 1.0);
 }
