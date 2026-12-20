@@ -5,7 +5,9 @@
 #   the yt-dlp tools folder, and Microsoft's WebView2 Runtime bootstrapper
 #   (installed only on PCs that don't have WebView2 yet).
 # Needs makensis (apt install nsis). Build the exe first:
-#   cargo build --release --target x86_64-pc-windows-gnu
+#   NIGTUBE_BUILD=2026.12.21 cargo build --release --target x86_64-pc-windows-gnu
+# NIGTUBE_BUILD is the build number the in-app updater compares with latest.json
+# on the download site; publish both together (see site/download/latest.json).
 set -euo pipefail
 [ $# -ge 1 ] || { echo "usage: $0 <tools-dir> [out.exe]" >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

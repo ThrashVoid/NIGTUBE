@@ -160,6 +160,10 @@ impl Nigtube {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
                     if icons::toggle(ui, Icon::Appearance, "Settings", self.page == "settings").clicked() { self.go_to(ctx, "settings"); }
+                    #[cfg(feature = "desktop")]
+                    if let crate::update::State::Available(release) = crate::update::state() {
+                        if buttons::pill(ui, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(0., size::HIT)).on_hover_text(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
+                    }
                     if ui.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
                 });
             });

@@ -59,7 +59,69 @@ impl Nigtube {
         });
         note(ui, "Songs are saved as M4A (AAC audio), which NIGTUBE and most music players open. Songs already saved stay where they are.");
 
+        #[cfg(feature = "desktop")]
+        self.updates_section(ui);
+
         if before != (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_thread) { self.save_preferences(); }
+    }
+
+    #[cfg(feature = "desktop")]
+    fn updates_section(&mut self, ui: &mut egui::Ui) {
+        use crate::update::{self, State};
+        section(ui, "Updates");
+        let build = update::BUILD;
+        ui.label(text(if build == "dev" { "Development build".to_string() } else { format!("NIGTUBE build {build}") }, Type::BodyStrong));
+        ui.add_space(space::XS);
+        let state = update::state();
+        let busy = matches!(state, State::Checking | State::Downloading(..) | State::Installing(_));
+        if busy { ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)); }
+        match &state {
+            State::Idle => note(ui, "NIGTUBE looks for a newer build at start and every few hours."),
+            State::Checking => note(ui, "Checking for updates…"),
+            State::UpToDate => note(ui, "You have the newest build."),
+            State::Available(r) => {
+                ui.label(text(format!("Build {} is available", r.build), Type::Body).color(theme::accent(ui.ctx())));
+                if !r.notes.is_empty() { note(ui, &r.notes); }
+            }
+            State::Downloading(r, p) => {
+                note(ui, &format!("Downloading build {}… {:.0}%", r.build, p * 100.));
+                ui.add_space(space::XS);
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(420.), 6.), egui::Sense::hover());
+                ui.painter().rect_filled(bar, 3., color::SURFACE_STRONG);
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * p, bar.height())), 3., theme::accent(ui.ctx()));
+            }
+            State::Installing(r) => note(ui, &format!("Installing build {}. NIGTUBE closes and opens again in a moment.", r.build)),
+            State::Failed(e) => { ui.add(egui::Label::new(text(e.clone(), Type::Caption).color(color::DANGER)).wrap()); }
+        }
+        ui.add_space(space::M);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            if let State::Available(release) = &state {
+                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).on_hover_text("Downloads the update, then restarts NIGTUBE. Settings, history and downloads are kept.").clicked() {
+                    self.install_update(release.clone());
+                }
+            }
+            let can_check = build != "dev" && !busy;
+            if ui.add_enabled_ui(can_check, |ui| buttons::pill(ui, Some(Icon::Refresh), "Check for updates", Kind::Secondary, Vec2::new(0., size::HIT_L))).inner.clicked() {
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || { update::check(); ctx.request_repaint(); });
+            }
+        });
+        ui.add_space(space::M);
+        let before = self.auto_update;
+        buttons::switch(ui, &mut self.auto_update, "Check for updates automatically");
+        if before != self.auto_update {
+            update::AUTO.store(self.auto_update, std::sync::atomic::Ordering::Relaxed);
+            self.save_preferences();
+        }
+        note(ui, "Updates come from nigtube.vercel.app. Each one is checked against its SHA-256 before it runs, installs into the same folder, and keeps your settings, history and downloads.");
+    }
+
+    /// Downloads and starts an update off the UI thread; NIGTUBE closes once the installer runs.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn install_update(&mut self, release: crate::update::Release) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || { if crate::update::install(release) { let _ = tx.send(crate::Message::UpdateInstalling); } });
     }
 
     /// Opens the system folder picker off the UI thread; the choice arrives as a message.

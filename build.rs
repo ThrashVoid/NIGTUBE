@@ -18,6 +18,9 @@ fn embed_oauth_client() {
 }
 fn main() {
     embed_oauth_client();
+    // Release builds set NIGTUBE_BUILD (e.g. 2026.12.21); the in-app updater compares it.
+    println!("cargo:rerun-if-env-changed=NIGTUBE_BUILD");
+    println!("cargo:rustc-env=NIGTUBE_BUILD={}", std::env::var("NIGTUBE_BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()));
     println!("cargo:rerun-if-changed=src/brand_pixels.rs");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") { return; }

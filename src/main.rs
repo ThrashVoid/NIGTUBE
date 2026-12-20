@@ -12,6 +12,8 @@ mod music;
 mod oauth_config;
 #[cfg(feature = "desktop")]
 mod native;
+#[cfg(feature = "desktop")]
+mod update;
 #[cfg(feature="desktop")]
 mod stream_audio;
 #[cfg(feature="desktop")]
@@ -92,6 +94,8 @@ enum Message {
     Media(desktop::Action),
     /// The download folder chosen in the system picker (`None`: cancelled).
     Folder(Option<std::path::PathBuf>),
+    /// The update installer is running: close so it can replace NIGTUBE.
+    UpdateInstalling,
 }
 struct Nigtube {
     queue: queue::Queue,
@@ -162,6 +166,8 @@ struct Nigtube {
     liquid: bool,
     /// Open Now Playing in operating-system full screen.
     fullscreen_now_playing: bool,
+    /// Look for a newer build at start and every six hours.
+    auto_update: bool,
     /// The library sidebar is open (labels) or folded to an icon strip.
     sidebar_open: bool,
     accent: [f32; 3],
@@ -244,6 +250,11 @@ impl Nigtube {
         // song needs it; `--online-check` opens it at once to test it.
         let online=if !std::env::args().any(|a|a=="--online-check"){None}else{match embedded::Player::new(cc,&cc.egui_ctx){Ok(player)=>Some(player),Err(e)=>{embedded::unavailable(&e);None}}};
         let launch_args:Vec<String>=if cfg!(target_arch="wasm32"){Vec::new()}else{std::env::args().collect()};
+        #[cfg(feature = "desktop")]
+        if !launch_args.iter().any(|a| a.starts_with("--render-preview") || a == "--online-check") {
+            update::AUTO.store(preferences["autoUpdate"].as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
+            update::start_checks(cc.egui_ctx.clone());
+        }
         Self {
             queue: queue::Queue::default(),
             queue_open: launch_args.iter().any(|a|a=="--preview-queue"),
@@ -300,6 +311,7 @@ impl Nigtube {
             glass: !std::env::args().any(|a| a == "--preview-solid"),
             liquid: preferences["glassStyle"].as_str() == Some("liquid") || std::env::args().any(|a| a == "--preview-liquid"),
             fullscreen_now_playing: preferences["fullscreenNowPlaying"].as_bool().unwrap_or(false),
+            auto_update: preferences["autoUpdate"].as_bool().unwrap_or(true),
             sidebar_open: preferences["sidebar"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-folded"),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
@@ -647,6 +659,10 @@ impl Nigtube {
                 Message::Smudge(id, smudge) => {
                     self.smudges.insert(id, smudge);
                 }
+                Message::UpdateInstalling => {
+                    self.save_preferences();
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 Message::Folder(folder) => {
                     #[cfg(feature = "desktop")]
                     if let Some(folder) = folder {
@@ -823,7 +839,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update}),
         );}
     }
     fn show_notice(&mut self,message:&str){self.notice=message.into();self.notice_since=std::time::Instant::now();}
