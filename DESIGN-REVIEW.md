@@ -26,9 +26,9 @@ The app can export its own OpenGL-rendered frame using `--render-preview <absolu
 
 Reviewed Home at desktop and compact widths, plus the immersive player. Unit checks cover metadata separation, shelf ordering, palette extraction and the existing audio/lyrics routines. The wasm build is also checked. These render checks are visual/layout checks, not a new live playback benchmark.
 
-## See-through window
+## Opaque window
 
-The window is created transparent and the glass pass writes premultiplied alpha, so the desktop composites through it. Nothing is blurred: the app can't read the desktop's pixels, and the brief was translucency, not frosted glass. The field between panes keeps 1 - 0.88c of its opacity and each pane keeps 1 - 0.25c^1.6, where c runs from 0.25 to 1 with the Clearness slider (0.625 at the default 50%). While see-through is on, panes are darkened to 44% of their glass colour so whatever shows through can't wash out their text: at the default, composited over pure white, the brightest empty pane area measures L 0.033, which keeps TEXT_3 at 4.9:1. Full screen holds the field at pane opacity and darkens it, because the lyrics and title sit on it (5.2:1 over white). Menus and dialogs stay opaque. There is no switch to turn see-through off; Appearance keeps only the Clearness slider. Previews composite the captured RGBA frame over a sample wallpaper and over white to check this.
+The window is no longer see-through. It is created opaque and the glass pass runs with clearness 0, so every layer writes alpha 1 and the see-through darkening is off; the frosted panes blur only the app's own backdrop. A transparent OpenGL window also cost compositor time on Windows and flickered, and the desktop behind the window was not wanted. Appearance no longer offers Clearness.
 
 ## Liquid glass buttons
 

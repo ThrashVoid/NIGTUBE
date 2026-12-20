@@ -490,7 +490,7 @@ impl Nigtube {
             // keeps only what is about this song.
             let mut head_ui = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)));
             if let Some(track) = current.clone().or_else(|| self.featured()) {
-                if !track.id.starts_with("browse:") && icons::button(&mut head_ui, Icon::Download, "Download MP3").clicked() { self.download(track); }
+                if !track.id.starts_with("browse:") && icons::button(&mut head_ui, Icon::Download, "Download").clicked() { self.download(track); }
             }
             ui.add_space(space::XS);
             let Some(track) = current.clone().or_else(|| self.featured()) else {

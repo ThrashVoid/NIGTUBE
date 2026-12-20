@@ -2,6 +2,8 @@
 mod audio;
 mod brand;
 mod buttons;
+#[cfg(not(target_arch = "wasm32"))]
+mod cover_loader;
 mod glass;
 mod icons;
 mod lyrics;
@@ -45,8 +47,8 @@ fn main() -> eframe::Result {
             .with_visible(!preview)
             .with_inner_size(size)
             .with_min_inner_size([1040., 700.])
-            // The window can let the desktop show through (Appearance > See-through window).
-            .with_transparent(true),
+            // Opaque: the glass frosts the app's own backdrop, never the desktop behind it.
+            .with_transparent(false),
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -183,6 +185,8 @@ struct Nigtube {
     filter: String,
     started: std::time::Instant,
     last_poll: std::time::Instant,
+    /// When `snapshot.position` was last read, so the position can advance smoothly between reads.
+    position_at: std::time::Instant,
     settings: bool,
     audio_settings: bool,
     audio_form: audio::Effects,
@@ -203,6 +207,9 @@ struct Nigtube {
 impl Nigtube {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
+        // Tried before egui's HTTP loader: bounded, retrying cover downloads.
+        #[cfg(not(target_arch = "wasm32"))]
+        cc.egui_ctx.add_bytes_loader(Arc::new(cover_loader::CoverLoader::new()));
         #[cfg(feature = "desktop")]
         let preferences = native::preferences();
         #[cfg(not(feature = "desktop"))]
@@ -315,6 +322,7 @@ impl Nigtube {
             filter: "All".into(),
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
+            position_at: std::time::Instant::now(),
             settings: false,
             audio_settings: launch_args.iter().any(|a|a=="--preview-audio"),
             audio_form: audio::Effects::default(),
@@ -507,7 +515,7 @@ impl Nigtube {
     fn download(&mut self, track: Track) {
         #[cfg(feature = "desktop")]
         match native::enqueue(track) {
-            Ok(_) => self.show_notice("Added to MP3 downloads"),
+            Ok(_) => self.show_notice("Added to downloads"),
             Err(e) => self.error = e,
         }
         #[cfg(not(feature = "desktop"))]
@@ -536,6 +544,7 @@ impl Nigtube {
             {
                 if self.preview_fixture.is_none(){
                     self.snapshot = native::snapshot();
+                    self.position_at = std::time::Instant::now();
                 }
             }
             self.last_poll = std::time::Instant::now();
@@ -744,7 +753,8 @@ impl Nigtube {
                 accent: self.accent,
                 secondary: self.secondary,
                 immersive: if self.full_player { 1. } else { 0. },
-                clear: 0.25 + self.clearness * 0.75,
+                // 0 keeps every layer opaque: no desktop shows through the window.
+                clear: 0.,
                 panes: [[0.; 4]; glass::PANES],
                 radii: [0.; glass::PANES],
                 art: self.art_now.clone(),
@@ -775,11 +785,17 @@ impl Nigtube {
             painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
         }
     }
-    /// See-through needs the glass pass, which is what paints the window's translucent layers.
-    pub(crate) fn see_through_active(&self) -> bool { self.glass && self.shader.is_some() }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
         tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
+    }
+    /// The playback position now: the last value read from the player, advanced by the time
+    /// since that read while playing (at most one read interval, so a stall can't run ahead).
+    pub(crate) fn position(&self) -> f64 {
+        let p = self.snapshot.position;
+        if !self.snapshot.playing || self.preview_fixture.is_some() { return p; }
+        let ahead = p + self.position_at.elapsed().as_secs_f64().min(0.25);
+        if self.snapshot.duration > 0. { ahead.min(self.snapshot.duration) } else { ahead }
     }
     fn show_notice(&mut self,message:&str){self.notice=message.into();self.notice_since=std::time::Instant::now();}
     fn open_lyrics(&mut self, ctx: &egui::Context) {
@@ -919,10 +935,8 @@ impl Nigtube {
     }
 }
 impl eframe::App for Nigtube {
-    /// With See-through window on, the window starts fully clear and the glass pass decides
-    /// how much of the desktop shows through each part of it.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.see_through_active() { [0.; 4] } else { [0.012, 0.012, 0.016, 1.] }
+        [0.012, 0.012, 0.016, 1.]
     }
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(path)=&self.preview_path {

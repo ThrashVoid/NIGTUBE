@@ -114,7 +114,7 @@ impl Nigtube {
             if !current && !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Queue), "Add to queue", Kind::Secondary, h).clicked() {
                 self.queue_add(track.clone(), false);
             }
-            if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Download), "Download MP3", Kind::Secondary, h).clicked() { self.download(track.clone()); }
+            if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Download), "Download", Kind::Secondary, h).clicked() { self.download(track.clone()); }
         });
         for error in [self.snapshot.error.clone(), self.snapshot.audio.error.clone()] {
             if !error.is_empty() {

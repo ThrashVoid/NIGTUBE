@@ -109,7 +109,7 @@ impl Nigtube {
         let dt = ui.input(|i| i.stable_dt).clamp(0., 0.05);
         let animate = self.live;
         let lines = self.lyrics.as_ref().map(|l| l.lines.clone()).unwrap_or_default();
-        let position = self.snapshot.position + self.lyrics_offset;
+        let position = self.position() + self.lyrics_offset;
         let active = lyrics::active_index(&lines, position);
         let side = sides(&lines);
         let typing = typing_for(&lines, active);
@@ -121,10 +121,12 @@ impl Nigtube {
         let manual = now < self.lyrics_manual_until;
 
         // The thread column: centred, at a comfortable reading width.
-        let column_w = (body.width() - 64.).min(760.);
+        // Text grows with the window, so full screen on a large monitor stays easy to read.
+        let scale = (body.height() / 640.).clamp(1., 1.6);
+        let column_w = (body.width() - 64.).min(900. * scale);
         let column = Rect::from_min_max(Pos2::new(body.center().x - column_w * 0.5, body.top()), Pos2::new(body.center().x + column_w * 0.5, body.bottom() - 36.));
-        let big = if column_w > 600. { 26. } else { 22. };
-        let small = 14.;
+        let big = if column_w > 600. { 30. } else { 24. } * scale;
+        let small = 18. * scale;
         let max_bubble = column_w * 0.74;
 
         // Messages so far: every sung, non-empty line up to the one being sung.
@@ -136,10 +138,10 @@ impl Nigtube {
             let lit = ctx.animate_bool_with_time(egui::Id::new(("thread-lit", &self.lyrics_key, index)), active == Some(index), if animate { 0.32 } else { 0. });
             let size = small + (big - small) * lit;
             let font = if lit > 0.5 { egui::FontId::new(size, theme::strong()) } else { egui::FontId::proportional(size) };
-            let pad = Vec2::new(12. + 6. * lit, 7. + 5. * lit);
+            let pad = Vec2::new(14. + 6. * lit, 8. + 5. * lit) * scale;
             let galley = ui.painter().layout(lines[index].text.trim().to_string(), font, Color32::WHITE, max_bubble - 2. * pad.x);
             let size = galley.size() + 2. * pad;
-            Bubble { index, right: side[index], lit, galley, pad, radius: 14. + 6. * lit, size }
+            Bubble { index, right: side[index], lit, galley, pad, radius: (16. + 6. * lit) * scale, size }
         }).collect();
         // Keep only what can still be seen (and a little more for scrolling back).
         let mut total = 0.;
@@ -261,7 +263,7 @@ impl Nigtube {
             #[cfg(feature = "desktop")] crate::native::seek((time - self.lyrics_offset).max(0.));
             let _ = time;
         }
-        if animate && (moving || typing_lit > 0.01) { ctx.request_repaint(); }
+        if animate && (moving || typing_lit > 0.01 || (self.snapshot.playing && active.is_some())) { ctx.request_repaint(); }
     }
 }
 

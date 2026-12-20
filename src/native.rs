@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{BufRead, BufReader, Read, Seek},
+    io::{BufReader, Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{mpsc, Arc, Mutex, OnceLock},
@@ -371,7 +371,7 @@ pub fn init() {
             let p = entry.path();
             if p.extension()
                 .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("mp3"))
+                .map(|e| e.eq_ignore_ascii_case("mp3") || e.eq_ignore_ascii_case("m4a"))
                 .unwrap_or(false)
                 && !jobs.iter().any(|j| Path::new(&j.file) == p)
             {
@@ -543,47 +543,6 @@ impl Drop for SessionCookies {
 fn is_bot_check(error: &str) -> bool {
     error.contains("not a bot") || error.contains("Sign in to confirm")
 }
-fn download_command(id: &str, dir: &Path) -> Command {
-    let mut c = command("yt-dlp.exe");
-    c.env("TEMP", dir).env("TMP", dir);
-    c.current_dir(dir)
-        .args([
-            "--ignore-config",
-            "--no-cache-dir",
-            "--no-playlist",
-            "--newline",
-            "--progress",
-            "--progress-template",
-            "download:PROGRESS:%(progress._percent_str)s",
-            "--windows-filenames",
-            "--trim-filenames",
-            "160",
-            "--socket-timeout",
-            "20",
-            "--retries",
-            "1",
-            "--js-runtimes",
-        ])
-        .arg(format!("node:{}", executable("node.exe").display()))
-        .args(["--ffmpeg-location"])
-        .arg(executable("ffmpeg.exe").parent().unwrap_or(Path::new(".")))
-        .args([
-            "-f",
-            "bestaudio",
-            "-x",
-            "--audio-format",
-            "mp3",
-            "--audio-quality",
-            "0",
-            "-o",
-            "%(title)s [%(id)s].%(ext)s",
-            "--print",
-            "after_move:FILE:%(filepath)s",
-            "--",
-        ])
-        .arg(format!("https://www.youtube.com/watch?v={id}"));
-    c
-}
 pub fn enqueue(track: Track) -> Result<()> {
     if !valid_id(&track.id) {
         return Err("Select a song first".into());
@@ -637,96 +596,91 @@ pub fn retry(key: String) -> Result<()> {
      job.status="queued".into();job.progress=0.;job.error.clear();}
     save_jobs(state);state.downloads.send(key).map_err(|e|e.to_string())
 }
+fn set_job(state: &State, key: &str, change: impl FnOnce(&mut Job)) {
+    if let Some(j) = state.data.lock().unwrap().jobs.iter_mut().find(|j| j.key == key) { change(j); }
+}
+/// "Title - Artist [id].m4a", with characters Windows refuses in file names replaced.
+fn download_name(track: &Track) -> String {
+    let artist = if track.artist.trim().is_empty() { String::new() } else { format!(" - {}", track.artist.trim()) };
+    let base: String = format!("{}{artist}", track.title.trim()).chars()
+        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { ' ' } else { c })
+        .collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let base: String = base.chars().take(150).collect();
+    let base = base.trim_end_matches(['.', ' ']);
+    let base = if base.is_empty() { "Song" } else { base };
+    format!("{base} [{}].m4a", track.id)
+}
+/// Saves a resolved stream to `path` in 4 MiB ranges (one long request gets throttled),
+/// reporting progress in percent and stopping when `cancelled` turns true.
+fn save_stream(stream: &ResolvedStream, path: &Path, progress: &dyn Fn(f32), cancelled: &dyn Fn() -> bool) -> Result<()> {
+    const CHUNK: u64 = 4 * 1024 * 1024;
+    // Plain HTTP only for the local test server.
+    let client = reqwest::blocking::Client::builder().default_headers(stream.headers.clone()).https_only(!cfg!(test)).no_gzip()
+        .connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(60)).build().map_err(|e| e.to_string())?;
+    let mut file = fs::File::create(path).map_err(|e| e.to_string())?;
+    let (mut offset, mut total) = (0u64, None::<u64>);
+    while total.is_none_or(|t| offset < t) {
+        if cancelled() { return Err("Cancelled".into()); }
+        let mut tries = 0;
+        let mut response = loop {
+            let r = client.get(&stream.url).header(reqwest::header::RANGE, format!("bytes={offset}-{}", offset + CHUNK - 1)).send();
+            match r {
+                Ok(r) if r.status().is_success() => break r,
+                // A just-signed URL can refuse its first request for a moment.
+                Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && offset == 0 && tries == 0 => { tries += 1; std::thread::sleep(Duration::from_secs(2)); }
+                Ok(r) if r.status().is_server_error() && tries < 2 => { tries += 1; std::thread::sleep(Duration::from_secs(1)); }
+                Ok(r) => return Err(format!("Audio server returned {}", r.status())),
+                Err(_) if tries < 2 => { tries += 1; std::thread::sleep(Duration::from_secs(1)); }
+                Err(e) => return Err(format!("Download connection: {}", e.without_url())),
+            }
+        };
+        if total.is_none() {
+            total = response.headers().get(reqwest::header::CONTENT_RANGE).and_then(|v| v.to_str().ok())
+                .and_then(|v| v.rsplit('/').next()).and_then(|v| v.parse().ok())
+                .or_else(|| (response.status() == reqwest::StatusCode::OK).then(|| response.content_length()).flatten());
+        }
+        let before = offset;
+        let mut buffer = [0u8; 64 * 1024];
+        loop {
+            if cancelled() { return Err("Cancelled".into()); }
+            let n = response.read(&mut buffer).map_err(|e| format!("Download interrupted: {e}"))?;
+            if n == 0 { break; }
+            file.write_all(&buffer[..n]).map_err(|e| e.to_string())?;
+            offset += n as u64;
+            if let Some(t) = total { progress(offset as f32 / t.max(1) as f32 * 100.); }
+        }
+        if offset == before { break; }
+        if response.status() == reqwest::StatusCode::OK { break; }
+    }
+    if offset == 0 { return Err("The audio server sent no data".into()); }
+    if total.is_some_and(|t| offset < t) { return Err("Download ended early. Retry to continue.".into()); }
+    file.flush().map_err(|e| e.to_string())
+}
 fn process_download(state: Arc<State>, key: String) {
-    let job = {
-        state
-            .data
-            .lock()
-            .unwrap()
-            .jobs
-            .iter()
-            .find(|j| j.key == key)
-            .cloned()
-    };
+    let job = state.data.lock().unwrap().jobs.iter().find(|j| j.key == key).cloned();
     let Some(job) = job else { return };
     if job.status != "queued" { return; }
     let temp = data_dir().join("temporary").join(&key);
+    *state.active_key.lock().unwrap() = Some(key.clone());
+    set_job(&state, &key, |j| { j.status = "downloading".into(); j.progress = 0.; });
+    let cancelled = || state.data.lock().unwrap().jobs.iter().any(|j| j.key == key && j.status == "cancelled");
+    // The same lookup playback uses (direct, then yt-dlp, then the signed-in session), and
+    // YouTube's own AAC audio saved as M4A: no ffmpeg or Node.js needed on this computer.
     let result = (|| -> Result<PathBuf> {
         fs::create_dir_all(&temp).map_err(|e| e.to_string())?;
-        let log = temp.join("error.log");
-        let mut c = download_command(&job.track.id, &temp);
-        c.stdout(Stdio::piped())
-            .stderr(fs::File::create(&log).map_err(|e| e.to_string())?);
-        let mut child = c
-            .spawn()
-            .map_err(|e| format!("Downloader could not start: {e}"))?;
-        let stdout = child.stdout.take().unwrap();
-        *state.child.lock().unwrap() = Some(child);
-        *state.active_key.lock().unwrap() = Some(key.clone());
-        if let Some(j) = state
-            .data
-            .lock()
-            .unwrap()
-            .jobs
-            .iter_mut()
-            .find(|j| j.key == key)
-        {
-            j.status = "downloading".into()
+        let part = temp.join("audio.m4a");
+        let mut stream = get_stream(&state, &job.track.id, None)?;
+        let mut fetched = save_stream(&stream, &part, &|p| set_job(&state, &key, |j| if j.status == "downloading" { j.progress = p.min(99.); }), &cancelled);
+        if matches!(&fetched, Err(e) if e.contains("403")) && !cancelled() {
+            stream = get_stream_via(&state, &job.track.id, None, Some(&stream))?;
+            fetched = save_stream(&stream, &part, &|p| set_job(&state, &key, |j| if j.status == "downloading" { j.progress = p.min(99.); }), &cancelled);
         }
-        let mut output = None;
-        for line in BufReader::new(stdout)
-            .lines()
-            .map_while(std::result::Result::ok)
-        {
-            if let Some(s) = line.strip_prefix("FILE:") {
-                output = Some(PathBuf::from(s.trim()));
-            }
-            if let Some(s) = line.strip_prefix("PROGRESS:") {
-                if let Ok(p) = s.trim().trim_end_matches('%').parse::<f32>() {
-                    if let Some(j) = state
-                        .data
-                        .lock()
-                        .unwrap()
-                        .jobs
-                        .iter_mut()
-                        .find(|j| j.key == key)
-                    {
-                        j.progress = p.min(99.);
-                        if p >= 100. && j.status != "cancelled" {
-                            j.status = "converting".into();
-                        }
-                    }
-                }
-            }
-        }
-        let status = state
-            .child
-            .lock()
-            .unwrap()
-            .take()
-            .unwrap()
-            .wait()
-            .map_err(|e| e.to_string())?;
-        if !status.success() {
-            return Err(fs::read_to_string(log)
-                .unwrap_or_else(|_| "Download failed".into())
-                .chars()
-                .take(1200)
-                .collect());
-        }
-        let source = output.ok_or("No MP3 produced")?;
-        let source = if source.is_absolute() {
-            source
-        } else {
-            temp.join(source)
-        };
-        if source.extension().and_then(|e| e.to_str()) != Some("mp3") {
-            return Err("Audio conversion did not produce MP3".into());
-        }
-        let target = downloads_dir().join(source.file_name().ok_or("Invalid filename")?);
-        fs::copy(source, &target).map_err(|e| e.to_string())?;
+        fetched?;
+        let target = downloads_dir().join(download_name(&job.track));
+        fs::copy(&part, &target).map_err(|e| e.to_string())?;
         Ok(target)
     })();
+    let _ = fs::remove_dir_all(&temp);
     {
         let mut data = state.data.lock().unwrap();
         if let Some(j) = data.jobs.iter_mut().find(|j| j.key == key) {
@@ -1297,6 +1251,54 @@ fn media_reader(media: &Media) -> Result<(Box<dyn MediaReader>, Option<u64>)> {
         }
     }
 }
+/// Length of an M4A file from its own boxes: `moov/mvhd`, or, when that is zero (fragmented
+/// files), the sum of the segment index. The decoder does not report it for fragmented M4A.
+fn m4a_duration(path: &Path) -> Option<f64> {
+    let mut file = fs::File::open(path).ok()?;
+    let end = file.metadata().ok()?.len();
+    let read = |file: &mut fs::File, at: u64, len: usize| -> Option<Vec<u8>> {
+        let mut b = vec![0; len]; file.seek(std::io::SeekFrom::Start(at)).ok()?; file.read_exact(&mut b).ok()?; Some(b)
+    };
+    let be32 = |b: &[u8], i: usize| -> Option<u64> { Some(u32::from_be_bytes(b.get(i..i + 4)?.try_into().ok()?) as u64) };
+    let be64 = |b: &[u8], i: usize| -> Option<u64> { Some(u64::from_be_bytes(b.get(i..i + 8)?.try_into().ok()?)) };
+    // Top-level boxes: (type, body start, body length), stopping at the first media data.
+    let mut boxes = Vec::new();
+    let mut at = 0;
+    while at + 8 <= end && boxes.len() < 64 {
+        let head = read(&mut file, at, 16.min((end - at) as usize))?;
+        let (mut size, mut header) = (be32(&head, 0)?, 8);
+        if size == 1 { size = be64(&head, 8)?; header = 16; } else if size == 0 { size = end - at; }
+        if size < header { return None; }
+        let kind = head[4..8].to_vec();
+        if kind == b"moof" || kind == b"mdat" { break; }
+        boxes.push((kind, at + header, size - header));
+        at += size;
+    }
+    let body = |file: &mut fs::File, kind: &[u8]| -> Option<Vec<u8>> {
+        let (_, start, len) = boxes.iter().find(|(k, _, l)| k == kind && *l <= 1 << 20)?;
+        read(file, *start, *len as usize)
+    };
+    if let Some(moov) = body(&mut file, b"moov") {
+        let mut i = 0;
+        while i + 8 <= moov.len() {
+            let size = be32(&moov, i)? as usize;
+            if size < 8 { break; }
+            if &moov[i + 4..i + 8] == b"mvhd" {
+                let v = &moov[i + 8..];
+                let (scale, length) = if v.first() == Some(&1) { (be32(v, 20)?, be64(v, 24)?) } else { (be32(v, 12)?, be32(v, 16)?) };
+                if scale > 0 && length > 0 { return Some(length as f64 / scale as f64); }
+                break;
+            }
+            i += size;
+        }
+    }
+    let sidx = body(&mut file, b"sidx")?;
+    let scale = be32(&sidx, 8)?;
+    let refs_at = if sidx.first() == Some(&1) { 30 } else { 22 };
+    let count = u16::from_be_bytes(sidx.get(refs_at..refs_at + 2)?.try_into().ok()?) as usize;
+    let total: u64 = (0..count).map(|n| be32(&sidx, refs_at + 2 + n * 12 + 4)).sum::<Option<u64>>()?;
+    (scale > 0 && total > 0).then(|| total as f64 / scale as f64)
+}
 struct PreparedAudio { source: Box<dyn rodio::Source<Item=f32>+Send>, duration: f64 }
 fn prepare_audio(file: &Media) -> Result<PreparedAudio> {
     use rodio::Source;
@@ -1311,10 +1313,12 @@ fn prepare_audio(file: &Media) -> Result<PreparedAudio> {
     let (reader, size) = media_reader(file)?;
     let mut builder = rodio::Decoder::builder().with_data(BufReader::new(reader)).with_seekable(size.is_some());
     if let Some(size) = size { builder = builder.with_byte_len(size); }
-    if matches!(file, Media::Stream(_)) { builder = builder.with_hint("m4a"); }
+    let m4a = match file { Media::Stream(_) => true, Media::File(p) => p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")) };
+    if m4a { builder = builder.with_hint("m4a"); }
     let source = builder.build().map_err(|e| e.to_string())?;
-    let duration = source.total_duration().map(|d| d.as_secs_f64())
-        .unwrap_or_else(|| match file { Media::Stream(r) => r.duration, _ => 0. });
+    // Fragmented M4A reports a length of zero: treat that as unknown.
+    let duration = source.total_duration().map(|d| d.as_secs_f64()).filter(|d| *d > 0.)
+        .unwrap_or_else(|| match file { Media::Stream(r) => r.duration, Media::File(p) => if m4a { m4a_duration(p).unwrap_or(0.) } else { 0. } });
     Ok(PreparedAudio { source:Box::new(source), duration })
 }
 impl AudioRoute {
@@ -1653,6 +1657,82 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    #[ignore = "downloads a real song as M4A and decodes the saved file"]
+    fn online_download_saves_a_playable_m4a() {
+        use rodio::Source;
+        init();
+        let state = app();
+        let stream = resolve_stream(state, "JGwWNGJdvx8", None).expect("resolve public audio");
+        let path = std::env::temp_dir().join(format!("nigtube-download-{}.m4a", std::process::id()));
+        let last = std::sync::Mutex::new(0f32);
+        let started = std::time::Instant::now();
+        save_stream(&stream, &path, &|p| *last.lock().unwrap() = p, &|| false).expect("save stream");
+        let size = fs::metadata(&path).unwrap().len();
+        assert!(size > 1_000_000, "a whole song, got {size} bytes");
+        assert!(*last.lock().unwrap() > 99.);
+        let mut audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
+        assert!(audio.duration > 200., "duration {}", audio.duration);
+        assert!(audio.source.next().is_some());
+        audio.source.try_seek(Duration::from_secs(120)).expect("seek in saved file");
+        assert!(audio.source.next().is_some());
+        println!("saved {size} bytes in {:?}; duration {:.0}s", started.elapsed(), audio.duration);
+        let _ = fs::remove_file(&path);
+    }
+    /// Serves `bytes` over HTTP with byte ranges, like the audio servers do.
+    fn range_server(bytes: Vec<u8>) -> String {
+        use std::io::{BufRead, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || for stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut range = None;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                    let (a, b) = v.trim().split_once('-').unwrap();
+                    range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().ok()));
+                }
+            }
+            let mut out = stream;
+            let total = bytes.len();
+            let (a, b) = range.map(|(a, b)| (a, b.unwrap_or(total - 1).min(total - 1))).unwrap_or((0, total - 1));
+            let body = &bytes[a..=b];
+            let _ = write!(out, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{total}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = out.write_all(body);
+        });
+        format!("http://{addr}/audio")
+    }
+    #[test]
+    #[ignore = "needs NIGTUBE_TEST_M4A, a DASH-style M4A (ffmpeg -movflags +dash+global_sidx)"]
+    fn download_saves_ranges_into_a_playable_m4a() {
+        use rodio::Source;
+        let bytes = fs::read(std::env::var("NIGTUBE_TEST_M4A").expect("NIGTUBE_TEST_M4A")).expect("read NIGTUBE_TEST_M4A");
+        let stream = ResolvedStream { url: range_server(bytes.clone()), headers: Default::default(), duration: 0., resolved: std::time::Instant::now(), available_at: None, ttl: Duration::from_secs(60), direct: true };
+        let path = std::env::temp_dir().join(format!("nigtube-range-{}.m4a", std::process::id()));
+        let seen = Mutex::new(Vec::new());
+        save_stream(&stream, &path, &|p| seen.lock().unwrap().push(p), &|| false).expect("save");
+        assert_eq!(fs::read(&path).unwrap(), bytes, "saved file matches byte for byte");
+        let seen = seen.into_inner().unwrap();
+        assert!(seen.windows(2).all(|w| w[0] <= w[1]) && *seen.last().unwrap() >= 99.9);
+        let mut audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
+        assert!((audio.duration - 240.).abs() < 2., "duration {}", audio.duration);
+        assert!(audio.source.next().is_some());
+        audio.source.try_seek(Duration::from_secs(200)).expect("seek in saved file");
+        assert!(audio.source.next().is_some());
+        // Cancelling stops the download.
+        let cancelled = save_stream(&stream, &path, &|_| {}, &|| true);
+        assert_eq!(cancelled, Err("Cancelled".into()));
+        let _ = fs::remove_file(&path);
+    }
+    #[test]
+    fn download_names_are_safe_on_windows() {
+        let track = Track { id: "abcdefghijk".into(), title: "AC/DC: Back in Black?  ".into(), artist: "AC/DC".into(), image: String::new() };
+        assert_eq!(download_name(&track), "AC DC Back in Black - AC DC [abcdefghijk].m4a");
+        let blank = Track { id: "abcdefghijk".into(), title: "...".into(), artist: String::new(), image: String::new() };
+        assert_eq!(download_name(&blank), "Song [abcdefghijk].m4a");
+    }
     #[test]
     #[ignore = "resolves and buffers a real online audio stream without opening a sink"]
     fn online_stream_decodes_and_seeks_without_mp3_conversion() {

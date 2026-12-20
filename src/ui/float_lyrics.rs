@@ -82,7 +82,7 @@ impl Nigtube {
         let dt = ui.input(|i| i.stable_dt).clamp(0., 0.05);
         let animate = self.live;
         let lines = self.lyrics.as_ref().map(|l| l.lines.clone()).unwrap_or_default();
-        let position = self.snapshot.position + self.lyrics_offset;
+        let position = self.position() + self.lyrics_offset;
         let active = lyrics::active_index(&lines, position);
 
         // Wheel over the column scrolls it by hand and pauses following for a few seconds.
@@ -199,7 +199,7 @@ impl Nigtube {
             #[cfg(feature = "desktop")] crate::native::seek((time - self.lyrics_offset).max(0.));
             let _ = time;
         }
-        if animate && (moving || active.is_some_and(|a| lines[a].text.trim().is_empty())) { ctx.request_repaint(); }
+        if animate && (moving || (self.snapshot.playing && active.is_some())) { ctx.request_repaint(); }
     }
 }
 

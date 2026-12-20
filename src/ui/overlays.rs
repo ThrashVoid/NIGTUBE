@@ -293,7 +293,7 @@ impl Nigtube {
                 dialog_title(ui, "Online audio", "Streaming uses the embedded player", &mut open);
                 ui.label("Streaming uses your browser player and its Windows sound output.");
                 ui.add_space(space::S);
-                ui.label(text("NIGTUBE's equalizer and device selector remain available for local MP3 playback.", Type::Label));
+                ui.label(text("NIGTUBE's equalizer and device selector remain available for downloaded songs.", Type::Label));
                 ui.add_space(space::L);
                 if buttons::pill(ui, None, "Windows sound settings ↗", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
             });
@@ -417,14 +417,11 @@ impl Nigtube {
             None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
         };
         window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "See-through, motion and the logo intro", &mut open);
+            dialog_title(ui, "Appearance", "Glass, motion and the logo intro", &mut open);
             if self.shader.is_some() {
-                let mut percent = self.clearness * 100.;
-                if buttons::value_slider(ui, "Clearness", &mut percent, 0.0..=100., "%", 300.) { self.clearness = (percent / 100.).clamp(0., 1.); }
-                ui.add_space(space::XS);
-                ui.add(egui::Label::new(text("How much of your desktop shows through the window when nothing is playing. While a song plays, its cover art, blurred, fills the background instead. Text can get harder to read over a bright wallpaper above 50%.", Type::Caption)).wrap());
+                ui.add(egui::Label::new(text("Panels are frosted glass over a dark backdrop. While a song plays, its cover art, blurred, fills the backdrop.", Type::Caption)).wrap());
             } else {
-                ui.add(egui::Label::new(text("See-through glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.", Type::Caption)).wrap());
+                ui.add(egui::Label::new(text("Frosted glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.", Type::Caption)).wrap());
             }
             ui.add_space(space::L);
             buttons::switch(ui, &mut self.live, "Animations");

@@ -203,7 +203,7 @@ impl Nigtube {
             if !collection {
                 let more = icons::button(&mut actions, Icon::More, "More actions");
                 egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| row_menu(ui, &mut chosen, true));
-                if icons::button(&mut actions, Icon::Download, "Download MP3").clicked() { chosen = Some(CardAction::Download); }
+                if icons::button(&mut actions, Icon::Download, "Download").clicked() { chosen = Some(CardAction::Download); }
                 egui::Popup::context_menu(&response).show(|ui| row_menu(ui, &mut chosen, true));
             }
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -221,7 +221,7 @@ impl Nigtube {
             ui.vertical(|ui| {
                 ui.label(text("Downloads", Type::Display));
                 ui.add_space(space::XXS);
-                ui.label(text(if saved == 1 { "1 song saved as MP3".to_string() } else { format!("{saved} songs saved as MP3") }, Type::Label));
+                ui.label(text(if saved == 1 { "1 song saved".to_string() } else { format!("{saved} songs saved") }, Type::Label));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if buttons::pill(ui, Some(Icon::Folder), "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
@@ -246,7 +246,7 @@ impl Nigtube {
         };
         if !self.snapshot.jobs.iter().any(|j| shown(&j)) {
             ui.add_space(space::XXXL);
-            super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep an MP3 on this computer.");
+            super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep it on this computer.");
         }
         ui.spacing_mut().item_spacing.y = space::S;
         // Rows are drawn from a borrow of the job list; at most one action is applied afterwards.
@@ -284,7 +284,7 @@ impl Nigtube {
             let p = ui.painter();
             theme::paint_line(p, Pos2::new(x, cover.top() + 2.), egui::Align2::LEFT_TOP, &lyrics::clean(&job.track).0, font(Type::BodyStrong), color::TEXT, max_w);
             theme::paint_line(p, Pos2::new(x, cover.top() + 22.), egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, max_w);
-            let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Preparing MP3…".into(), "completed" => "Saved · MP3".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
+            let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Finishing…".into(), "completed" => "Saved · M4A".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
             let status_color = if failed { color::DANGER } else if job.status == "completed" { color::SUCCESS } else { color::TEXT_3 };
             let sy = cover.top() + 42.;
             if active {
@@ -365,7 +365,7 @@ impl Nigtube {
             return;
         }
         if lyrics.synced {
-            let position = self.snapshot.position + self.lyrics_offset;
+            let position = self.position() + self.lyrics_offset;
             let active = lyrics::active_index(&lyrics.lines, position);
             let instrumental = lyrics::instrumental_at(&lyrics.lines, position);
             if immersive {
@@ -404,7 +404,7 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, downl
     if buttons::menu_item(ui, Some(Icon::Queue), "Add to queue").clicked() { *chosen = Some(CardAction::AddToQueue); ui.close(); }
     if downloadable {
         buttons::menu_separator(ui);
-        if buttons::menu_item(ui, Some(Icon::Download), "Download MP3").clicked() { *chosen = Some(CardAction::Download); ui.close(); }
+        if buttons::menu_item(ui, Some(Icon::Download), "Download").clicked() { *chosen = Some(CardAction::Download); ui.close(); }
     }
 }
 
