@@ -12,6 +12,9 @@ pub struct Lyrics {
     pub synced: bool,
     pub title: String,
     pub artist: String,
+    /// Where the words came from ("LRCLIB" or "YouTube Music").
+    #[serde(default)]
+    pub source: String,
 }
 pub fn parse_lrc(input: &str) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -70,6 +73,7 @@ pub fn clean(track: &crate::model::Track) -> (String, String) {
     }
     (title.trim().into(), artist.trim().into())
 }
+#[cfg(target_arch = "wasm32")]
 pub fn fetch(
     track: crate::model::Track,
     duration: f64,
@@ -156,7 +160,166 @@ fn decode(value: &serde_json::Value) -> Lyrics {
         instrumental: value["instrumental"].as_bool().unwrap_or(false),
         title: value["trackName"].as_str().unwrap_or("").into(),
         artist: value["artistName"].as_str().unwrap_or("").into(),
+        source: "LRCLIB".into(),
     }
+}
+
+/// Finds lyrics off the UI thread and hands the result to `callback`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn fetch(track: crate::model::Track, duration: f64, callback: impl FnOnce(Result<Lyrics, String>) + Send + 'static) {
+    std::thread::spawn(move || callback(find(&track, duration)));
+}
+
+/// Lowercase letters and digits only, without bracketed parts, featured artists or a
+/// " - Remastered" style suffix: "Blinding Lights (Remastered 2020) [feat. X]" and
+/// "blinding lights" compare equal.
+pub fn normalize(text: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in text.chars() {
+        match c { '(' | '[' | '{' => depth += 1, ')' | ']' | '}' => depth = (depth - 1).max(0), _ if depth == 0 => out.push(c), _ => {} }
+    }
+    let mut out = out.to_lowercase();
+    for cut in [" - ", " feat. ", " feat ", " ft. ", " ft ", " featuring ", " with "] {
+        if let Some(i) = out.find(cut) { if i > 0 { out.truncate(i); } }
+    }
+    let words: String = out.chars().map(|c| if c.is_alphanumeric() { c } else { ' ' }).collect();
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The song's title and artists as a lyrics site lists them: the artist without the
+/// "Song • … • 3:20" decoration, split into each credited artist.
+pub fn query(track: &crate::model::Track) -> (String, Vec<String>) {
+    let (title, raw) = clean(track);
+    let artist = raw.split(['•', '·']).map(str::trim)
+        .find(|part| !part.is_empty() && !["song", "single", "album", "video", "playlist", "ep"].contains(&part.to_lowercase().as_str()))
+        .unwrap_or(&raw).to_string();
+    let mut artists: Vec<String> = Vec::new();
+    let lowered = artist.replace(" feat. ", ",").replace(" ft. ", ",").replace(" & ", ",").replace(" x ", ",").replace(" X ", ",").replace(" and ", ",").replace(" with ", ",");
+    for part in lowered.split(',') { let part = part.trim(); if !part.is_empty() && !artists.iter().any(|a| a.eq_ignore_ascii_case(part)) { artists.push(part.to_string()); } }
+    if artists.is_empty() { artists.push(artist.trim().to_string()); }
+    (title, artists)
+}
+
+/// Song length in seconds from the track's "3:20" style label, when it has one.
+fn listed_duration(track: &crate::model::Track) -> f64 {
+    track.artist.split(['•', '·']).map(str::trim).rev().find_map(|s| {
+        let parts: Vec<f64> = s.split(':').map(|p| p.parse::<f64>()).collect::<Result<_, _>>().ok()?;
+        (2..=3).contains(&parts.len()).then(|| parts.iter().fold(0., |acc, p| acc * 60. + p))
+    }).unwrap_or(0.)
+}
+
+fn titles_match(a: &str, b: &str) -> bool {
+    let (a, b) = (normalize(a), normalize(b));
+    !a.is_empty() && !b.is_empty() && (a == b || (a.len().min(b.len()) >= 4 && (a.contains(&b) || b.contains(&a))))
+}
+
+fn artists_match(wanted: &[String], found: &str) -> bool {
+    let found = normalize(found);
+    wanted.iter().map(|a| normalize(a)).any(|a| !a.is_empty() && (found.contains(&a) || (found.len() >= 3 && a.contains(&found))))
+}
+
+/// The best LRCLIB record for this song: same title and artist, close in length, synced
+/// lyrics before plain ones.
+pub fn pick<'a>(records: &'a [serde_json::Value], title: &str, artists: &[String], duration: f64) -> Option<&'a serde_json::Value> {
+    records.iter()
+        .filter(|v| titles_match(v["trackName"].as_str().unwrap_or(""), title))
+        .filter(|v| artists_match(artists, v["artistName"].as_str().unwrap_or("")))
+        .filter(|v| v["instrumental"].as_bool() == Some(true) || !v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty() || !v["plainLyrics"].as_str().unwrap_or("").trim().is_empty())
+        .filter_map(|v| {
+            let length = v["duration"].as_f64().unwrap_or(0.);
+            let gap = if duration > 0. && length > 0. { (length - duration).abs() } else { 5. };
+            if gap > 20. { return None; }
+            let unsynced = v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty();
+            Some((gap + if unsynced { 500. } else { 0. }, v))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, v)| v)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn lrclib(path: &str, params: &[(&str, &str)]) -> Option<serde_json::Value> {
+    let mut url = url::Url::parse(&format!("https://lrclib.net/api/{path}")).ok()?;
+    url.query_pairs_mut().extend_pairs(params);
+    for attempt in 0..2 {
+        match get(url.as_str()) {
+            Ok((200..=299, body)) => return serde_json::from_slice(&body).ok(),
+            Ok((404, _)) => return None,
+            _ if attempt == 0 => std::thread::sleep(std::time::Duration::from_millis(600)),
+            _ => {}
+        }
+    }
+    None
+}
+
+const AGENT: &str = "NIGTUBE/4.0 (Rust desktop; https://nigtube.vercel.app)";
+
+/// One shared client that also trusts the system's certificates (for antivirus or company
+/// proxies that inspect HTTPS).
+#[cfg(feature = "desktop")]
+fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
+    static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| {
+        reqwest::blocking::Client::builder().user_agent(AGENT).timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default()
+    });
+    let response = client.get(url).send().map_err(|e| e.to_string())?;
+    let status = response.status().as_u16();
+    Ok((status, response.bytes().map_err(|e| e.to_string())?.to_vec()))
+}
+
+#[cfg(not(feature = "desktop"))]
+fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
+    let mut request = ehttp::Request::get(url);
+    request.headers.insert("User-Agent", AGENT);
+    ehttp::fetch_blocking(&request).map(|r| (r.status, r.bytes))
+}
+
+/// Looks for lyrics in turn: LRCLIB's exact lookup, its searches by title and artist, by
+/// free text, and by title alone (with forgiving matching), then the lyrics YouTube Music
+/// shows for the song. Timed lyrics win over plain ones from any step.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String> {
+    let (title, artists) = query(track);
+    let duration = if duration > 0. { duration } else { listed_duration(track) };
+    let primary = artists[0].clone();
+    let short = {
+        let mut t = title.clone();
+        for cut in [" (", " [", " - "] { if let Some(i) = t.find(cut) { if i > 0 { t.truncate(i); } } }
+        t.trim().to_string()
+    };
+    let mut plain: Option<Lyrics> = None;
+    let mut take = |lyrics: Lyrics| -> Option<Lyrics> {
+        if lyrics.synced || lyrics.instrumental { return Some(lyrics); }
+        if plain.is_none() && !lyrics.plain.trim().is_empty() { plain = Some(lyrics); }
+        None
+    };
+    let length = format!("{duration:.0}");
+    let mut titles = vec![title.clone()];
+    if short != title && !short.is_empty() { titles.push(short.clone()); }
+    for t in &titles {
+        let mut params = vec![("track_name", t.as_str()), ("artist_name", primary.as_str())];
+        if duration > 0. { params.push(("duration", length.as_str())); }
+        if let Some(found) = lrclib("get", &params) { if let Some(l) = take(decode(&found)) { return Ok(l); } }
+    }
+    let searches: Vec<Vec<(&str, String)>> = vec![
+        vec![("track_name", short.clone()), ("artist_name", primary.clone())],
+        vec![("q", format!("{short} {primary}"))],
+        vec![("track_name", short.clone())],
+    ];
+    for search in searches {
+        let params: Vec<(&str, &str)> = search.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let Some(serde_json::Value::Array(records)) = lrclib("search", &params) else { continue };
+        if let Some(best) = pick(&records, &title, &artists, duration) {
+            if let Some(l) = take(decode(best)) { return Ok(l); }
+        }
+    }
+    #[cfg(feature = "desktop")]
+    if plain.is_none() && crate::native::valid_id(&track.id) {
+        if let Ok(Some(words)) = crate::music::lyrics(&track.id) {
+            return Ok(Lyrics { plain: words, title, artist: primary, source: "YouTube Music".into(), ..Default::default() });
+        }
+    }
+    plain.ok_or_else(|| "No lyrics found for this song yet. Try Refresh lyrics later; lyrics sites add songs all the time.".into())
 }
 #[cfg(test)]
 mod tests {
@@ -177,6 +340,25 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(clean(&t), ("Song".into(), "Artist".into()));
+    }
+    #[test]
+    fn matching_ignores_decoration_and_credits() {
+        assert_eq!(normalize("Blinding Lights (Remastered 2020) [feat. X]"), "blinding lights");
+        assert_eq!(normalize("Señorita - Live"), "señorita");
+        let t = crate::model::Track { title: "Die With A Smile".into(), artist: "Song • Lady Gaga & Bruno Mars • 4:12".into(), ..Default::default() };
+        let (title, artists) = query(&t);
+        assert_eq!(title, "Die With A Smile");
+        assert_eq!(artists, vec!["Lady Gaga".to_string(), "Bruno Mars".to_string()]);
+        assert_eq!(listed_duration(&t), 252.);
+        let records: Vec<serde_json::Value> = serde_json::from_str(r#"[
+            {"trackName":"Die With A Smile","artistName":"Bruno Mars","duration":400,"syncedLyrics":"[00:01]too long"},
+            {"trackName":"Die with a smile (Explicit)","artistName":"Lady Gaga, Bruno Mars","duration":251,"plainLyrics":"plain"},
+            {"trackName":"Die With A Smile","artistName":"Lady Gaga & Bruno Mars","duration":253,"syncedLyrics":"[00:01]right"},
+            {"trackName":"Die With A Smile","artistName":"Someone Else","duration":252,"syncedLyrics":"[00:01]cover"}
+        ]"#).unwrap();
+        let best = pick(&records, &title, &artists, 252.).unwrap();
+        assert_eq!(best["syncedLyrics"], "[00:01]right");
+        assert!(pick(&records, "Other Song", &artists, 252.).is_none());
     }
     #[test]
     #[ignore = "calls the public LRCLIB service"]
@@ -202,5 +384,50 @@ mod tests {
             lyrics.lines.len()
         );
         assert!(lyrics.lines.windows(2).all(|w| w[0].time <= w[1].time));
+    }
+}
+#[cfg(test)]
+mod coverage {
+    /// Titles and artists as YouTube Music labels them, compared with the old exact lookup.
+    #[test]
+    #[ignore = "calls the public LRCLIB service"]
+    fn finds_lyrics_for_typical_music_labels() {
+        let songs = [
+            ("Blinding Lights", "Song • The Weeknd • 3:20"),
+            ("Die With A Smile", "Song • Lady Gaga & Bruno Mars • 4:12"),
+            ("Get Lucky (feat. Pharrell Williams & Nile Rodgers)", "Song • Daft Punk • 6:09"),
+            ("Lost in Yesterday", "Song • Tame Impala • 4:09"),
+            ("Money Trees", "Song • Kendrick Lamar, Jay Rock • 6:26"),
+            ("Here Comes The Sun (Remastered 2009)", "Song • The Beatles • 3:06"),
+            ("Running Up That Hill (A Deal With God)", "Song • Kate Bush • 4:58"),
+            ("Dreams (2004 Remaster)", "Song • Fleetwood Mac • 4:18"),
+            ("good 4 u", "Song • Olivia Rodrigo • 2:58"),
+            ("BIRDS OF A FEATHER", "Song • Billie Eilish • 3:31"),
+            ("Espresso", "Song • Sabrina Carpenter • 2:56"),
+            ("Do I Wanna Know?", "Song • Arctic Monkeys • 4:33"),
+            ("Kill Bill", "Song • SZA • 2:34"),
+            ("Tum Hi Ho", "Song • Arijit Singh • 4:22"),
+            ("Kesariya (From \"Brahmastra\")", "Song • Pritam, Arijit Singh & Amitabh Bhattacharya • 4:28"),
+            ("Shape of You", "Ed Sheeran - Topic"),
+            ("Ed Sheeran - Perfect (Official Music Video)", "Ed Sheeran"),
+            ("Flowers", "Song • Miley Cyrus • 3:21"),
+            ("As It Was", "Song • Harry Styles • 2:47"),
+            ("NOID", "Song • Tyler, The Creator • 5:00"),
+        ];
+        let (mut found, mut synced, mut old) = (0, 0, 0);
+        for (title, artist) in songs {
+            let track = crate::model::Track { id: String::new(), title: title.into(), artist: artist.into(), image: String::new() };
+            let result = super::find(&track, 0.);
+            let (t, a) = super::clean(&track);
+            let mut url = url::Url::parse("https://lrclib.net/api/get").unwrap();
+            url.query_pairs_mut().append_pair("track_name", &t).append_pair("artist_name", &a);
+            if matches!(super::get(url.as_str()), Ok((200, _))) { old += 1; }
+            match &result {
+                Ok(l) => { found += 1; if l.synced { synced += 1; } println!("OK   {title} — {} ({}, {} lines, {})", l.artist, if l.synced { "timed" } else { "plain" }, l.lines.len(), l.source); }
+                Err(e) => println!("MISS {title}: {e}"),
+            }
+        }
+        println!("new: {found}/{} found, {synced} timed; old exact lookup: {old}/{}", songs.len(), songs.len());
+        assert!(found >= songs.len() - 2);
     }
 }

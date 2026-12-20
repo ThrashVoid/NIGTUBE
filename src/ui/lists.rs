@@ -331,7 +331,7 @@ impl Nigtube {
 
     /// In-library lyrics page (the dock's lyrics button opens the immersive view; this remains for navigation history).
     pub(crate) fn lyrics_view(&mut self, ui: &mut egui::Ui) {
-        page_header(ui, "Lyrics", Some("Lyrics provided by LRCLIB · matching depends on the recording"), self.lyrics_loading);
+        page_header(ui, "Lyrics", Some("Lyrics from LRCLIB, or YouTube Music when you are signed in"), self.lyrics_loading);
         ui.horizontal(|ui| {
             if buttons::pill(ui, Some(Icon::Refresh), "Refresh lyrics", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.fetch_lyrics(); }
             ui.add_space(space::S);
@@ -390,7 +390,7 @@ impl Nigtube {
                 ui.add_space(if immersive { 18. } else { 12. });
             }
         } else if !lyrics.plain.is_empty() {
-            ui.label(text("Timing is unavailable for this version.", Type::Caption));
+            ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);
             ui.label(text(lyrics.plain.as_str(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.)));
         } else {

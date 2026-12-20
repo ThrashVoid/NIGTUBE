@@ -661,6 +661,53 @@ fn request_checked(
     }
     Ok(value)
 }
+/// The lyrics YouTube Music shows for a song (plain text, no timing), when it has any.
+/// Needs the signed-in Music connection; returns `Ok(None)` when the song has no lyrics tab.
+#[cfg(feature = "desktop")]
+pub fn lyrics(video_id: &str) -> Result<Option<String>, String> {
+    if !has_browser_session() && crate::native::access_token().is_err() { return Ok(None); }
+    let next = request_with("next", json!({"videoId": video_id, "isAudioOnly": true}), None)?;
+    let Some(browse) = lyrics_browse_id(&next) else { return Ok(None) };
+    Ok(lyrics_text(&request(&browse)?))
+}
+
+/// The browse id of the "Lyrics" tab in a `next` response (it starts with MPLYt).
+pub fn lyrics_browse_id(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(id) = map.get("browseId").and_then(Value::as_str).filter(|id| id.starts_with("MPLYt")) { return Some(id.to_string()); }
+            map.values().find_map(lyrics_browse_id)
+        }
+        Value::Array(items) => items.iter().find_map(lyrics_browse_id),
+        _ => None,
+    }
+}
+
+/// The words in a lyrics page (its description shelf).
+pub fn lyrics_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(map) => {
+            if let Some(shelf) = map.get("musicDescriptionShelfRenderer") {
+                let text: String = shelf["description"]["runs"].as_array()?.iter().filter_map(|r| r["text"].as_str()).collect();
+                return Some(text).filter(|t| !t.trim().is_empty());
+            }
+            map.values().find_map(lyrics_text)
+        }
+        Value::Array(items) => items.iter().find_map(lyrics_text),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod lyrics_tab_tests {
+    #[test]
+    fn finds_the_lyrics_tab_and_its_words() {
+        let next = serde_json::json!({"contents":{"tabs":[{"tabRenderer":{"endpoint":{"browseEndpoint":{"browseId":"MPTRt_x"}}}},{"tabRenderer":{"endpoint":{"browseEndpoint":{"browseId":"MPLYt_abc"}}}}]}});
+        assert_eq!(super::lyrics_browse_id(&next).as_deref(), Some("MPLYt_abc"));
+        let page = serde_json::json!({"contents":{"sectionListRenderer":{"contents":[{"musicDescriptionShelfRenderer":{"description":{"runs":[{"text":"Line one\nLine two"}]},"footer":{"runs":[{"text":"Source: X"}]}}}]}}});
+        assert_eq!(super::lyrics_text(&page).as_deref(), Some("Line one\nLine two"));
+    }
+}
 pub fn parse_suggestions(value:&Value)->Vec<String>{
     let mut found=Vec::new();renderers(value,&["searchSuggestionRenderer","historySuggestionRenderer"],&mut found);
     let mut seen=HashSet::new();found.into_iter().filter_map(|v|{
