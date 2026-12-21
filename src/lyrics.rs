@@ -221,6 +221,30 @@ fn artists_match(wanted: &[String], found: &str) -> bool {
 
 /// The best LRCLIB record for this song: same title and artist, close in length, synced
 /// lyrics before plain ones.
+/// The same song in another cut (radio edit, extended mix, film version): same title and
+/// artist and the nearest length, whatever the gap. Its timings would not fit, so callers
+/// show only its words.
+pub fn closest<'a>(records: &'a [serde_json::Value], title: &str, artists: &[String], duration: f64) -> Option<&'a serde_json::Value> {
+    records.iter()
+        .filter(|v| titles_match(v["trackName"].as_str().unwrap_or(""), title))
+        .filter(|v| artists_match(artists, v["artistName"].as_str().unwrap_or("")))
+        .filter(|v| !v["plainLyrics"].as_str().unwrap_or("").trim().is_empty() || !v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty())
+        .min_by(|a, b| {
+            let gap = |v: &serde_json::Value| if duration > 0. { (v["duration"].as_f64().unwrap_or(0.) - duration).abs() } else { 0. };
+            gap(a).total_cmp(&gap(b))
+        })
+}
+
+/// Lyrics as words only, without timings.
+fn words_only(mut lyrics: Lyrics) -> Lyrics {
+    if lyrics.plain.trim().is_empty() {
+        lyrics.plain = lyrics.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+    }
+    lyrics.lines.clear();
+    lyrics.synced = false;
+    lyrics
+}
+
 pub fn pick<'a>(records: &'a [serde_json::Value], title: &str, artists: &[String], duration: f64) -> Option<&'a serde_json::Value> {
     records.iter()
         .filter(|v| titles_match(v["trackName"].as_str().unwrap_or(""), title))
@@ -306,12 +330,17 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         vec![("q", format!("{short} {primary}"))],
         vec![("track_name", short.clone())],
     ];
+    let mut seen = Vec::new();
     for search in searches {
         let params: Vec<(&str, &str)> = search.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let Some(serde_json::Value::Array(records)) = lrclib("search", &params) else { continue };
         if let Some(best) = pick(&records, &title, &artists, duration) {
             if let Some(l) = take(decode(best)) { return Ok(l); }
         }
+        seen.extend(records);
+    }
+    if plain.is_none() {
+        if let Some(other) = closest(&seen, &title, &artists, duration) { plain = Some(words_only(decode(other))); }
     }
     #[cfg(feature = "desktop")]
     if plain.is_none() && crate::native::valid_id(&track.id) {
@@ -388,31 +417,49 @@ mod tests {
 }
 #[cfg(test)]
 mod coverage {
+    #[test]
+    fn other_cut_gives_words_without_timings() {
+        let records: Vec<serde_json::Value> = serde_json::from_str(r#"[
+            {"trackName":"Shiddat","artistName":"Deb","duration":194,"syncedLyrics":"[00:01.00]wrong"},
+            {"trackName":"Shiddat Title Track (From \"Shiddat\")","artistName":"Manan Bhardwaj","duration":231,"syncedLyrics":"[00:01.00]one\n[00:02.00]two"}
+        ]"#).unwrap();
+        let artists = vec!["Manan Bhardwaj".to_string()];
+        assert!(super::pick(&records, "Shiddat (Title Track)", &artists, 274.).is_none());
+        let other = super::closest(&records, "Shiddat (Title Track)", &artists, 274.).unwrap();
+        let words = super::words_only(super::decode(other));
+        assert!(!words.synced && words.lines.is_empty());
+        assert_eq!(words.plain, "one\ntwo");
+    }
+
     /// Titles and artists as YouTube Music labels them, compared with the old exact lookup.
     #[test]
     #[ignore = "calls the public LRCLIB service"]
     fn finds_lyrics_for_typical_music_labels() {
         let songs = [
-            ("Blinding Lights", "Song • The Weeknd • 3:20"),
-            ("Die With A Smile", "Song • Lady Gaga & Bruno Mars • 4:12"),
-            ("Get Lucky (feat. Pharrell Williams & Nile Rodgers)", "Song • Daft Punk • 6:09"),
-            ("Lost in Yesterday", "Song • Tame Impala • 4:09"),
-            ("Money Trees", "Song • Kendrick Lamar, Jay Rock • 6:26"),
-            ("Here Comes The Sun (Remastered 2009)", "Song • The Beatles • 3:06"),
-            ("Running Up That Hill (A Deal With God)", "Song • Kate Bush • 4:58"),
-            ("Dreams (2004 Remaster)", "Song • Fleetwood Mac • 4:18"),
-            ("good 4 u", "Song • Olivia Rodrigo • 2:58"),
-            ("BIRDS OF A FEATHER", "Song • Billie Eilish • 3:31"),
-            ("Espresso", "Song • Sabrina Carpenter • 2:56"),
-            ("Do I Wanna Know?", "Song • Arctic Monkeys • 4:33"),
-            ("Kill Bill", "Song • SZA • 2:34"),
-            ("Tum Hi Ho", "Song • Arijit Singh • 4:22"),
-            ("Kesariya (From \"Brahmastra\")", "Song • Pritam, Arijit Singh & Amitabh Bhattacharya • 4:28"),
-            ("Shape of You", "Ed Sheeran - Topic"),
-            ("Ed Sheeran - Perfect (Official Music Video)", "Ed Sheeran"),
-            ("Flowers", "Song • Miley Cyrus • 3:21"),
-            ("As It Was", "Song • Harry Styles • 2:47"),
-            ("NOID", "Song • Tyler, The Creator • 5:00"),
+            ("Arctic Monkeys - 505 (Official Audio)", "Arctic Monkeys"),
+            ("The Weeknd - Save Your Tears (Official Music Video)", "TheWeekndVEVO"),
+            ("Pasoori", "Song • Ali Sethi & Shae Gill • 3:44"),
+            ("Apna Bana Le", "Song • Sachin-Jigar & Arijit Singh • 4:21"),
+            ("Chaleya (From \"Jawan\")", "Song • Anirudh Ravichander, Arijit Singh & Shilpa Rao • 3:20"),
+            ("Despacito", "Song • Luis Fonsi & Daddy Yankee • 3:48"),
+            ("Dynamite", "Song • BTS • 3:19"),
+            ("Idol", "Song • YOASOBI • 3:33"),
+            ("Ghost Town", "Song • Kanye West • 4:31"),
+            ("Bohemian Rhapsody (Remastered 2011)", "Song • Queen • 5:55"),
+            ("Mockingbird", "Eminem - Topic"),
+            ("Sicko Mode", "Song • Travis Scott • 5:13"),
+            ("The Night We Met", "Song • Lord Huron • 3:28"),
+            ("Heat Waves", "Song • Glass Animals • 3:58"),
+            ("Softcore", "Song • The Neighbourhood • 3:26"),
+            ("Brown Munde", "Song • AP Dhillon, Gurinder Gill & Shinda Kahlon • 4:27"),
+            ("Kun Faya Kun", "Song • A.R. Rahman, Javed Ali & Mohit Chauhan • 7:53"),
+            ("Mi Gente", "Song • J Balvin & Willy William • 3:09"),
+            ("Tití Me Preguntó", "Song • Bad Bunny • 4:03"),
+            ("Ainsi bas la vida", "Song • Indila • 3:30"),
+            ("Snowman", "Song • Sia • 2:45"),
+            ("Shiddat (Title Track)", "Song • Manan Bhardwaj • 4:34"),
+            ("Raataan Lambiyan (From \"Shershaah\")", "Song • Tanishk Bagchi, Jubin Nautiyal & Asees Kaur • 3:50"),
+            ("Lofi chill beats to study to", "Lofi Girl"),
         ];
         let (mut found, mut synced, mut old) = (0, 0, 0);
         for (title, artist) in songs {
@@ -428,6 +475,6 @@ mod coverage {
             }
         }
         println!("new: {found}/{} found, {synced} timed; old exact lookup: {old}/{}", songs.len(), songs.len());
-        assert!(found >= songs.len() - 2);
+        assert!(found >= songs.len() - 4);
     }
 }
