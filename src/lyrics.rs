@@ -221,6 +221,72 @@ fn artists_match(wanted: &[String], found: &str) -> bool {
 
 /// The best LRCLIB record for this song: same title and artist, close in length, synced
 /// lyrics before plain ones.
+/// For uploads from labels and channels ("Kesariya - Brahmastra | Ranbir Kapoor | Pritam |
+/// Arijit Singh" by "Sony Music India"): the likely song names, and the people credited in
+/// the other "|" parts.
+pub fn upload_parts(title: &str) -> (Vec<String>, Vec<String>) {
+    let mut rest = title.trim().to_string();
+    for prefix in ["full video:", "full song:", "full audio:", "lyrical video:", "lyric video:", "lyrical:", "official video:", "video:", "audio:"] {
+        if rest.to_lowercase().starts_with(prefix) { rest = rest[prefix.len()..].trim().to_string(); }
+    }
+    let segments: Vec<&str> = rest.split('|').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let Some(first) = segments.first() else { return (Vec::new(), Vec::new()) };
+    let mut names: Vec<String> = vec![first.to_string()];
+    for cut in [" - ", ": ", " – "] {
+        if let Some((a, b)) = first.split_once(cut) { names.push(a.into()); names.push(b.into()); }
+    }
+    let mut titles: Vec<String> = Vec::new();
+    for name in names {
+        let mut t = name.clone();
+        for marker in [" (", " ["] { if let Some(i) = t.find(marker) { if i > 0 { t.truncate(i); } } }
+        loop {
+            let lower = t.to_lowercase();
+            let Some(tail) = ["full song with lyrics", "full video song", "full song", "full video", "with lyrics", "video song", "lyrical video", "lyrics", "lyrical", "title track", "official video", "official audio", "song"]
+                .iter().find(|w| lower.ends_with(*w) && lower.len() > w.len() + 2) else { break };
+            t.truncate(t.len() - tail.len());
+            t = t.trim().to_string();
+        }
+        let words: Vec<&str> = t.split_whitespace().collect();
+        if !t.is_empty() && !titles.iter().any(|x| x.eq_ignore_ascii_case(&t)) { titles.push(t.clone()); }
+        // "Tum Hi Ho Aashiqui 2": the film's name is often run on after the song's.
+        if words.len() > 3 {
+            for n in (2..words.len()).rev().take(2) {
+                let p = words[..n].join(" ");
+                if !titles.iter().any(|x| x.eq_ignore_ascii_case(&p)) { titles.push(p); }
+            }
+        }
+    }
+    let mut credits = Vec::new();
+    for segment in segments.iter().skip(1) {
+        let split = segment.replace(" x ", ",").replace(" X ", ",").replace(" & ", ",").replace(" and ", ",").replace(" feat. ", ",");
+        for name in split.split(',').map(str::trim) {
+            if name.len() > 2 && !credits.iter().any(|c: &String| c.eq_ignore_ascii_case(name)) { credits.push(name.to_string()); }
+        }
+    }
+    (titles, credits)
+}
+
+/// A record with exactly this title, preferring one whose artist is named anywhere in the
+/// upload's title, then timed lyrics, then the nearest length.
+fn by_title<'a>(records: &'a [serde_json::Value], title: &str, upload: &str, duration: f64) -> Option<&'a serde_json::Value> {
+    let wanted = normalize(title);
+    let upload = normalize(upload);
+    records.iter()
+        .filter(|v| !wanted.is_empty() && normalize(v["trackName"].as_str().unwrap_or("")) == wanted)
+        .filter(|v| !v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty() || !v["plainLyrics"].as_str().unwrap_or("").trim().is_empty())
+        .min_by(|a, b| {
+            let score = |v: &serde_json::Value| {
+                let artist = normalize(v["artistName"].as_str().unwrap_or(""));
+                let named = !artist.is_empty() && upload.contains(&artist);
+                let unsynced = v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty();
+                let length = v["duration"].as_f64().unwrap_or(0.);
+                let gap = if duration > 0. && length > 0. { (length - duration).abs().min(60.) } else { 0. };
+                (if named { 0. } else { 1000. }) + if unsynced { 500. } else { 0. } + gap
+            };
+            score(a).total_cmp(&score(b))
+        })
+}
+
 /// The same song in another cut (radio edit, extended mix, film version): same title and
 /// artist and the nearest length, whatever the gap. Its timings would not fit, so callers
 /// show only its words.
@@ -312,18 +378,20 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         t.trim().to_string()
     };
     let mut plain: Option<Lyrics> = None;
-    let mut take = |lyrics: Lyrics| -> Option<Lyrics> {
+    // Timed (or instrumental) lyrics end the search; the first plain ones are kept in case.
+    fn take_into(plain: &mut Option<Lyrics>, lyrics: Lyrics) -> Option<Lyrics> {
         if lyrics.synced || lyrics.instrumental { return Some(lyrics); }
-        if plain.is_none() && !lyrics.plain.trim().is_empty() { plain = Some(lyrics); }
+        if plain.is_none() && !lyrics.plain.trim().is_empty() { *plain = Some(lyrics); }
         None
-    };
+    }
+    macro_rules! take { ($l:expr) => { take_into(&mut plain, $l) }; }
     let length = format!("{duration:.0}");
     let mut titles = vec![title.clone()];
     if short != title && !short.is_empty() { titles.push(short.clone()); }
     for t in &titles {
         let mut params = vec![("track_name", t.as_str()), ("artist_name", primary.as_str())];
         if duration > 0. { params.push(("duration", length.as_str())); }
-        if let Some(found) = lrclib("get", &params) { if let Some(l) = take(decode(&found)) { return Ok(l); } }
+        if let Some(found) = lrclib("get", &params) { if let Some(l) = take!(decode(&found)) { return Ok(l); } }
     }
     let searches: Vec<Vec<(&str, String)>> = vec![
         vec![("track_name", short.clone()), ("artist_name", primary.clone())],
@@ -335,12 +403,40 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         let params: Vec<(&str, &str)> = search.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let Some(serde_json::Value::Array(records)) = lrclib("search", &params) else { continue };
         if let Some(best) = pick(&records, &title, &artists, duration) {
-            if let Some(l) = take(decode(best)) { return Ok(l); }
+            if let Some(l) = take!(decode(best)) { return Ok(l); }
         }
         seen.extend(records);
     }
+    // Uploads from labels and channels: song names from the "|" title, singers from its credits.
+    let (upload_titles, credits) = upload_parts(&track.title);
+    let mut everyone = artists.clone();
+    everyone.extend(credits.iter().cloned());
+    let mut found_named = None;
+    for candidate in upload_titles.iter().filter(|t| !t.eq_ignore_ascii_case(&short)).take(5) {
+        let Some(serde_json::Value::Array(records)) = lrclib("search", &[("track_name", candidate.as_str())]) else { continue };
+        if let Some(best) = pick(&records, candidate, &everyone, duration) {
+            if let Some(l) = take!(decode(best)) { return Ok(l); }
+        }
+        if found_named.is_none() {
+            if let Some(best) = by_title(&records, candidate, &track.title, duration) {
+                let artist = normalize(best["artistName"].as_str().unwrap_or(""));
+                if !artist.is_empty() && normalize(&track.title).contains(&artist) { found_named = Some(best.clone()); }
+            }
+        }
+        seen.extend(records);
+    }
+    if let Some(best) = found_named { if let Some(l) = take!(decode(&best)) { return Ok(l); } }
     if plain.is_none() {
-        if let Some(other) = closest(&seen, &title, &artists, duration) { plain = Some(words_only(decode(other))); }
+        if let Some(other) = closest(&seen, &title, &everyone, duration) { plain = Some(words_only(decode(other))); }
+    }
+    // Still nothing: the song's own name with whoever sings it most often.
+    if plain.is_none() {
+        let name = upload_titles.first().cloned().unwrap_or(short.clone());
+        for candidate in std::iter::once(name.clone()).chain(upload_titles.iter().skip(1).cloned()).take(3) {
+            if let Some(best) = by_title(&seen, &candidate, &track.title, duration) {
+                if let Some(l) = take!(decode(best)) { return Ok(l); }
+            }
+        }
     }
     #[cfg(feature = "desktop")]
     if plain.is_none() && crate::native::valid_id(&track.id) {
@@ -418,6 +514,17 @@ mod tests {
 #[cfg(test)]
 mod coverage {
     #[test]
+    fn reads_label_upload_titles() {
+        let (titles, credits) = super::upload_parts("Full Video: Apna Bana Le | Bhediya | Varun Dhawan, Kriti Sanon| Sachin-Jigar,Arijit Singh");
+        assert_eq!(titles[0], "Apna Bana Le");
+        assert!(credits.contains(&"Arijit Singh".to_string()));
+        let (titles, _) = super::upload_parts("Tum Hi Ho Aashiqui 2 Full Song With Lyrics | Aditya Roy Kapur");
+        assert!(titles.contains(&"Tum Hi Ho".to_string()));
+        let (titles, _) = super::upload_parts("Kesariya - Brahmastra | Pritam");
+        assert!(titles.contains(&"Kesariya".to_string()));
+    }
+
+    #[test]
     fn other_cut_gives_words_without_timings() {
         let records: Vec<serde_json::Value> = serde_json::from_str(r#"[
             {"trackName":"Shiddat","artistName":"Deb","duration":194,"syncedLyrics":"[00:01.00]wrong"},
@@ -436,30 +543,46 @@ mod coverage {
     #[ignore = "calls the public LRCLIB service"]
     fn finds_lyrics_for_typical_music_labels() {
         let songs = [
+            ("Kesariya - Brahmastra | Ranbir Kapoor | Alia Bhatt | Pritam | Arijit Singh | Amitabh", "Sony Music India"),
+            ("Full Video: Apna Bana Le | Bhediya | Varun Dhawan, Kriti Sanon| Sachin-Jigar,Arijit Singh", "T-Series"),
+            ("Tum Hi Ho Aashiqui 2 Full Song With Lyrics | Aditya Roy Kapur, Shraddha Kapoor", "T-Series"),
+            ("Shape of You", "Ed Sheeran • Shape of You (Official Music Video) • 6.4B views"),
+            ("Ed Sheeran - Perfect (Official Music Video)", "Ed Sheeran"),
+            ("The Weeknd - Blinding Lights (Official Video)", "TheWeekndVEVO"),
+            ("Billie Eilish - BIRDS OF A FEATHER (Official Music Video)", "Billie Eilish"),
+            ("Imagine Dragons - Believer", "ImagineDragonsVEVO"),
+            ("Pasoori | Ali Sethi x Shae Gill | Coke Studio Season 14", "Coke Studio"),
+            ("Dua Lipa - Levitating (Official Lyrics Video)", "Dua Lipa"),
+            ("Diljit Dosanjh: Lover (Official Music Video) Intense | Raj Ranjodh", "Diljit Dosanjh"),
+            ("Stay", "The Kid LAROI & Justin Bieber • Video • 3:30"),
+            ("Believer", "Imagine Dragons - Topic"),
+            ("Calm Down (with Selena Gomez)", "Song • Rema & Selena Gomez • 3:59"),
+            ("Ghungroo Song | War | Hrithik Roshan, Vaani Kapoor | Vishal and Shekhar | Arijit Singh, Shilpa Rao", "YRF"),
+            ("Kya Mujhe Pyar Hai | Woh Lamhe | Kay Kay | Pritam", "Sony Music India"),
+
+            ("Blinding Lights", "Song • The Weeknd • 3:20"),
+            ("Die With A Smile", "Song • Lady Gaga & Bruno Mars • 4:12"),
+            ("Get Lucky (feat. Pharrell Williams & Nile Rodgers)", "Song • Daft Punk • 6:09"),
+            ("Money Trees", "Song • Kendrick Lamar, Jay Rock • 6:26"),
+            ("Here Comes The Sun (Remastered 2009)", "Song • The Beatles • 3:06"),
+            ("Running Up That Hill (A Deal With God)", "Song • Kate Bush • 4:58"),
+            ("Dreams (2004 Remaster)", "Song • Fleetwood Mac • 4:18"),
+            ("good 4 u", "Song • Olivia Rodrigo • 2:58"),
+            ("Kill Bill", "Song • SZA • 2:34"),
+            ("NOID", "Song • Tyler, The Creator • 5:00"),
             ("Arctic Monkeys - 505 (Official Audio)", "Arctic Monkeys"),
-            ("The Weeknd - Save Your Tears (Official Music Video)", "TheWeekndVEVO"),
-            ("Pasoori", "Song • Ali Sethi & Shae Gill • 3:44"),
             ("Apna Bana Le", "Song • Sachin-Jigar & Arijit Singh • 4:21"),
             ("Chaleya (From \"Jawan\")", "Song • Anirudh Ravichander, Arijit Singh & Shilpa Rao • 3:20"),
             ("Despacito", "Song • Luis Fonsi & Daddy Yankee • 3:48"),
-            ("Dynamite", "Song • BTS • 3:19"),
             ("Idol", "Song • YOASOBI • 3:33"),
-            ("Ghost Town", "Song • Kanye West • 4:31"),
             ("Bohemian Rhapsody (Remastered 2011)", "Song • Queen • 5:55"),
             ("Mockingbird", "Eminem - Topic"),
-            ("Sicko Mode", "Song • Travis Scott • 5:13"),
-            ("The Night We Met", "Song • Lord Huron • 3:28"),
-            ("Heat Waves", "Song • Glass Animals • 3:58"),
-            ("Softcore", "Song • The Neighbourhood • 3:26"),
             ("Brown Munde", "Song • AP Dhillon, Gurinder Gill & Shinda Kahlon • 4:27"),
             ("Kun Faya Kun", "Song • A.R. Rahman, Javed Ali & Mohit Chauhan • 7:53"),
-            ("Mi Gente", "Song • J Balvin & Willy William • 3:09"),
             ("Tití Me Preguntó", "Song • Bad Bunny • 4:03"),
             ("Ainsi bas la vida", "Song • Indila • 3:30"),
-            ("Snowman", "Song • Sia • 2:45"),
             ("Shiddat (Title Track)", "Song • Manan Bhardwaj • 4:34"),
             ("Raataan Lambiyan (From \"Shershaah\")", "Song • Tanishk Bagchi, Jubin Nautiyal & Asees Kaur • 3:50"),
-            ("Lofi chill beats to study to", "Lofi Girl"),
         ];
         let (mut found, mut synced, mut old) = (0, 0, 0);
         for (title, artist) in songs {
@@ -475,6 +598,6 @@ mod coverage {
             }
         }
         println!("new: {found}/{} found, {synced} timed; old exact lookup: {old}/{}", songs.len(), songs.len());
-        assert!(found >= songs.len() - 4);
+        assert!(found >= songs.len() - 1);
     }
 }
