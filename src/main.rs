@@ -40,6 +40,8 @@ mod embedded;
 mod signin;
 #[cfg(feature="desktop")]
 mod crash;
+#[cfg(feature="desktop")]
+mod ytdlp;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;

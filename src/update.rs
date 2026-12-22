@@ -199,15 +199,6 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
-    fn ytdlp_updates_are_spaced_out() {
-        assert!(super::ytdlp_due(None, 1_000_000, false));
-        assert!(!super::ytdlp_due(Some(1_000_000), 1_000_000 + 3600, true));
-        assert!(super::ytdlp_due(Some(1_000_000), 1_000_000 + 13 * 3600, true), "sooner when lookups fail");
-        assert!(!super::ytdlp_due(Some(1_000_000), 1_000_000 + 13 * 3600, false));
-        assert!(super::ytdlp_due(Some(1_000_000), 1_000_000 + 4 * 86400, false));
-        assert!(super::ytdlp_due(Some(9_000_000), 1_000_000, false), "a clock that was set back");
-    }
-    #[test]
     fn manifest_parses() {
         let r: super::Release = serde_json::from_str(r#"{"build":"2026.12.21","url":"/download/NIGTUBE-Setup.exe","sha256":"ab","notes":"Fixes"}"#).unwrap();
         assert_eq!(r.build, "2026.12.21");
@@ -218,30 +209,6 @@ mod tests {
 /// Whether the background check runs (the Settings switch).
 pub static AUTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Whether yt-dlp should look for its own update: every three days, or twice a day while it
-/// can't find songs, which usually means YouTube changed something.
-fn ytdlp_due(last: Option<u64>, now: u64, failing: bool) -> bool {
-    let gap = if failing { 12 * 3600 } else { 3 * 86400 };
-    last.is_none_or(|last| last > now || now - last >= gap)
-}
-
-/// Lets the bundled yt-dlp update itself, in the background. It gets the new version from its
-/// makers' GitHub releases and checks it against their published checksums.
-pub fn refresh_ytdlp(failing: bool) {
-    static RUNNING: Mutex<()> = Mutex::new(());
-    if !AUTO.load(std::sync::atomic::Ordering::Relaxed) { return; }
-    let Some(mut command) = crate::native::bundled_ytdlp() else { return };
-    std::thread::spawn(move || {
-        let Ok(_running) = RUNNING.try_lock() else { return };
-        let stamp = crate::native::data_dir().join("yt-dlp-checked.txt");
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        if !ytdlp_due(std::fs::read_to_string(&stamp).ok().and_then(|s| s.trim().parse().ok()), now, failing) { return; }
-        let _ = crate::store::write(&stamp, now.to_string().as_bytes());
-        let done = command.args(["--ignore-config", "--update-to", "stable"]).stdin(std::process::Stdio::null()).output();
-        crate::trace::log("yt-dlp.update", format_args!("{}", match &done { Ok(o) if o.status.success() => "checked".to_string(), Ok(o) => format!("failed: {}", o.status), Err(e) => e.to_string() }));
-    });
-}
-
 /// Checks a few seconds after start, then every six hours, while `AUTO` is on.
 pub fn start_checks(ctx: eframe::egui::Context) {
     if BUILD == "dev" { return; }
@@ -251,7 +218,7 @@ pub fn start_checks(ctx: eframe::egui::Context) {
             if AUTO.load(std::sync::atomic::Ordering::Relaxed) {
                 check();
                 ctx.request_repaint();
-                refresh_ytdlp(false);
+                crate::ytdlp::refresh(false);
             }
             std::thread::sleep(Duration::from_secs(6 * 3600));
         }

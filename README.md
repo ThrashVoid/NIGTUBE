@@ -121,6 +121,6 @@ Search, Home, artists, albums, playlists and radio work without an account; like
 
 Downloads are M4A files with title, artist, album and cover inside (`src/tags.rs`). Deleting one sends the file to the Recycle Bin.
 
-The bundled yt-dlp updates itself from its own GitHub releases every three days, or twice a day while song lookups fail. A panic is written to `crash.log` in the data folder and stays on the computer; Settings > Updates opens it.
+NIGTUBE keeps yt-dlp current (`src/ytdlp.rs`): every three days, or twice a day while song lookups fail, it looks at yt-dlp's GitHub releases, checks a new version's checksum, tries it once and keeps it in the data folder. The bundled one stays as the fallback. A panic is written to `crash.log` in the data folder and stays on the computer; Settings > Updates opens it.
 
 Updates can be signed. `scripts/sign-update.sh new-key <file>` makes a key pair: commit `update-key.pub`, keep the private key off GitHub and backed up, and sign every `latest.json` with `scripts/sign-update.sh sign <file> latest.json`. Builds made with `update-key.pub` present refuse updates without a valid signature. Without that file only the SHA-256 is checked.

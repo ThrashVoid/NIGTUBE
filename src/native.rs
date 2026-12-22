@@ -525,12 +525,26 @@ pub(crate) fn valid_id(id: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
-/// The yt-dlp that came with NIGTUBE, when there is one to keep up to date.
-pub(crate) fn bundled_ytdlp() -> Option<Command> {
-    let own = std::env::current_exe().ok()?.parent()?.join("tools").join("yt-dlp.exe");
-    (own.is_file() && executable("yt-dlp.exe") == own).then(|| command("yt-dlp.exe"))
+/// The version a yt-dlp reports: the one at `exe`, or the one in use. It gets a minute, since
+/// Windows may scan a program it hasn't seen before.
+pub(crate) fn ytdlp_version(exe: Option<&Path>) -> Option<String> {
+    let mut child = match exe { Some(path) => command_at(path), None => command("yt-dlp.exe") }
+        .args(["--ignore-config", "--version"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut said = String::new();
+                child.stdout.take()?.read_to_string(&mut said).ok()?;
+                return status.success().then_some(said);
+            }
+            Ok(None) if start.elapsed() < Duration::from_secs(60) => std::thread::sleep(Duration::from_millis(100)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return None; }
+        }
+    }
 }
 fn executable(name: &str) -> PathBuf {
+    if name == "yt-dlp.exe" { if let Some(newer) = crate::ytdlp::newest() { return newer; } }
     let base = std::env::current_exe()
         .unwrap_or_default()
         .parent()
@@ -553,8 +567,9 @@ fn executable(name: &str) -> PathBuf {
     }
     PathBuf::from(name)
 }
-fn command(name: &str) -> Command {
-    let mut c = Command::new(executable(name));
+fn command(name: &str) -> Command { command_at(&executable(name)) }
+fn command_at(program: &Path) -> Command {
+    let mut c = Command::new(program);
     // yt-dlp otherwise prints in the console code page, and its messages
     // (curly quotes included) arrive garbled when read as UTF-8.
     c.env("PYTHONIOENCODING", "utf-8");
@@ -1192,7 +1207,7 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
     };
     let bytes = stdout.join().unwrap_or_default();
     let error = stderr.join().unwrap_or_default();
-    if !status.success() && !is_bot_check(&String::from_utf8_lossy(&error)) { crate::update::refresh_ytdlp(true); }
+    if !status.success() && !is_bot_check(&String::from_utf8_lossy(&error)) { crate::ytdlp::refresh(true); }
     if !status.success() { return Err(format!("Could not start this stream: {}", String::from_utf8_lossy(&error).chars().take(500).collect::<String>())); }
     let info: Value = serde_json::from_slice(&bytes).map_err(|_| "The audio resolver returned invalid metadata")?;
     let url = info["url"].as_str().ok_or("No direct audio stream is available for this song")?.to_owned();
