@@ -191,6 +191,16 @@ fn square(image: image::DynamicImage) -> image::DynamicImage {
     image.crop_imm((w - side) / 2, (h - side) / 2, side, side)
 }
 
+/// A cover's file as a square JPEG of at most `edge` pixels, to put inside a saved song.
+#[cfg(feature = "desktop")]
+pub fn jpeg(bytes: &[u8], edge: u32) -> Option<Vec<u8>> {
+    let image = square(image::load_from_memory(bytes).ok()?);
+    let image = if image.width() > edge { image.resize(edge, edge, image::imageops::FilterType::Triangle) } else { image };
+    let mut out = std::io::Cursor::new(Vec::new());
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88).encode_image(&image.to_rgb8()).ok()?;
+    Some(out.into_inner())
+}
+
 fn decode(bytes: &[u8]) -> Result<eframe::egui::ColorImage, String> {
     let image = square(image::load_from_memory(bytes).map_err(|e| e.to_string())?);
     let image = if image.width().max(image.height()) > MAX_EDGE { image.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Triangle) } else { image };

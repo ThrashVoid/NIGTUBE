@@ -691,6 +691,65 @@ fn save_stream(stream: &ResolvedStream, path: &Path, progress: &dyn Fn(f32), can
     if total.is_some_and(|t| offset < t) { return Err("Download ended early. Retry to continue.".into()); }
     file.flush().map_err(|e| e.to_string())
 }
+/// Puts the song's details and cover into its file. The song is saved without them if that fails.
+fn add_tags(file: &Path, track: &Track) {
+    // A download is one song; anything far larger isn't worth holding in memory.
+    if fs::metadata(file).map_or(true, |m| m.len() > 256 * 1024 * 1024) { return; }
+    let cover = cover_url(&track.image).and_then(|url| {
+        let response = http().ok()?.get(url).send().ok()?.error_for_status().ok()?;
+        crate::cover_loader::jpeg(&response.bytes().ok()?, 600)
+    }).unwrap_or_default();
+    let title = crate::lyrics::clean(track).0;
+    let artist = crate::presentation::artist(track);
+    let tags = crate::tags::Tags { title: &title, artist: &artist, album: &track.album, cover: &cover };
+    let Some(tagged) = fs::read(file).ok().and_then(|bytes| crate::tags::tagged(&bytes, &tags)) else { return };
+    let _ = crate::store::write(file, &tagged);
+}
+/// A cover's address at a size worth keeping.
+fn cover_url(image: &str) -> Option<String> {
+    if !image.starts_with("https://") { return None; }
+    match image.rsplit_once('=') {
+        Some((base, size)) if image.contains(".googleusercontent.com/") && size.starts_with(['w', 's']) => Some(format!("{base}=w600-h600-l90-rj")),
+        _ => Some(image.into()),
+    }
+}
+/// Takes a download off the list and its file, if any, off the computer: on Windows it goes to
+/// the Recycle Bin. A song still being saved is stopped instead, with `cancel`.
+pub fn delete(key: &str) -> Result<()> {
+    let state = app();
+    let job = state.data.lock().unwrap().jobs.iter().find(|j| j.key == key).cloned().ok_or("Download not found")?;
+    if ["queued", "downloading", "converting"].contains(&job.status.as_str()) { return Err("This song is still being saved".into()); }
+    let file = Path::new(&job.file);
+    if job.status == "completed" && !job.file.is_empty() && file.is_file() {
+        recycle(file).map_err(|e| format!("Could not delete the file: {e}"))?;
+    }
+    state.data.lock().unwrap().jobs.retain(|j| j.key != key);
+    save_jobs(state);
+    Ok(())
+}
+#[cfg(windows)]
+fn recycle(file: &Path) -> Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    // A list of paths, each ending in a zero, with one more at the end.
+    let from: Vec<u16> = file.as_os_str().encode_wide().chain([0, 0]).collect();
+    let mut operation = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows::core::PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    let result = unsafe { SHFileOperationW(&mut operation) };
+    if result == 0 && !operation.fAnyOperationsAborted.as_bool() && !file.exists() { Ok(()) } else { Err(format!("Windows refused (code {result}). It may be open in another program.")) }
+}
+#[cfg(not(windows))]
+fn recycle(file: &Path) -> Result<()> { fs::remove_file(file).map_err(|e| e.to_string()) }
+#[cfg(test)]
+pub(crate) fn check_decodes(file: &Path, at_least: f64) {
+    let mut audio = prepare_audio(&Media::File(file.into())).expect("decode");
+    assert!(audio.duration >= at_least, "duration {}", audio.duration);
+    assert!(audio.source.by_ref().take(48000).any(|s| s.abs() > 0.01), "silent");
+}
 fn process_download(state: Arc<State>, key: String) {
     let job = state.data.lock().unwrap().jobs.iter().find(|j| j.key == key).cloned();
     let Some(job) = job else { return };
@@ -711,6 +770,7 @@ fn process_download(state: Arc<State>, key: String) {
             fetched = save_stream(&stream, &part, &|p| set_job(&state, &key, |j| if j.status == "downloading" { j.progress = p.min(99.); }), &cancelled);
         }
         fetched?;
+        add_tags(&part, &job.track);
         // Copied beside the target first, so the folder never holds half a song under its name.
         let target = downloads_dir().join(download_name(&job.track));
         let partial = target.with_extension("m4a.part");

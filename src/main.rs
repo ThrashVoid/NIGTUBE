@@ -27,6 +27,8 @@ mod palette;
 mod presentation;
 mod queue;
 mod suggestions;
+#[cfg(feature = "desktop")]
+mod tags;
 mod theme;
 mod ui;
 #[cfg(all(windows,feature="desktop"))]
@@ -257,6 +259,9 @@ struct Nigtube {
     lyrics_offset: f64,
     follow: bool,
     filter: String,
+    /// Words typed to narrow the downloads, and their order.
+    find: String,
+    sort: ui::lists::Sort,
     started: std::time::Instant,
     last_poll: std::time::Instant,
     /// When `snapshot.position` was last read, so the position can advance smoothly between reads.
@@ -437,6 +442,8 @@ impl Nigtube {
             lyrics_offset: 0.,
             follow: true,
             filter: "All".into(),
+            find: String::new(),
+            sort: Default::default(),
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
             position_at: std::time::Instant::now(),

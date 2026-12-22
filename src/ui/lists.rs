@@ -308,26 +308,50 @@ impl Nigtube {
             for filter in ["All", "In progress", "Completed", "Failed"] {
                 if buttons::chip(ui, filter, self.filter == filter).clicked() { self.filter = filter.into(); }
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                let sort = buttons::pill(ui, Some(Icon::ChevronDown), self.sort.label(), Kind::Ghost, Vec2::new(0., size::HIT)).on_hover_text("Order");
+                egui::Popup::menu(&sort).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+                    ui.set_min_width(170.);
+                    for order in Sort::ALL {
+                        if buttons::menu_row(ui, None, order.label(), if order == self.sort { buttons::Accessory::Selected } else { buttons::Accessory::None }, false).clicked() { self.sort = order; ui.close(); }
+                    }
+                });
+                let width = ui.available_width().min(240.);
+                if width > 110. {
+                    ui.add(egui::TextEdit::singleline(&mut self.find).id(egui::Id::new("find-download")).desired_width(width - 24.).margin(egui::Margin::symmetric(12, 7)).font(font(Type::Body)).hint_text(egui::RichText::new("Find a download").color(color::TEXT_3)));
+                }
+            });
         });
         ui.add_space(space::L);
         let filter = self.filter.as_str();
-        let shown = |j: &&crate::model::Job| match filter {
+        let words = self.find.to_lowercase();
+        let matches = |j: &crate::model::Job| words.split_whitespace().all(|w| [&j.track.title, &j.track.artist, &j.track.album].iter().any(|s| s.to_lowercase().contains(w)));
+        let shown = |j: &crate::model::Job| matches(j) && match filter {
             "In progress" => ["queued", "downloading", "converting"].contains(&j.status.as_str()),
             "Completed" => j.status == "completed",
             "Failed" => ["failed", "cancelled"].contains(&j.status.as_str()),
             _ => true,
         };
-        if !self.snapshot.jobs.iter().any(|j| shown(&j)) {
+        let mut order: Vec<usize> = (0..self.snapshot.jobs.len()).filter(|&i| shown(&self.snapshot.jobs[i])).collect();
+        match self.sort {
+            Sort::Newest => {}
+            Sort::Title => order.sort_by_cached_key(|&i| lyrics::clean(&self.snapshot.jobs[i].track).0.to_lowercase()),
+            Sort::Artist => order.sort_by_cached_key(|&i| { let t = &self.snapshot.jobs[i].track; (presentation::artist(t).to_lowercase(), lyrics::clean(t).0.to_lowercase()) }),
+        }
+        if order.is_empty() {
             ui.add_space(space::XXXL);
-            super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep it on this computer.");
+            if self.snapshot.jobs.is_empty() { super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep it on this computer."); }
+            else { super::shell::empty_note(ui, Icon::Search, "No downloads here", if words.trim().is_empty() { "None of your downloads are in this group." } else { "Try other words, or look in All." }); }
         }
         ui.spacing_mut().item_spacing.y = space::S;
         // Rows are drawn from a borrow of the job list; at most one action is applied afterwards.
-        enum JobAction { Play, Reveal, Retry, Cancel }
+        enum JobAction { Play, Reveal, Retry, Cancel, Delete, Song(CardAction) }
         let mut chosen: Option<(JobAction, usize)> = None;
         let gap = ui.spacing().item_spacing.y;
-        let last = self.snapshot.jobs.iter().rposition(|j| shown(&j));
-        for (index, job) in self.snapshot.jobs.iter().enumerate().filter(|(_, j)| shown(j)) {
+        let last = order.last().copied();
+        for index in order {
+            let job = &self.snapshot.jobs[index];
             let active = ["queued", "downloading", "converting"].contains(&job.status.as_str());
             let failed = ["failed", "cancelled"].contains(&job.status.as_str());
             let height = if !job.error.is_empty() { 104. } else { 76. };
@@ -346,11 +370,22 @@ impl Nigtube {
                 if response.double_clicked() { chosen = Some((JobAction::Play, index)); }
                 response.on_hover_text("Double-click to play")
             } else { response };
-            let _ = &response;
+            // The same menu from a right click and from the row's More button.
+            let menu = Menu { saved: true, ..self.menu_for(&job.track) };
+            let menu_of = |ui: &mut egui::Ui, chosen: &mut Option<(JobAction, usize)>| {
+                let mut song = None;
+                row_menu(ui, &mut song, menu);
+                if let Some(action) = song { *chosen = Some((JobAction::Song(action), index)); }
+                if active { return; }
+                buttons::menu_separator(ui);
+                let label = if job.playable() { "Delete download" } else { "Remove from list" };
+                if buttons::menu_row(ui, Some(Icon::Trash), label, buttons::Accessory::None, true).clicked() { *chosen = Some((JobAction::Delete, index)); ui.close(); }
+            };
+            response.context_menu(|ui| menu_of(ui, &mut chosen));
             let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
             ui.painter().rect_filled(cover, radius::M, color::SKELETON);
             Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
-            let actions_width = if job.status == "completed" { 210. } else { 110. };
+            let actions_width = if job.status == "completed" { 250. } else { 150. };
             let inset = 16.;
             let x = cover.right() + space::L;
             let max_w = r.right() - actions_width - x - space::L;
@@ -361,7 +396,7 @@ impl Nigtube {
             let status_color = if failed { color::DANGER } else if job.playable() { color::SUCCESS } else { color::TEXT_3 };
             let sy = cover.top() + 42.;
             if active {
-                let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new(max_w.min(260.), 4.));
+                let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new((max_w - 130.).clamp(40., 260.), 4.));
                 p.rect_filled(bar, 2., color::STROKE_STRONG);
                 p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * (job.progress / 100.).clamp(0., 1.), 4.)), 2., theme::accent(ui.ctx()));
                 p.text(Pos2::new(bar.right() + space::M, bar.center().y), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
@@ -375,6 +410,8 @@ impl Nigtube {
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(inset, 0.))).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT);
+            let more = icons::button(&mut actions, Icon::More, "More actions");
+            egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| menu_of(ui, &mut chosen));
             if job.status == "completed" {
                 if job.missing {
                     if crate::downloadable(&job.track) && buttons::pill(&mut actions, Some(Icon::Download), "Again", Kind::Ghost, h).on_hover_text("Download this song again").clicked() { chosen = Some((JobAction::Retry, index)); }
@@ -390,6 +427,18 @@ impl Nigtube {
         let Some(job) = self.snapshot.jobs.get(index) else { return };
         match action {
             JobAction::Play => { let track = job.track.clone(); self.play_selection(track); }
+            JobAction::Song(action) => { let track = job.track.clone(); self.row_action(action, track); }
+            JobAction::Delete => {
+                #[cfg(feature = "desktop")]
+                {
+                    let (name, file) = (lyrics::clean(&job.track).0, job.playable());
+                    match native::delete(&job.key) {
+                        Ok(()) if file => self.show_notice(&if cfg!(windows) { format!("“{name}” moved to the Recycle Bin") } else { format!("“{name}” deleted") }, None),
+                        Ok(()) => {}
+                        Err(error) => self.error = error,
+                    }
+                }
+            }
             JobAction::Reveal => {
                 #[cfg(feature = "desktop")] native::reveal(job.file.clone());
             }
@@ -467,6 +516,14 @@ fn collection_count(songs: usize, others: usize) -> String {
         (0, _) => s(others, "album or playlist", "albums and playlists"),
         _ => format!("{} · {}", s(songs, "song", "songs"), s(others, "album or playlist", "albums and playlists")),
     }
+}
+
+/// The order of the downloads.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum Sort { #[default] Newest, Title, Artist }
+impl Sort {
+    const ALL: [Sort; 3] = [Sort::Newest, Sort::Title, Sort::Artist];
+    fn label(self) -> &'static str { match self { Sort::Newest => "Newest first", Sort::Title => "By title", Sort::Artist => "By artist" } }
 }
 
 /// What a song's menu can offer.
