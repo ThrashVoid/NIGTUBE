@@ -151,7 +151,12 @@ impl Nigtube {
             if !current && !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Queue), "Add to queue", Kind::Secondary, h).clicked() {
                 self.queue_add(track.clone(), false);
             }
-            if !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Download), "Download", Kind::Secondary, h).clicked() { self.download(track.clone()); }
+            let menu = self.menu_for(track);
+            if menu.online && !menu.saved && buttons::pill(ui, Some(Icon::Download), "Download", Kind::Secondary, h).clicked() { self.download(track.clone()); }
+            if menu.saved && buttons::pill(ui, Some(Icon::Check), "Downloaded", Kind::Ghost, h).on_hover_text("Saved on this computer").clicked() { self.go_to(&ui.ctx().clone(), "downloads"); }
+            if let Some(liked) = menu.liked {
+                if buttons::pill(ui, Some(if liked { Icon::HeartFilled } else { Icon::Heart }), if liked { "Liked" } else { "Like" }, Kind::Secondary, h).clicked() { self.toggle_like(track.clone()); }
+            }
         });
         for error in [self.snapshot.error.clone(), self.snapshot.audio.error.clone()] {
             if !error.is_empty() {

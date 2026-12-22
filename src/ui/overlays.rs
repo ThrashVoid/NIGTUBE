@@ -211,7 +211,7 @@ impl Nigtube {
             let tracks = &self.queue.tracks;
             let queue_drag = &mut self.queue_drag;
             let dragging_any = queue_drag.is_some();
-            egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 28.).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 40.).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
                 for (index, track) in tracks.iter().enumerate() {
                     if Some(index) == cursor.map(|c| c + 1) || (index == 0 && cursor.is_none()) {
@@ -278,7 +278,11 @@ impl Nigtube {
                 #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
             }
             ui.add_space(space::S);
-            ui.label(text("Drag to reorder · double-click to play · right-click for more", Type::Caption));
+            let mut autoplay = self.autoplay;
+            if buttons::switch(ui, &mut autoplay, "Keep playing similar songs").on_hover_text("When the queue runs out, go on with songs like the last one. Repeat turns this off.").changed() || autoplay != self.autoplay {
+                self.autoplay = autoplay;
+                self.save_preferences();
+            }
         });
     }
 
@@ -407,6 +411,48 @@ impl Nigtube {
             #[cfg(feature = "desktop")]
             native::effects(self.audio_form.clone());
         }
+    }
+
+    /// Adds songs to one of the account's playlists, or to a new one.
+    pub(crate) fn playlist_dialog(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.picker else { return };
+        let (mut open, mut chosen) = (true, None);
+        let modal = egui::Modal::new(egui::Id::new("playlist-picker")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+            ui.set_width(400.);
+            let about = match picker.songs.as_slice() { [] => "Only you can see it".to_string(), [song] => lyrics::clean(song).0, songs => format!("{} songs", songs.len()) };
+            dialog_title(ui, if picker.songs.is_empty() { "New playlist" } else { "Add to playlist" }, &about, &mut open);
+            ui.add_enabled_ui(!picker.busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S;
+                    let input = ui.add(egui::TextEdit::singleline(&mut picker.name).id(egui::Id::new("new-playlist-name")).char_limit(150).desired_width(400. - 24. - space::S - buttons::pill_width(ui, false, "Create", size::HIT_L)).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text("New playlist name"));
+                    let named = !picker.name.trim().is_empty();
+                    let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.add_enabled_ui(named, |ui| buttons::pill(ui, None, "Create", if named { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked() || enter) && named { chosen = Some(None); }
+                });
+                if picker.songs.is_empty() { return; }
+                ui.add_space(space::L);
+                match &picker.lists {
+                    None => { ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(14.).color(color::TEXT_3)); ui.label(text("Loading your playlists…", Type::Label)); }); }
+                    Some(Err(e)) => { ui.add(egui::Label::new(text(e, Type::Label).color(color::DANGER)).wrap()); }
+                    Some(Ok(lists)) if lists.is_empty() => { ui.label(text("You have no playlists yet. Name one above to create it.", Type::Label)); }
+                    Some(Ok(lists)) => {
+                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 320.).clamp(140., 360.)).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.;
+                            for list in lists {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(6.);
+                                    ui.set_width(ui.available_width() - 6.);
+                                    if super::shell::compact_row(ui, list, size::ROW, false, &list.id).clicked() { chosen = Some(Some(list.clone())); }
+                                });
+                            }
+                        });
+                    }
+                }
+            });
+            if picker.busy { ui.add_space(space::M); ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(14.).color(color::TEXT_3)); ui.label(text("Saving…", Type::Label)); }); }
+            if !picker.error.is_empty() { ui.add_space(space::M); ui.add(egui::Label::new(text(&picker.error, Type::Label).color(color::DANGER)).wrap()); }
+        });
+        if !open || modal.should_close() { self.picker = None; } else if let Some(list) = chosen { self.save_to_playlist(list); }
     }
 
     pub(crate) fn connect_dialog(&mut self, ctx: &egui::Context) {

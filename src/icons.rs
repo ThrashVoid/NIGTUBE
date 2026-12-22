@@ -6,6 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
     Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut, Sidebar,
+    Heart, HeartFilled, Radio, Plus, Trash, Timer, Mini,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -132,6 +133,46 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Close => {
             line((0.24, 0.24), (0.76, 0.76));
             line((0.76, 0.24), (0.24, 0.76));
+        }
+        Icon::Heart | Icon::HeartFilled => {
+            // Drawn from its tip, which sees the whole outline, so it can be filled as one shape.
+            let points: Vec<Pos2> = (0..40).map(|i| {
+                let t = std::f32::consts::PI + std::f32::consts::TAU * (i as f32 + 0.5) / 40.;
+                let y = 13. * t.cos() - 5. * (2. * t).cos() - 2. * (3. * t).cos() - (4. * t).cos();
+                at(0.5 + 16. * t.sin().powi(3) / 42., 0.46 - y / 42.)
+            }).collect();
+            if icon == Icon::HeartFilled { p.add(egui::Shape::convex_polygon(points, color, stroke)); } else { p.add(egui::Shape::closed_line(points, stroke)); }
+        }
+        Icon::Radio => {
+            // A song sending out waves.
+            p.circle_filled(at(0.5, 0.5), r.width() * 0.1, color);
+            for rad in [0.2, 0.36] {
+                arc(0.5, 0.5, rad, -0.85, 0.85);
+                arc(0.5, 0.5, rad, std::f32::consts::PI - 0.85, std::f32::consts::PI + 0.85);
+            }
+        }
+        Icon::Plus => {
+            line((0.5, 0.18), (0.5, 0.82));
+            line((0.18, 0.5), (0.82, 0.5));
+        }
+        Icon::Trash => {
+            line((0.16, 0.26), (0.84, 0.26));
+            poly(&[(0.38, 0.26), (0.38, 0.13), (0.62, 0.13), (0.62, 0.26)]);
+            poly(&[(0.25, 0.26), (0.3, 0.87), (0.7, 0.87), (0.75, 0.26)]);
+        }
+        Icon::Timer => {
+            // A crescent moon: stop playing at bedtime.
+            let mut points = Vec::new();
+            for i in 0..=24 { let a = -1.05 + (std::f32::consts::TAU - 1.35) * i as f32 / 24.; points.push(at(0.48 + 0.36 * (a + 0.95).cos(), 0.52 + 0.36 * (a + 0.95).sin())); }
+            let (first, last) = (points[0], points[24]);
+            let mid = at(0.6, 0.38);
+            for i in 1..12 { let t = i as f32 / 12.; let u = 1. - t; points.push(Pos2::new(u * u * last.x + 2. * u * t * mid.x + t * t * first.x, u * u * last.y + 2. * u * t * mid.y + t * t * first.y)); }
+            p.add(egui::Shape::closed_line(points, stroke));
+        }
+        Icon::Mini => {
+            // A small window inside a larger one.
+            p.rect_stroke(Rect::from_min_max(at(0.1, 0.18), at(0.9, 0.82)), r.width() * 0.1, stroke, egui::StrokeKind::Middle);
+            p.rect_filled(Rect::from_min_max(at(0.5, 0.48), at(0.76, 0.68)), r.width() * 0.05, color);
         }
         Icon::Check => poly(&[(0.18, 0.52), (0.4, 0.74), (0.82, 0.28)]),
         Icon::Play => fill(&[(0.26, 0.14), (0.26, 0.86), (0.86, 0.5)]),

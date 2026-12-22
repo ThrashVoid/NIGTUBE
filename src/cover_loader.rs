@@ -176,8 +176,20 @@ impl CoverImages {
     }
 }
 
+/// The middle square of a picture. Covers are drawn square, but a video's picture is 16:9, and
+/// some sizes of it come with black bars above and below; those are cut off first.
+fn square(image: image::DynamicImage) -> image::DynamicImage {
+    use image::GenericImageView;
+    let (w, h) = image.dimensions();
+    if w == h || w < 8 || h < 8 { return image; }
+    let dark = |y: u32| (0..16).all(|i| image.get_pixel(w * i / 16, y).0[..3].iter().all(|&c| c < 24));
+    let barred = w * 3 == h * 4 && [h / 24, h / 12, h - 1 - h / 12, h - 1 - h / 24].into_iter().all(dark);
+    let side = if barred { w * 9 / 16 } else { w.min(h) };
+    image.crop_imm((w - side) / 2, (h - side) / 2, side, side)
+}
+
 fn decode(bytes: &[u8]) -> Result<eframe::egui::ColorImage, String> {
-    let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let image = square(image::load_from_memory(bytes).map_err(|e| e.to_string())?);
     let image = if image.width().max(image.height()) > MAX_EDGE { image.resize(MAX_EDGE, MAX_EDGE, image::imageops::FilterType::Triangle) } else { image };
     let rgba = image.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
@@ -253,9 +265,28 @@ pub struct Art { pub palette: crate::palette::Palette, pub smudge: Arc<crate::gl
 pub fn art(ctx: &eframe::egui::Context, id: &str, uri: &str, done: impl FnOnce(Option<Art>) + Send + 'static) -> bool {
     let Ok(BytesPoll::Ready { bytes, .. }) = ctx.try_load_bytes(uri) else { return false };
     let id = id.to_owned();
-    std::thread::spawn(move || done(image::load_from_memory(&bytes).ok().map(|image| Art {
+    std::thread::spawn(move || done(image::load_from_memory(&bytes).ok().map(square).map(|image| Art {
         palette: crate::palette::Palette::from_image(&image),
         smudge: Arc::new(crate::glass::Smudge::from_image(id, &image)),
     })));
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, GenericImageView, Rgb, RgbImage};
+    #[test]
+    fn covers_are_cut_square_without_bars() {
+        // A 16:9 picture, red in its middle square and green beside it.
+        let red = |x: u32, w: u32, h: u32| if x >= (w - h) / 2 && x < (w + h) / 2 { Rgb([250, 0, 0]) } else { Rgb([0, 250, 0]) };
+        let plain = square(DynamicImage::ImageRgb8(RgbImage::from_fn(320, 180, |x, _| red(x, 320, 180))));
+        // The same with black bars, as 4:3.
+        let barred = square(DynamicImage::ImageRgb8(RgbImage::from_fn(480, 360, |x, y| if !(45..315).contains(&y) { Rgb([0; 3]) } else { red(x, 480, 270) })));
+        for (image, side) in [(plain, 180), (barred, 270)] {
+            assert_eq!(image.dimensions(), (side, side));
+            assert!(image.to_rgb8().pixels().all(|p| p.0 == [250, 0, 0]));
+        }
+        assert_eq!(square(DynamicImage::ImageRgb8(RgbImage::from_pixel(480, 360, Rgb([90; 3])))).dimensions(), (360, 360));
+    }
 }

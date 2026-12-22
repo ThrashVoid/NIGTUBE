@@ -169,7 +169,7 @@ impl Nigtube {
         if submit { self.search(); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
         if let Some(bounds) = search_bounds { self.suggestions_popup(ctx, bounds); }
         #[cfg(feature = "desktop")]
-        if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.snapshot.connected && self.preview_path.is_none()) {
+        if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.preview_path.is_none()) {
             let tx = self.tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
@@ -467,7 +467,7 @@ impl Nigtube {
         if self.full_player { self.close_full_player(ctx); }
         if id == "library" { self.open_library(); return; }
         self.show_page(id);
-        if id == "home" && self.home.is_empty() { self.refresh_home(); }
+        if id == "home" && self.home.is_empty() && !self.home_loading { self.refresh_home(); }
         if id == "search" { self.search_focus = true; }
         #[cfg(feature = "desktop")]
         if id == "downloads" && self.preview_path.is_none() { std::thread::spawn(native::check_files); }
@@ -487,7 +487,7 @@ impl Nigtube {
             // keeps only what is about this song.
             let mut head_ui = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)));
             if let Some(track) = current.clone().or_else(|| self.featured()) {
-                if !track.id.starts_with("browse:") && icons::button(&mut head_ui, Icon::Download, "Download").clicked() { self.download(track); }
+                self.song_buttons(&mut head_ui, &track);
             }
             ui.add_space(space::XS);
             let Some(track) = current.clone().or_else(|| self.featured()) else {
@@ -550,6 +550,20 @@ impl Nigtube {
                 if let Some(track) = pick { self.play_selection(track); }
             }
         });
+    }
+
+    /// Download (or saved) and, with an account, like: for the song that is playing.
+    pub(crate) fn song_buttons(&mut self, ui: &mut egui::Ui, track: &Track) {
+        let menu = self.menu_for(track);
+        if !menu.online { return; }
+        if menu.saved {
+            let (at, tip) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::hover());
+            icons::paint(ui.painter(), Rect::from_center_size(at.center(), Vec2::splat(size::ICON_S)), Icon::Check, color::SUCCESS);
+            tip.on_hover_text("Saved on this computer");
+        } else if icons::button(ui, Icon::Download, "Download").clicked() { self.download(track.clone()); }
+        if let Some(liked) = menu.liked {
+            if icons::toggle(ui, if liked { Icon::HeartFilled } else { Icon::Heart }, if liked { "Remove like" } else { "Like" }, liked).clicked() { self.toggle_like(track.clone()); }
+        }
     }
 
     pub(crate) fn featured_art(&mut self, ui: &mut egui::Ui, track: &Track, side: f32, rounding: f32) -> egui::Response {

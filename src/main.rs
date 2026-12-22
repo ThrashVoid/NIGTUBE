@@ -86,8 +86,9 @@ fn main() {
     });
 }
 enum Message {
-    /// Songs for the view with this id (see `nav`).
-    Tracks(u64, Result<Vec<Track>, String>),
+    /// What to show in the view with this id (see `nav`), then further parts of its list.
+    Page(u64, Result<Page, String>),
+    More(u64, Result<Page, String>),
     /// Home load generation, result, and whether this is the load's final message.
     Home(u64, Result<HomeFeed, music::MusicError>, bool),
     Login(Result<(), String>),
@@ -96,6 +97,14 @@ enum Message {
     Art(String, Option<cover_loader::Art>),
     /// The smudged cover of a song, for the backdrop while it plays.
     Suggestions(u64,Result<Vec<String>,String>),
+    /// Songs like the one with this id.
+    Radio(String, Result<Vec<Track>, String>),
+    /// Whether the account likes a song.
+    Liked(String, bool),
+    /// The account's playlists, to add songs to.
+    OwnPlaylists(Result<Vec<Track>, String>),
+    /// Songs were added to a playlist: what to say, or what went wrong.
+    AddedToPlaylist(Result<String, String>),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
     /// The download folder chosen in the system picker (`None`: cancelled).
@@ -116,7 +125,24 @@ impl Tx {
 /// What a notification's button opens.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum NoticeAction { Queue, Downloads }
+/// The "Add to playlist" window.
+#[derive(Default)]
+pub(crate) struct PlaylistPicker {
+    pub songs: Vec<Track>,
+    pub lists: Option<Result<Vec<Track>, String>>,
+    pub name: String,
+    pub busy: bool,
+    pub error: String,
+}
 struct Nigtube {
+    /// An account's likes and playlists can be read and changed.
+    library: bool,
+    liked: std::collections::HashMap<String, bool>,
+    picker: Option<PlaylistPicker>,
+    /// Goes on with similar songs when the queue runs out.
+    autoplay: bool,
+    /// The song whose similar songs were last asked for.
+    radio_for: String,
     queue: queue::Queue,
     queue_open: bool,
     queue_drag: Option<usize>,
@@ -227,6 +253,8 @@ struct Nigtube {
     last_current: String,
     home: Vec<HomeShelf>,
     home_profile:String,
+    /// Home shows what everyone sees, not an account's own.
+    home_guest: bool,
     home_loading: bool,
     home_error: String,
     /// Non-destructive notice when a refresh failed transiently; shelves stay.
@@ -236,7 +264,8 @@ struct Nigtube {
     music_consent: bool,
     browser_headers: String,
     browser_focus:bool,
-    shelf_offsets: std::collections::HashMap<usize, usize>,
+    /// The page each card row is turned to, by view and row.
+    shelf_offsets: std::collections::HashMap<(u64, usize), usize>,
 }
 impl Nigtube {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -281,6 +310,11 @@ impl Nigtube {
             update::start_checks(cc.egui_ctx.clone());
         }
         Self {
+            library: false,
+            liked: Default::default(),
+            picker: None,
+            autoplay: preferences["autoplay"].as_bool().unwrap_or(true),
+            radio_for: String::new(),
             queue: queue::Queue::default(),
             queue_open: launch_args.iter().any(|a|a=="--preview-queue"),
             queue_drag: None,
@@ -379,6 +413,7 @@ impl Nigtube {
             last_current: String::new(),
             home: Vec::new(),
             home_profile:String::new(),
+            home_guest: false,
             home_loading: false,
             home_error: String::new(),
             home_notice: String::new(),
@@ -400,10 +435,8 @@ impl Nigtube {
         self.home_profile.clear();
         self.home_error.clear();
         self.home_notice.clear();
-        if !self.snapshot.connected {
-            self.home_loading = false;
-            return;
-        }
+        #[cfg(feature = "desktop")]
+        { self.library = music::has_browser_session(); }
         self.home_loading = true;
         let epoch = self.home_epoch;
         let tx = self.tx.clone();
@@ -413,7 +446,13 @@ impl Nigtube {
             // then the complete feed (each replaces the previous one).
             // `home_loading` stays set until the final message.
             if let Some(feed) = music::cached_home() { let _ = tx.send(Message::Home(epoch, Ok(feed), false)); }
-            let result = music::home_with(|first| { let _ = tx.send(Message::Home(epoch, Ok(first.clone()), false)); });
+            let send = |first: &HomeFeed| { let _ = tx.send(Message::Home(epoch, Ok(first.clone()), false)); };
+            let mut result = music::home_with(send);
+            // A session that has ended still leaves the Home everyone sees, under its notice.
+            if matches!(&result, Err(e) if e.failure == music::Failure::SignedOut) {
+                let _ = tx.send(Message::Home(epoch, result, false));
+                result = music::guest_home(send);
+            }
             let _ = tx.send(Message::Home(epoch, result, true));
         });
         #[cfg(not(feature = "desktop"))]
@@ -429,14 +468,27 @@ impl Nigtube {
     }
     /// Shows `view` and fills it from `load`, which runs off the UI thread. `replace` puts it in
     /// place of the current page instead of adding a Back step.
-    fn load_view(&mut self, mut view: nav::View, replace: bool, load: impl FnOnce() -> Result<Vec<Track>, String> + Send + 'static) {
+    fn load_view(&mut self, mut view: nav::View, replace: bool, load: impl FnOnce() -> Result<Page, String> + Send + 'static) {
         self.error.clear();
         view.loading = true;
+        // A search goes on for as long as anyone scrolls; an album or playlist is fetched whole.
+        let whole = view.page != "search";
         let id = if replace { self.nav.replace(view) } else { self.nav.open(view) };
         self.page_changed();
         let tx = self.tx.clone();
         #[cfg(feature = "desktop")]
-        std::thread::spawn(move || { let _ = tx.send(Message::Tracks(id, load())); });
+        std::thread::spawn(move || {
+            let page = load();
+            let mut next = page.as_ref().ok().and_then(|p| p.more.clone()).filter(|_| whole);
+            let _ = tx.send(Message::Page(id, page));
+            while let Some(token) = next.take() {
+                let page = music::more(&token, false);
+                next = page.as_ref().ok().and_then(|p| p.more.clone()).filter(|t| *t != token);
+                if tx.send(Message::More(id, page)).is_err() { break; }
+            }
+        });
+        #[cfg(not(feature = "desktop"))]
+        let _ = whole;
         #[cfg(not(feature = "desktop"))]
         {
             let _ = (load, tx);
@@ -461,14 +513,30 @@ impl Nigtube {
         self.query = self.query.trim().to_owned();
         if self.query.is_empty() { return; }
         self.suggestions.remember(&self.query);
-        let q = self.query.clone();
-        let view = nav::View { query: q.clone(), ..nav::View::page("search") };
+        // The kind stays as it was picked while the words change.
+        let kind = if self.nav.view.page == "search" { self.nav.view.kind } else { Kind::Songs };
         // A search from the empty search page takes its place; any other adds a Back step.
         let empty = self.nav.view.page == "search" && self.nav.view.tracks.is_empty();
-        self.load_view(view, empty, move || {
-            #[cfg(feature = "desktop")] { native::search(q) }
+        self.search_for(kind, empty);
+    }
+    /// Looks for `kind` with the words in the search field.
+    pub(crate) fn search_for(&mut self, kind: Kind, replace: bool) {
+        let q = self.query.clone();
+        let view = nav::View { query: q.clone(), kind, ..nav::View::page("search") };
+        self.load_view(view, replace, move || {
+            #[cfg(feature = "desktop")] { music::search(&q, kind) }
             #[cfg(not(feature = "desktop"))] { let _ = q; Err(String::new()) }
         });
+    }
+    /// The next part of the search shown, once its end is near.
+    pub(crate) fn search_more(&mut self) {
+        if self.nav.view.page != "search" || self.nav.view.loading_more || self.preview_path.is_some() { return; }
+        #[cfg(feature = "desktop")]
+        if let Some(token) = self.nav.view.more.clone() {
+            self.nav.view.loading_more = true;
+            let (tx, id) = (self.tx.clone(), self.nav.view.id);
+            std::thread::spawn(move || { let _ = tx.send(Message::More(id, music::more(&token, true))); });
+        }
     }
     pub(crate) fn open_library(&mut self) {
         let again = self.nav.view.page == "library";
@@ -564,19 +632,24 @@ impl Nigtube {
             self.error = "Use the Windows app to connect a Music session.".into();
         }
     }
-    /// The songs around the one picked, which become the queue: the page's own list.
-    fn context(&self) -> Vec<Track> {
+    /// The songs around the one picked, which become the queue: the page's own list, or the
+    /// row of cards it is in.
+    fn context(&self, picked: &Track) -> Vec<Track> {
         match self.nav.view.page.as_str() {
             "home" => self.home.iter().flat_map(|s| s.tracks.iter()).filter(|t| !t.is_collection()).cloned().collect(),
             "downloads" => self.snapshot.jobs.iter().filter(|j| j.playable()).map(|j| j.track.clone()).collect(),
-            _ => self.nav.view.songs().to_vec(),
+            _ => {
+                let has = |list: &[Track]| list.iter().any(|t| t.id == picked.id);
+                let row = self.nav.view.shelves.iter().map(|s| s.tracks.as_slice()).find(|l| has(l)).filter(|_| !has(self.nav.view.songs()));
+                row.unwrap_or(self.nav.view.songs()).iter().filter(|t| !t.is_collection()).cloned().collect()
+            }
         }
     }
     /// Plays a song the person picked, with the list it was picked from as the queue. Picking
     /// the song that is already playing pauses or resumes it.
     pub(crate) fn play_selection(&mut self, track: Track) {
         if track.is_collection() { self.open_collection(track); return; }
-        let context = self.context();
+        let context = self.context(&track);
         let same = self.queue.play_from(context, &track);
         self.auto_started = false;
         self.failures = 0;
@@ -609,7 +682,107 @@ impl Nigtube {
             native::warm(self.queue.upcoming());
         }
     }
+    /// Plays a song and goes on with others like it.
+    pub(crate) fn start_radio(&mut self, track: Track) {
+        let playing = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id) && !self.snapshot.finished;
+        self.queue.seed(vec![track.clone()], &track);
+        self.auto_started = false;
+        self.failures = 0;
+        self.fetch_radio(&track);
+        if playing {
+            #[cfg(feature = "desktop")] native::set_playing(true);
+        } else { self.start(track.clone()); }
+        self.show_notice(&format!("Radio from “{}”", lyrics::clean(&track).0), Some(NoticeAction::Queue));
+    }
+    fn fetch_radio(&mut self, track: &Track) {
+        if self.preview_path.is_some() { return; }
+        self.radio_for = track.id.clone();
+        #[cfg(feature = "desktop")]
+        {
+            let (tx, id) = (self.tx.clone(), track.id.clone());
+            std::thread::spawn(move || { let songs = music::radio(&id); let _ = tx.send(Message::Radio(id, songs)); });
+        }
+    }
+    /// Asks for similar songs once the queue's last song is playing, so they are there when it ends.
+    fn autoplay_ahead(&mut self) {
+        if !self.autoplay || self.queue.repeat != queue::Repeat::Off || self.snapshot.current.is_none() { return; }
+        let Some(track) = self.queue.current().filter(|t| t.id != self.radio_for && downloadable(t)).cloned() else { return };
+        if self.queue.upcoming().is_empty() { self.fetch_radio(&track); }
+    }
+    pub(crate) fn toggle_like(&mut self, track: Track) {
+        let on = !self.liked.get(&track.id).copied().unwrap_or(false);
+        self.liked.insert(track.id.clone(), on);
+        self.show_notice(if on { "Added to your likes" } else { "Removed from your likes" }, None);
+        #[cfg(feature = "desktop")]
+        {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || if let Err(e) = music::like(&track.id, on) {
+                let _ = tx.send(Message::Liked(track.id, !on));
+                let _ = tx.send(Message::AddedToPlaylist(Err(e)));
+            });
+        }
+    }
+    /// Looks up whether the account likes the song that has just started.
+    fn check_liked(&mut self, track: &Track) {
+        if !self.library || self.preview_path.is_some() || !downloadable(track) || self.liked.contains_key(&track.id) { return; }
+        #[cfg(feature = "desktop")]
+        {
+            let (tx, id) = (self.tx.clone(), track.id.clone());
+            std::thread::spawn(move || if let Ok(on) = music::liked(&id) { let _ = tx.send(Message::Liked(id, on)); });
+        }
+    }
+    /// Opens the window that adds songs to a playlist, or makes a new one.
+    pub(crate) fn add_to_playlist(&mut self, songs: Vec<Track>) {
+        self.picker = Some(PlaylistPicker { songs, ..Default::default() });
+        #[cfg(feature = "desktop")]
+        {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                // Liked Music and the like fill themselves.
+                let lists = native::playlists().map(|p| p.tracks.into_iter().filter(|t| t.id.starts_with("browse:VLPL")).collect());
+                let _ = tx.send(Message::OwnPlaylists(lists));
+            });
+        }
+    }
+    /// Adds the picker's songs to `list`, or to a new playlist with the typed name.
+    pub(crate) fn save_to_playlist(&mut self, list: Option<Track>) {
+        let Some(picker) = &mut self.picker else { return };
+        picker.busy = true;
+        picker.error.clear();
+        #[cfg(feature = "desktop")]
+        {
+            let songs: Vec<_> = picker.songs.iter().map(|t| t.id.clone()).collect();
+            let name = picker.name.trim().to_owned();
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let done = match list {
+                    Some(list) => music::add_to_playlist(&list.id, &songs).map(|()| format!("Added to {}", list.title)),
+                    None => music::create_playlist(&name, &songs).map(|_| format!("Created {name}")),
+                };
+                let _ = tx.send(Message::AddedToPlaylist(done));
+            });
+        }
+        #[cfg(not(feature = "desktop"))]
+        let _ = list;
+    }
+    /// Whether a song is saved on this computer, or on its way.
+    pub(crate) fn saved(&self, id: &str) -> bool {
+        self.snapshot.jobs.iter().any(|j| j.track.id == id && (j.playable() || ["queued", "downloading", "converting"].contains(&j.status.as_str())))
+    }
+    /// Downloads every song of the list shown that isn't saved yet.
+    pub(crate) fn download_all(&mut self) {
+        let songs: Vec<_> = self.nav.view.songs().iter().filter(|t| downloadable(t) && !self.saved(&t.id)).cloned().collect();
+        #[cfg(feature = "desktop")]
+        {
+            let count = songs.into_iter().filter(|t| native::enqueue(t.clone()).is_ok()).count();
+            self.snapshot = native::snapshot();
+            self.show_notice(&if count == 1 { "1 song added to downloads".into() } else { format!("{count} songs added to downloads") }, Some(NoticeAction::Downloads));
+        }
+        #[cfg(not(feature = "desktop"))]
+        let _ = songs;
+    }
     fn download(&mut self, track: Track) {
+        if self.saved(&track.id) { self.show_notice("Already in your downloads", Some(NoticeAction::Downloads)); return; }
         #[cfg(feature = "desktop")]
         match native::enqueue(track) {
             Ok(_) => self.show_notice("Added to downloads", Some(NoticeAction::Downloads)),
@@ -667,10 +840,11 @@ impl Nigtube {
                 },
                 Message::Home(epoch, result, done) => {
                     // Messages from a superseded load (older epoch) are ignored.
-                    if epoch == self.home_epoch && self.snapshot.connected {
+                    if epoch == self.home_epoch {
                         if done { self.home_loading = false; }
                         match result {
                             Ok(feed) => {
+                                self.home_guest = feed.guest;
                                 self.home_profile=feed.profile;
                                 self.home = feed.shelves;
                                 if done {
@@ -698,21 +872,60 @@ impl Nigtube {
                         }
                     }
                 }
-                Message::Tracks(id, result) => {
+                Message::Page(id, result) => {
                     // Results go to the view that asked for them, even if it is only in the
                     // history now; a view that is gone ignores them.
                     let shown = self.nav.view.id == id;
                     let Some(view) = self.nav.find(id) else { continue };
                     view.loading = false;
                     match result {
-                        Ok(tracks) => {
-                            view.set_tracks(tracks);
+                        Ok(page) => {
+                            view.fill(page);
                             #[cfg(feature="desktop")]
                             if shown && self.preview_path.is_none() && !self.snapshot.playing { native::warm(self.nav.view.songs().iter().take(6).cloned().collect()); }
                         }
                         Err(e) => if shown { self.error = e },
                     }
                 }
+                Message::More(id, result) => {
+                    let shown = self.nav.view.id == id;
+                    let Some(view) = self.nav.find(id) else { continue };
+                    view.loading_more = false;
+                    match result {
+                        Ok(page) => {
+                            let before = view.songs().to_vec();
+                            view.append(page);
+                            let added = view.songs()[before.len()..].to_vec();
+                            self.queue.grow(&before, &added);
+                        }
+                        Err(e) => {
+                            view.more = None;
+                            if shown { self.error = format!("The rest of this list could not be loaded. {e}"); }
+                        }
+                    }
+                }
+                Message::Radio(id, result) => {
+                    // Only while that song is still the one playing at the end of the queue.
+                    let Ok(songs) = result else { continue };
+                    if self.queue.current().is_none_or(|t| t.id != id) { continue; }
+                    self.queue.extend(songs.into_iter().take(40));
+                    if self.snapshot.finished {
+                        if let Some(track) = self.queue.advance(false, true) { self.auto_started = true; self.start(track); }
+                    } else {
+                        #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+                    }
+                }
+                Message::Liked(id, on) => { self.liked.insert(id, on); }
+                Message::OwnPlaylists(lists) => if let Some(picker) = &mut self.picker { picker.lists = Some(lists); },
+                Message::AddedToPlaylist(Ok(done)) => {
+                    self.picker = None;
+                    self.show_notice(&done, None);
+                    if self.nav.view.page == "library" { self.open_library(); }
+                }
+                Message::AddedToPlaylist(Err(e)) => match &mut self.picker {
+                    Some(picker) => { picker.busy = false; picker.error = e; }
+                    None => self.error = e,
+                },
                 Message::Login(result) => {
                     self.busy = false;
                     #[cfg(all(windows,feature="desktop"))]
@@ -776,6 +989,7 @@ impl Nigtube {
         if let Some(desktop)=&mut self.desktop {desktop.update(&self.snapshot);}
         if self.snapshot.connected != self.home_connected {
             self.suggestions.clear_account();
+            self.liked.clear();
             self.home_connected = self.snapshot.connected;
             self.refresh_home();
         }
@@ -794,6 +1008,7 @@ impl Nigtube {
             self.lyrics_key.clear();
             if let Some(track) = self.snapshot.current.clone() {
                 self.select_art(&track);
+                self.check_liked(&track);
             }
         }
         if self.snapshot.playing
@@ -821,6 +1036,7 @@ impl Nigtube {
                 if !trace::flag("--online-check")&&!trace::flag("--bridge-check"){native::save_history(&self.recent);}
             }
         }
+        self.autoplay_ahead();
         if self.art_key.is_empty() {
             if let Some(track) = self.featured() {
                 self.select_art(&track);
@@ -914,7 +1130,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay}),
         );}
     }
     /// A queued song could not be played: say so and go on to the next one. A song the person
@@ -1042,11 +1258,6 @@ impl Nigtube {
             .show_loading_spinner(false)
             .maintain_aspect_ratio(false)
             .fit_to_exact_size(size)
-            .uv(if track.image.contains("hqdefault") {
-                Rect::from_min_max(Pos2::new(0.21875, 0.125), Pos2::new(0.78125, 0.875))
-            } else {
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.))
-            })
     }
     fn skip(&mut self, delta: i32) {
         if delta<0 && self.snapshot.position>3. {#[cfg(feature="desktop")]native::seek(0.);return;}
@@ -1076,10 +1287,15 @@ impl eframe::App for Nigtube {
             }
         }
         if let Some(fixture)=self.preview_fixture.clone(){
-            if let Some(home)=fixture.get("home"){self.home=serde_json::from_value(home.clone()).unwrap_or_default();self.home_profile=fixture["home_profile"].as_str().unwrap_or("").into();self.home_loading=fixture["home_loading"].as_bool().unwrap_or(false);self.home_connected=fixture["snapshot"]["connected"].as_bool().unwrap_or(false);}
+            if let Some(home)=fixture.get("home"){self.home=serde_json::from_value(home.clone()).unwrap_or_default();self.home_profile=fixture["home_profile"].as_str().unwrap_or("").into();self.home_loading=fixture["home_loading"].as_bool().unwrap_or(false);self.home_guest=fixture["home_guest"].as_bool().unwrap_or(false);self.home_connected=fixture["snapshot"]["connected"].as_bool().unwrap_or(false);}
             if let Some(tracks)=fixture.get("tracks"){self.nav.view.set_tracks(serde_json::from_value(tracks.clone()).unwrap_or_default());}
             if let Some(query)=fixture["query"].as_str(){self.query=query.into();self.nav.view.query=query.into();}
             if let Some(title)=fixture["collection_title"].as_str(){self.nav.view.title=title.into();}
+            if let Some(shelves)=fixture.get("shelves"){self.nav.view.shelves=serde_json::from_value(shelves.clone()).unwrap_or_default();}
+            if let Some(focus)=fixture.get("focus"){self.nav.view.focus=serde_json::from_value(focus.clone()).ok();}
+            if let Some(subtitle)=fixture["subtitle"].as_str(){self.nav.view.subtitle=subtitle.into();}
+            if fixture["all_songs"].is_string(){self.nav.view.all_songs=Some(String::new());}
+            if let Some(kind)=fixture["kind"].as_u64(){self.nav.view.kind=Kind::ALL[kind as usize%4];}
             if let Some(recent)=fixture.get("recent"){self.recent=serde_json::from_value(recent.clone()).unwrap_or_default();}
             if let Ok(snapshot)=serde_json::from_value::<Snapshot>(fixture["snapshot"].clone()){self.snapshot=snapshot;}
             if let Some(page)=fixture["page"].as_str(){self.nav.view.page=page.into();}
@@ -1088,6 +1304,9 @@ impl eframe::App for Nigtube {
                 if self.queue.tracks.is_empty(){let tracks=serde_json::from_value(fixture["queue"].clone()).unwrap_or_else(|_|vec![track.clone()]);self.queue.seed(tracks,&track);}
             }
             self.lyrics=serde_json::from_value(fixture["lyrics"].clone()).ok();
+            self.library=fixture["library"].as_bool().unwrap_or(false);
+            if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
+            if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
             if let Some(query)=fixture["suggestion_query"].as_str(){if self.query!=query{self.query=query.into();let local=serde_json::from_value(fixture["suggestion_items"].clone()).unwrap_or_default();self.suggestions.edit(query,local,std::time::Instant::now());self.suggestions.step(false);}}
         }
@@ -1150,6 +1369,7 @@ impl eframe::App for Nigtube {
         self.queue_panel(ctx, layout.sidebar);
         self.notice_toast(ctx);
         self.connect_dialog(ctx);
+        self.playlist_dialog(ctx);
         if self.audio_settings {
             self.audio_panel(ctx);
         }

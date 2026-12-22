@@ -303,55 +303,38 @@ pub fn disconnect() -> Result<()> {
     app().data.lock().unwrap().connected = false;
     Ok(())
 }
-pub fn search(query: String) -> Result<Vec<Track>> {
-    if crate::music::has_browser_session() { return crate::music::search(&query); }
-    data_api(query, false)
-}
 /// The account's playlists, as collections to open.
-pub fn playlists() -> Result<Vec<Track>> {
+pub fn playlists() -> Result<Page> {
     if crate::music::has_browser_session() { return crate::music::playlists(); }
-    let mut tracks = data_api(String::new(), true)?;
+    if tokens().is_err() { return Err("Sign in to see your playlists.".into()); }
+    let mut tracks = google_playlists()?;
     for t in &mut tracks { t.id = format!("browse:VL{}", t.id); }
-    Ok(tracks)
+    Ok(Page { tracks, ..Default::default() })
 }
-/// The songs of an album, playlist or artist, by its YouTube Music browse id.
-pub fn collection(id: &str) -> Result<Vec<Track>> {
-    match id.strip_prefix("VL") {
-        Some(list) if !crate::music::has_browser_session() => playlist(list.to_owned()),
-        _ => crate::music::browse(id),
-    }
+/// An album, playlist or artist, by its YouTube Music browse id.
+pub fn collection(id: &str) -> Result<Page> {
+    crate::music::browse(id).or_else(|error| match id.strip_prefix("VL") {
+        // A private playlist of an account connected through Google rather than YouTube Music.
+        Some(list) if !crate::music::has_browser_session() && tokens().is_ok() => playlist(list.to_owned()).map(|tracks| Page { tracks, ..Default::default() }),
+        _ => Err(error),
+    })
 }
-fn data_api(query: String, playlist: bool) -> Result<Vec<Track>> {
-    let route = if playlist { "playlists" } else { "search" };
-    let mut url =
-        reqwest::Url::parse(&format!("https://www.googleapis.com/youtube/v3/{route}")).unwrap();
-    url.query_pairs_mut()
-        .append_pair("part", "snippet")
-        .append_pair("maxResults", "30");
-    if playlist {
-        url.query_pairs_mut().append_pair("mine", "true");
-    } else {
-        url.query_pairs_mut()
-            .append_pair("q", &query)
-            .append_pair("type", "video")
-            .append_pair("videoCategoryId", "10");
+/// Every item of a YouTube Data API list, following its pages.
+fn google_list(route: &str, query: &[(&str, &str)]) -> Result<Vec<Value>> {
+    let token = access_token()?;
+    let (mut items, mut page) = (Vec::new(), String::new());
+    for _ in 0..40 {
+        let mut request = http()?.get(format!("https://www.googleapis.com/youtube/v3/{route}")).query(&[("part", "snippet"), ("maxResults", "50")]).query(query).bearer_auth(&token);
+        if !page.is_empty() { request = request.query(&[("pageToken", &page)]); }
+        let value: Value = request.send().and_then(|r| r.json()).map_err(|e| e.without_url().to_string())?;
+        if let Some(error) = value.get("error") { return Err(error["message"].as_str().unwrap_or("YouTube request failed").into()); }
+        items.extend(value["items"].as_array().cloned().unwrap_or_default());
+        match value["nextPageToken"].as_str() { Some(next) => page = next.to_owned(), None => break }
     }
-    let response = http()?
-        .get(url)
-        .bearer_auth(access_token()?)
-        .send()
-        .map_err(|e| e.to_string())?;
-    let ok = response.status().is_success();
-    let value: Value = response.json().map_err(|e| e.to_string())?;
-    if !ok {
-        return Err(value["error"]["message"]
-            .as_str()
-            .unwrap_or("YouTube request failed")
-            .into());
-    }
-    Ok(value["items"]
-        .as_array()
-        .unwrap_or(&vec![])
+    Ok(items)
+}
+fn google_playlists() -> Result<Vec<Track>> {
+    Ok(google_list("playlists", &[("mine", "true")])?
         .iter()
         .map(|v| Track {
             id: v["id"]["videoId"]
@@ -372,30 +355,12 @@ fn data_api(query: String, playlist: bool) -> Result<Vec<Track>> {
                 .as_str()
                 .unwrap_or("")
                 .to_string(),
+            ..Default::default()
         })
         .collect())
 }
 fn playlist(id: String) -> Result<Vec<Track>> {
-    let response = http()?
-        .get("https://www.googleapis.com/youtube/v3/playlistItems")
-        .query(&[
-            ("part", "snippet"),
-            ("maxResults", "50"),
-            ("playlistId", &id),
-        ])
-        .bearer_auth(access_token()?)
-        .send()
-        .map_err(|e| e.to_string())?;
-    let value: Value = response.json().map_err(|e| e.to_string())?;
-    if let Some(error) = value.get("error") {
-        return Err(error["message"]
-            .as_str()
-            .unwrap_or("Playlist unavailable")
-            .into());
-    }
-    Ok(value["items"]
-        .as_array()
-        .unwrap_or(&vec![])
+    Ok(google_list("playlistItems", &[("playlistId", &id)])?
         .iter()
         .filter_map(|v| {
             Some(Track {
@@ -409,6 +374,7 @@ fn playlist(id: String) -> Result<Vec<Track>> {
                     .as_str()
                     .unwrap_or("")
                     .into(),
+                ..Default::default()
             })
         })
         .collect())
@@ -464,6 +430,7 @@ pub fn init() {
                         } else {
                             format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")
                         },
+                        ..Default::default()
                     },
                     status: "completed".into(),
                     progress: 100.,
@@ -1930,9 +1897,9 @@ mod tests {
     }
     #[test]
     fn download_names_are_safe_on_windows() {
-        let track = Track { id: "abcdefghijk".into(), title: "AC/DC: Back in Black?  ".into(), artist: "AC/DC".into(), image: String::new() };
+        let track = Track { id: "abcdefghijk".into(), title: "AC/DC: Back in Black?  ".into(), artist: "AC/DC".into(), image: String::new(), ..Default::default() };
         assert_eq!(download_name(&track), "AC DC Back in Black - AC DC [abcdefghijk].m4a");
-        let blank = Track { id: "abcdefghijk".into(), title: "...".into(), artist: String::new(), image: String::new() };
+        let blank = Track { id: "abcdefghijk".into(), title: "...".into(), artist: String::new(), image: String::new(), ..Default::default() };
         assert_eq!(download_name(&blank), "Song [abcdefghijk].m4a");
     }
     #[test]

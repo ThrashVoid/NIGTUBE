@@ -1,6 +1,6 @@
 //! What the content pane shows, and the Back / Forward history. Each history entry keeps its
 //! own songs, title and search words, so going back shows the page exactly as it was left.
-use crate::model::Track;
+use crate::model::{HomeShelf, Kind, Page, Track};
 
 /// Entries kept in each direction, so a long session doesn't hold every list it opened.
 const DEPTH: usize = 40;
@@ -11,12 +11,23 @@ pub struct View {
     pub page: String,
     /// The collection's name.
     pub title: String,
-    /// The words that were searched for.
+    /// What is known about it: "Daft Punk · 2013", "126 songs · 8 hours".
+    pub subtitle: String,
+    /// The words that were searched for, and what was looked for.
     pub query: String,
+    pub kind: Kind,
     /// Songs first, then albums, playlists and artists (ids starting "browse:").
     pub tracks: Vec<Track>,
     /// The album or playlist this shows, for its cover.
     pub focus: Option<Track>,
+    /// Further rows on artist and album pages.
+    pub shelves: Vec<HomeShelf>,
+    /// Asks for the next part of the list. A search fetches it as its end comes into view;
+    /// an album or playlist is still arriving while this is set.
+    pub more: Option<String>,
+    pub loading_more: bool,
+    /// An artist's full song list, to open.
+    pub all_songs: Option<String>,
     /// Its songs are still being fetched.
     pub loading: bool,
     /// Set by `Nav` when the view is opened.
@@ -29,6 +40,25 @@ impl View {
     pub fn set_tracks(&mut self, mut tracks: Vec<Track>) {
         tracks.sort_by_key(Track::is_collection);
         self.tracks = tracks;
+    }
+    /// Fills the view from what was fetched for it.
+    pub fn fill(&mut self, page: Page) {
+        if self.title.is_empty() { self.title = page.title; }
+        self.subtitle = page.subtitle;
+        if let Some(focus) = self.focus.as_mut().filter(|f| f.image.is_empty()) { focus.image = page.image; }
+        self.shelves = page.shelves;
+        self.more = page.more;
+        self.all_songs = page.all_songs;
+        self.set_tracks(page.tracks);
+    }
+    /// Adds the next part of the list, leaving out what is already there.
+    pub fn append(&mut self, page: Page) {
+        let known: std::collections::HashSet<_> = self.tracks.iter().map(|t| t.id.clone()).collect();
+        let mut tracks = std::mem::take(&mut self.tracks);
+        tracks.extend(page.tracks.into_iter().filter(|t| !known.contains(&t.id)));
+        self.set_tracks(tracks);
+        self.more = page.more;
+        self.loading_more = false;
     }
     fn split(&self) -> usize { self.tracks.partition_point(|t| !t.is_collection()) }
     pub fn songs(&self) -> &[Track] { &self.tracks[..self.split()] }
@@ -122,6 +152,14 @@ mod tests {
         assert!(nav.view.tracks.is_empty() && nav.view.id == album);
         nav.back();
         assert_eq!(nav.view.tracks[0].id, "late");
+    }
+    #[test]
+    fn longer_lists_arrive_in_parts() {
+        let mut v = View { focus: Some(t("browse:VLPL1")), ..View::page("collection") };
+        v.fill(Page { title: "Mix".into(), image: "cover".into(), tracks: vec![t("a"), t("b")], more: Some("2".into()), ..Default::default() });
+        assert_eq!((v.title.as_str(), v.focus.as_ref().unwrap().image.as_str(), v.more.is_some()), ("Mix", "cover", true));
+        v.append(Page { tracks: vec![t("b"), t("c")], ..Default::default() });
+        assert_eq!((v.songs().len(), v.more.is_some()), (3, false));
     }
     #[test]
     fn songs_come_before_collections() {

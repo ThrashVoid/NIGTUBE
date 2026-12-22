@@ -3,10 +3,11 @@ use crate::model::Track;
 pub fn artist(track: &Track) -> String {
     let (_, raw) = crate::lyrics::clean(track);
     raw.split(['•', '·']).map(str::trim)
-        .find(|part| !part.is_empty() && !["song", "single", "album", "video", "playlist"].contains(&part.to_lowercase().as_str()))
+        .find(|part| !part.is_empty() && !["song", "single", "album", "video", "playlist", "artist", "ep"].contains(&part.to_lowercase().as_str()))
         .unwrap_or(&raw).trim().to_owned()
 }
 pub fn duration(track: &Track) -> Option<String> {
+    if track.seconds > 0 { return Some(crate::fmt(track.seconds as f64)); }
     track.artist.split(['•', '·']).map(str::trim).rev().find(|s| {
         let fields: Vec<_> = s.split(':').collect();
         (2..=3).contains(&fields.len()) && fields.iter().all(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit()))

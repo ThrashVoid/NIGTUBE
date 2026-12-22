@@ -14,6 +14,11 @@ fn fingerprint(tracks: &[Track]) -> u64 {
  for t in tracks { t.id.hash(&mut h); }
  h.finish()
 }
+/// A random number below `n`.
+fn random(n: usize) -> usize {
+ #[cfg(feature = "desktop")] { rand::random::<u32>() as usize % n }
+ #[cfg(not(feature = "desktop"))] { n - 1 }
+}
 impl Queue {
  pub fn current(&self) -> Option<&Track> { self.cursor.and_then(|i| self.tracks.get(i)) }
  /// Points the queue at `selected`, picked from `list`. The list becomes the queue, unless the
@@ -28,6 +33,22 @@ impl Queue {
   self.seed(if listed { list } else { vec![selected.clone()] }, selected);
   self.source = if listed { source } else { 0 };
   false
+ }
+ /// Adds songs at the end, in play order: with shuffle on they join the songs still to come.
+ pub fn extend(&mut self, tracks: impl IntoIterator<Item = Track>) {
+  let mut ids: std::collections::HashSet<_> = self.tracks.iter().map(|t| t.id.clone()).collect();
+  let from = self.tracks.len();
+  self.tracks.extend(tracks.into_iter().filter(|t| !t.is_collection() && ids.insert(t.id.clone())));
+  if self.shuffle && self.shuffle_started {
+   for i in from..self.tracks.len() { let at = random(self.bag.len() + 1); self.bag.insert(at, i); }
+  }
+ }
+ /// `list` has just grown by `added`: the queue grows too if it came from that list.
+ pub fn grow(&mut self, list: &[Track], added: &[Track]) {
+  if self.source == 0 || self.source != fingerprint(list) { return; }
+  let all: Vec<_> = list.iter().chain(added).cloned().collect();
+  self.extend(added.iter().cloned());
+  self.source = fingerprint(&all);
  }
  pub fn seed(&mut self, tracks: Vec<Track>, selected: &Track) {
   let mut ids=std::collections::HashSet::new();
@@ -51,7 +72,7 @@ impl Queue {
  pub fn add(&mut self,track:Track,next:bool){let at=if next{self.cursor.map(|i|i+1).unwrap_or(0)}else{self.tracks.len()};self.tracks.insert(at,track);if next{self.play_next=true;}self.bag.clear();self.history.clear();self.shuffle_started=false;}
  pub fn remove(&mut self,index:usize){if index>=self.tracks.len(){return;}self.tracks.remove(index);self.play_next=false;self.shuffle_started=false;self.cursor=match self.cursor{Some(c) if c==index=>index.checked_sub(1),Some(c) if c>index=>Some(c-1),c=>c};self.bag.clear();self.history.clear();self.shuffle_started=false;}
  pub fn reorder(&mut self,from:usize,to:usize){if from>=self.tracks.len()||to>=self.tracks.len()||from==to{return;}self.play_next=false;let cursor=self.cursor;let track=self.tracks.remove(from);self.tracks.insert(to,track);self.cursor=cursor.map(|c|if c==from{to}else if from<c&&c<=to{c-1}else if to<=c&&c<from{c+1}else{c});self.bag.clear();self.history.clear();self.shuffle_started=false;}
- fn fill_bag(&mut self){self.shuffle_started=true;self.bag=(0..self.tracks.len()).filter(|i|Some(*i)!=self.cursor).collect();#[cfg(feature="desktop")]for i in (1..self.bag.len()).rev(){let j=rand::random::<u32>() as usize%(i+1);self.bag.swap(i,j);}}
+ fn fill_bag(&mut self){self.shuffle_started=true;self.bag=(0..self.tracks.len()).filter(|i|Some(*i)!=self.cursor).collect();for i in (1..self.bag.len()).rev(){let j=random(i+1);self.bag.swap(i,j);}}
  pub fn toggle_shuffle(&mut self){self.shuffle=!self.shuffle;self.bag.clear();self.history.clear();self.shuffle_started=false;}
  pub fn upcoming(&mut self)->Vec<Track>{
   if self.repeat==Repeat::One{return self.cursor.and_then(|i|self.tracks.get(i)).cloned().into_iter().collect();}
@@ -83,6 +104,21 @@ impl Queue {
  #[test]fn reorder_tracks_current_and_preserves_order(){let mut q=q();q.reorder(0,3);assert_eq!(q.cursor,Some(3));assert_eq!(q.tracks[3].id,"0");q.reorder(1,0);assert_eq!(q.cursor,Some(3));q.remove(0);assert_eq!(q.cursor,Some(2));}
  #[test]fn preloading_cannot_restart_an_exhausted_shuffle(){let mut q=q();q.shuffle=true;let mut ids=std::collections::HashSet::from(["0".to_string()]);loop{q.upcoming();let Some(t)=q.advance(false,true)else{break;};assert!(ids.insert(t.id));}assert_eq!(ids.len(),4);}
  #[test]fn warmed_shuffle_track_is_the_one_that_plays(){let mut q=q();q.shuffle=true;let next=q.upcoming()[0].id.clone();assert_eq!(q.advance(false,false).unwrap().id,next);}
+ #[test]fn a_playlist_that_is_still_arriving_reaches_the_queue(){
+  let list:Vec<_>=(0..4).map(t).collect();
+  let mut q=Queue::default();q.play_from(list.clone(),&t(0));
+  q.grow(&list,&[t(4),t(5)]);
+  assert_eq!(q.tracks.len(),6);
+  let longer:Vec<_>=(0..6).map(t).collect();
+  assert!(q.play_from(longer.clone(),&t(5)),"still the same list");
+  q.grow(&[t(8)],&[t(9)]);
+  assert_eq!(q.tracks.len(),6,"another list leaves it alone");
+  // Shuffled: the new songs come up once each, and nothing plays twice.
+  let mut q=Queue::default();q.shuffle=true;q.play_from(list.clone(),&t(0));q.upcoming();q.advance(false,true);
+  q.grow(&list,&[t(4),t(5)]);
+  let mut left=0;while q.advance(false,true).is_some(){left+=1;}
+  assert_eq!(left,4);
+ }
  #[test]fn play_next_overrides_shuffle(){let mut q=q();q.shuffle=true;q.add(t(9),true);assert_eq!(q.advance(false,false).unwrap().id,"9");}
  #[test]fn play_next_and_back(){let mut q=q();q.add(t(9),true);assert_eq!(q.advance(false,false).unwrap().id,"9");assert_eq!(q.advance(true,false).unwrap().id,"0");}
  #[test]fn shuffle_visits_every_track_once(){let mut q=q();q.shuffle=true;let mut ids=std::collections::HashSet::from(["0".to_string()]);while let Some(t)=q.advance(false,true){assert!(ids.insert(t.id));}assert_eq!(ids.len(),4);}

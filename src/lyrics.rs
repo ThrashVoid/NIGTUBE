@@ -474,6 +474,8 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
     let (title, artists) = query(track);
     let duration = if duration > 0. { duration } else { listed_duration(track) };
     let primary = artists[0].clone();
+    // Everything the song says about itself: its title may name the film or album, or its album may.
+    let upload = format!("{} {}", track.title, track.album);
     let short = {
         let mut t = title.clone();
         for cut in [" (", " [", " - "] { if let Some(i) = t.find(cut) { if i > 0 { t.truncate(i); } } }
@@ -520,8 +522,8 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
             if let Some(l) = take!(decode(best)) { return Ok(l); }
         }
         if found_named.is_none() {
-            if let Some(best) = by_title(&records, candidate, &track.title, duration) {
-                if names(best, &track.title) { found_named = Some(best.clone()); }
+            if let Some(best) = by_title(&records, candidate, &upload, duration) {
+                if names(best, &upload) { found_named = Some(best.clone()); }
             }
         }
         seen.extend(records);
@@ -534,7 +536,7 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
     if plain.is_none() {
         let name = upload_titles.first().cloned().unwrap_or(short.clone());
         for candidate in std::iter::once(name.clone()).chain(upload_titles.iter().skip(1).cloned()).take(3) {
-            if let Some((best, unsure)) = by_title(seen.iter().filter(|v| trusted(v, &track.title, duration).is_some()), &candidate, &track.title, duration).and_then(|v| Some((v, !trusted(v, &track.title, duration)?))) {
+            if let Some((best, unsure)) = by_title(seen.iter().filter(|v| trusted(v, &upload, duration).is_some()), &candidate, &upload, duration).and_then(|v| Some((v, !trusted(v, &upload, duration)?))) {
                 let found = Lyrics { unsure, ..decode(best) };
                 if let Some(l) = take!(found) { return Ok(l); }
             }
@@ -608,7 +610,7 @@ mod tests {
             id: "JGwWNGJdvx8".into(),
             title: "Shape of You".into(),
             artist: "Ed Sheeran".into(),
-            image: String::new(),
+            image: String::new(), ..Default::default()
         };
         fetch(track, 263., move |result| {
             let _ = tx.send(result);
@@ -701,7 +703,7 @@ mod coverage {
         ];
         let (mut found, mut synced, mut old) = (0, 0, 0);
         for (title, artist) in songs {
-            let track = crate::model::Track { id: String::new(), title: title.into(), artist: artist.into(), image: String::new() };
+            let track = crate::model::Track { id: String::new(), title: title.into(), artist: artist.into(), image: String::new(), ..Default::default() };
             let result = super::find(&track, 0.);
             let (t, a) = super::clean(&track);
             let mut url = url::Url::parse("https://lrclib.net/api/get").unwrap();
