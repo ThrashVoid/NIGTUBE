@@ -154,7 +154,7 @@ impl Nigtube {
                     self.suggestions.edit(&self.query, local, std::time::Instant::now());
                 }
                 if input.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
-                if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
+                if let Some(wait) = self.suggestions.due(std::time::Instant::now()) { ctx.request_repaint_after(wait); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
                     if icons::toggle(ui, Icon::Appearance, "Settings", self.nav.view.page == "settings").clicked() { self.go_to(ctx, "settings"); }

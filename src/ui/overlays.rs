@@ -303,6 +303,8 @@ impl Nigtube {
         let mut changed = false;
         let modal = egui::Modal::new(egui::Id::new("audio-effects")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(580.);
+            #[cfg(feature = "desktop")]
+            native::devices_shown();
             dialog_title(ui, "Audio & effects", "Output device and playback effects", &mut open);
             // Scrolls when the window is too short for all of it.
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {

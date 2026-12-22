@@ -511,7 +511,7 @@ pub fn init() {
         }
     });
     std::thread::spawn(move || audio_worker(state, arx));
-    std::thread::spawn(check_files);
+    std::thread::spawn(|| { check_files(); crate::lyrics::store::trim(); });
 }
 pub fn snapshot() -> Snapshot {
     app().data.lock().unwrap().clone()
@@ -905,6 +905,23 @@ pub fn check_files() {
     let found: std::collections::HashMap<_, _> = files.into_iter().map(|(key, file)| (key, Path::new(&file).is_file())).collect();
     for j in &mut state.data.lock().unwrap().jobs { if let Some(there) = found.get(&j.key) { j.missing = !there; } }
 }
+static WINDOW: OnceLock<eframe::egui::Context> = OnceLock::new();
+/// The window to redraw when playback or a download changes, so it needn't keep checking.
+pub fn wake_with(ctx: eframe::egui::Context) { let _ = WINDOW.set(ctx); }
+/// Everything shown that can change without the person doing something, except the position.
+fn fingerprint(d: &Snapshot) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (d.playing, d.preparing, d.finished, d.connected, d.ended, d.failed, &d.error, &d.audio.error, &d.audio.active, &d.audio.loaded_track, d.audio.devices.len(), d.duration as u64).hash(&mut h);
+    d.current.as_ref().map(|t| &t.id).hash(&mut h);
+    d.pending.as_ref().map(|t| &t.id).hash(&mut h);
+    for j in &d.jobs { (&j.status, j.progress as u32, j.missing).hash(&mut h); }
+    h.finish()
+}
+static DEVICES_SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+fn uptime() -> u64 { static START: OnceLock<std::time::Instant> = OnceLock::new(); START.get_or_init(std::time::Instant::now).elapsed().as_secs() + 10 }
+/// Called while the list of outputs is on screen: it is kept up to date only then.
+pub fn devices_shown() { DEVICES_SHOWN.store(uptime(), std::sync::atomic::Ordering::Relaxed); }
 pub fn clear_error() { app().data.lock().unwrap().error.clear(); }
 struct WarmGuard { state:Arc<State>, id:String }
 impl Drop for WarmGuard {fn drop(&mut self){self.state.warming.lock().unwrap().remove(&self.id);self.state.warm_ready.notify_all();}}
@@ -918,7 +935,7 @@ pub fn hint(id: &str) {
     static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     struct Slot;
     impl Drop for Slot { fn drop(&mut self) { RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); } }
-    if !valid_id(id) || std::env::args().any(|a| a == "--render-preview") { return; }
+    if !valid_id(id) || crate::trace::flag("--render-preview") { return; }
     let state = app().clone();
     if state.ready.lock().unwrap().contains_key(id) || state.streams.lock().unwrap().contains_key(id) { return; }
     if state.data.lock().unwrap().jobs.iter().any(|j| j.track.id == id && j.playable()) { return; }
@@ -1139,8 +1156,8 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
 #[cfg(windows)]
 pub fn embedded_event(v:Value){
     if !crate::embedded::active(){return;}
-    let args:Vec<_>=std::env::args().collect();
-    let checking=app().data.lock().unwrap().current.as_ref().is_some_and(|t|t.title=="Embedded player check"&&Some(t.id.as_str())==v["id"].as_str());
+    let args:Vec<String>=if crate::trace::flag("--online-check"){std::env::args().collect()}else{Vec::new()};
+    let checking=!args.is_empty()&&app().data.lock().unwrap().current.as_ref().is_some_and(|t|t.title=="Embedded player check"&&Some(t.id.as_str())==v["id"].as_str());
     if let Some(path)=args.iter().position(|a|a=="--online-check").and_then(|i|args.get(i+1)).filter(|_|checking){
         static PHASE:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
         let phase=PHASE.load(std::sync::atomic::Ordering::Relaxed);let state=v["state"].as_i64().unwrap_or(-1);let pos=v["position"].as_f64().unwrap_or(0.);
@@ -1253,6 +1270,10 @@ fn same_device(a: &rodio::cpal::Device, b: &rodio::cpal::Device) -> bool {
         use rodio::cpal::traits::DeviceTrait;
         a.name().ok() == b.name().ok()
     }
+}
+fn default_output() -> Option<rodio::cpal::Device> {
+    use rodio::cpal::traits::HostTrait;
+    rodio::cpal::default_host().default_output_device()
 }
 fn output_devices() -> Vec<(crate::audio::Device, rodio::cpal::Device)> {
     use rodio::cpal::traits::{DeviceTrait, HostTrait};
@@ -1500,7 +1521,7 @@ impl AudioRoute {
             .map_err(|e| e.to_string())?;
         stream.log_on_drop(false);
         let sink = rodio::Sink::connect_new(stream.mixer());
-        sink.set_volume(if std::env::args().any(|a|a=="--online-check"){0.}else{volume});
+        sink.set_volume(if crate::trace::flag("--online-check"){0.}else{volume});
         Ok(Self {
             sink,
             _stream: stream,
@@ -1547,9 +1568,12 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
     let mut pending_ready: Option<PreparedAudio> = None;
     let mut checked = std::time::Instant::now() - Duration::from_secs(2);
     let mut dirty: Option<std::time::Instant> = None;
+    let mut shown = 0;
     loop {
         let mut force = false;
-        match rx.recv_timeout(Duration::from_millis(50)) {
+        // Commands arrive at once; in between, only a playing song needs watching closely.
+        let watch = wanted || state.data.lock().unwrap().preparing;
+        match rx.recv_timeout(Duration::from_millis(if watch { 50 } else { 200 })) {
             Ok(Audio::Suspend)=>{if let Some(r)=&route{r.sink.stop();}file=None;wanted=false;pending_ready=None;pos=0.;}
             Ok(Audio::Preparing(generation)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
@@ -1614,7 +1638,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 let v=state.data.lock().unwrap().volume;
                 config.volume = v;
                 if let Some(r) = &route {
-                    r.sink.set_volume(if std::env::args().any(|a|a=="--online-check"){0.}else{v});
+                    r.sink.set_volume(if crate::trace::flag("--online-check"){0.}else{v});
                 }
                 dirty = Some(std::time::Instant::now());
             }
@@ -1647,7 +1671,13 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             .as_ref()
             .map(|r| r.failed.load(Ordering::Relaxed))
             .unwrap_or(false);
-        if force || failed || checked.elapsed() > Duration::from_secs(1) {
+        // Listing every output is slow, so usually only the default one is compared.
+        let listing = DEVICES_SHOWN.load(Ordering::Relaxed) + 2 >= uptime();
+        let due = checked.elapsed() > Duration::from_secs(if listing { 1 } else if wanted { 2 } else { 10 });
+        if due { checked = std::time::Instant::now(); }
+        let settled = !force && !failed && !listing && config.output.is_empty()
+            && due && route.as_ref().is_some_and(|r| default_output().is_some_and(|d| same_device(&r.device, &d)));
+        if force || failed || (due && !settled) {
             checked = std::time::Instant::now();
             let devices = output_devices();
             let target = if config.output.is_empty() {
@@ -1742,6 +1772,11 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 d.playing = false;
             }
             d.position = pos;
+            }
+            let now = fingerprint(&d);
+            if now != shown {
+                shown = now;
+                if let Some(window) = WINDOW.get() { window.request_repaint(); }
             }
         }
         if dirty

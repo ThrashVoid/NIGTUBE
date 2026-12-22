@@ -171,7 +171,81 @@ fn decode(value: &serde_json::Value) -> Lyrics {
 /// Finds lyrics off the UI thread and hands the result to `callback`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn fetch(track: crate::model::Track, duration: f64, callback: impl FnOnce(Result<Lyrics, String>) + Send + 'static) {
-    std::thread::spawn(move || callback(find(&track, duration)));
+    std::thread::spawn(move || {
+        let found = find(&track, duration);
+        #[cfg(feature = "desktop")]
+        if let Ok(lyrics) = &found { store::save(&track.id, lyrics); }
+        callback(found);
+    });
+}
+
+/// Lyrics found for this song before, from memory or disk.
+pub fn saved(id: &str) -> Option<Lyrics> {
+    #[cfg(feature = "desktop")] { store::load(id) }
+    #[cfg(not(feature = "desktop"))] { let _ = id; None }
+}
+
+/// Lyrics already found, so a song shows its words at once and works offline. Words without
+/// timings, or matched by title only, are looked up again after two weeks in case better ones exist.
+#[cfg(feature = "desktop")]
+pub mod store {
+    use super::Lyrics;
+    use std::{collections::HashMap, path::{Path, PathBuf}, sync::Mutex, time::{Duration, SystemTime}};
+    const KEEP: usize = 2000;
+    static MEMORY: Mutex<Option<HashMap<String, Lyrics>>> = Mutex::new(None);
+
+    fn dir() -> PathBuf {
+        if cfg!(test) { std::env::temp_dir().join(format!("nigtube-lyrics-{}", std::process::id())) } else { crate::native::data_dir().join("lyrics") }
+    }
+    fn file(id: &str) -> Option<PathBuf> {
+        (crate::native::valid_id(id)).then(|| dir().join(format!("{id}.json")))
+    }
+    fn remember(id: &str, lyrics: &Lyrics) {
+        let mut memory = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
+        let memory = memory.get_or_insert_with(HashMap::new);
+        if memory.len() >= 40 { memory.clear(); }
+        memory.insert(id.to_owned(), lyrics.clone());
+    }
+    pub fn load(id: &str) -> Option<Lyrics> {
+        if let Some(lyrics) = MEMORY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(id)) { return Some(lyrics.clone()); }
+        let path = file(id)?;
+        let lyrics: Lyrics = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
+        let settled = (lyrics.synced || lyrics.instrumental) && !lyrics.unsure;
+        if !settled && age(&path) > Duration::from_secs(14 * 86400) { return None; }
+        remember(id, &lyrics);
+        Some(lyrics)
+    }
+    pub fn save(id: &str, lyrics: &Lyrics) {
+        remember(id, lyrics);
+        let (Some(path), Ok(bytes)) = (file(id), serde_json::to_vec(lyrics)) else { return };
+        let _ = std::fs::create_dir_all(dir());
+        let _ = crate::store::write(&path, &bytes);
+    }
+    fn age(path: &Path) -> Duration {
+        std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).unwrap_or_default()
+    }
+    /// Drops the oldest files past `KEEP`.
+    pub fn trim() {
+        let Ok(entries) = std::fs::read_dir(dir()) else { return };
+        let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).map(|p| (age(&p), p)).collect();
+        if files.len() <= KEEP { return; }
+        files.sort();
+        for (_, path) in files.drain(KEEP * 3 / 4..) { let _ = std::fs::remove_file(path); }
+    }
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn found_lyrics_come_back_from_disk() {
+            let id = "abcdefghijk";
+            let lyrics = Lyrics { plain: "words".into(), synced: true, ..Default::default() };
+            save(id, &lyrics);
+            *MEMORY.lock().unwrap() = None;
+            assert_eq!(load(id).unwrap().plain, "words");
+            assert!(load("../../etc/x").is_none());
+            std::fs::remove_dir_all(dir()).unwrap();
+        }
+    }
 }
 
 /// Lowercase letters and digits only, without bracketed parts, featured artists or a

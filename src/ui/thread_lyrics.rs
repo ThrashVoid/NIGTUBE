@@ -266,7 +266,8 @@ impl Nigtube {
             #[cfg(feature = "desktop")] crate::native::seek((time - self.lyrics_offset).max(0.));
             let _ = time;
         }
-        if animate && (moving || typing_lit > 0.01 || (self.snapshot.playing && active.is_some())) { ctx.request_repaint(); }
+        if animate && (moving || typing_lit > 0.01) { ctx.request_repaint(); }
+        else { self.wake_for_next_line(&ctx, &lines, active, position); }
     }
 }
 

@@ -243,3 +243,19 @@ pub fn release_unused(ctx: &eframe::egui::Context, idle: Duration) {
     };
     for uri in stale { ctx.forget_image(&uri); }
 }
+
+/// The colours and the smudged backdrop taken from one cover, decoded together off the UI thread.
+pub struct Art { pub palette: crate::palette::Palette, pub smudge: Arc<crate::glass::Smudge> }
+
+/// Takes the cover's file from the shared cover cache (downloading it only if no picture of it
+/// has been shown yet) and hands its colours and backdrop to `done`. Returns whether it started;
+/// otherwise the file is still on its way, so ask again on a later frame.
+pub fn art(ctx: &eframe::egui::Context, id: &str, uri: &str, done: impl FnOnce(Option<Art>) + Send + 'static) -> bool {
+    let Ok(BytesPoll::Ready { bytes, .. }) = ctx.try_load_bytes(uri) else { return false };
+    let id = id.to_owned();
+    std::thread::spawn(move || done(image::load_from_memory(&bytes).ok().map(|image| Art {
+        palette: crate::palette::Palette::from_image(&image),
+        smudge: Arc::new(crate::glass::Smudge::from_image(id, &image)),
+    })));
+    true
+}

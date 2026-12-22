@@ -14,6 +14,11 @@ pub fn duration(track: &Track) -> Option<String> {
     }).map(str::to_owned)
 }
 
+/// The length in the track's description, in seconds, or 0 when it gives none.
+pub fn seconds(track: &Track) -> f64 {
+    duration(track).map_or(0., |d| d.split(':').filter_map(|p| p.parse::<f64>().ok()).fold(0., |t, p| t * 60. + p))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -22,6 +27,7 @@ mod tests {
         let t = Track { artist: "Song • Aneesh, Sarkar & Hruday • Udi Udi • 2:42".into(), ..Default::default() };
         assert_eq!(artist(&t), "Aneesh, Sarkar & Hruday");
         assert_eq!(duration(&t).as_deref(), Some("2:42"));
+        assert_eq!(seconds(&t), 162.);
         let t = Track { artist: "Djo • 176M views".into(), ..Default::default() };
         assert_eq!(artist(&t), "Djo");
         assert_eq!(duration(&t), None);

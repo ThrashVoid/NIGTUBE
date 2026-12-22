@@ -19,6 +19,12 @@ fn origin() -> Instant {
     *START.get_or_init(Instant::now)
 }
 
+/// Whether the program was started with this option.
+pub fn flag(name: &str) -> bool {
+    static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+    ARGS.get_or_init(|| if cfg!(target_arch = "wasm32") { Vec::new() } else { std::env::args().collect() }).iter().any(|a| a == name)
+}
+
 pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {

@@ -200,7 +200,15 @@ impl Nigtube {
             #[cfg(feature = "desktop")] crate::native::seek((time - self.lyrics_offset).max(0.));
             let _ = time;
         }
-        if animate && (moving || (self.snapshot.playing && active.is_some())) { ctx.request_repaint(); }
+        if animate && moving { ctx.request_repaint(); } else { self.wake_for_next_line(&ctx, &lines, active, position); }
+    }
+
+    /// Between lines nothing moves, so sleep until the next one is due.
+    pub(crate) fn wake_for_next_line(&self, ctx: &egui::Context, lines: &[lyrics::Line], active: Option<usize>, position: f64) {
+        if !self.snapshot.playing { return; }
+        if let Some(next) = lines.get(active.map_or(0, |i| i + 1)) {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64((next.time - position).clamp(0.005, 5.)));
+        }
     }
 }
 

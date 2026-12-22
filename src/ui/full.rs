@@ -45,7 +45,7 @@ impl Nigtube {
                             if buttons::value_slider(ui, "Timing offset", &mut offset, -90.0..=90.0, " s", 260.) { self.lyrics_offset = (offset as f64 * 10.).round() / 10.; }
                         });
                         buttons::menu_separator(ui);
-                        if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(); ui.close(); }
+                        if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(true); ui.close(); }
                     });
                     if self.lyrics.as_ref().is_some_and(|l| l.unsure) && !self.lyrics_loading {
                         ui.label(text("Lyrics matched by title only", Type::Caption)).on_hover_text("No lyrics site lists this song with its artist. These words are from a song with the same name and length, so they may not be this one's.");

@@ -22,6 +22,7 @@ mod stream_audio;
 #[cfg(feature="desktop")]
 mod player_api;
 mod trace;
+mod pace;
 mod palette;
 mod presentation;
 mod queue;
@@ -91,9 +92,9 @@ enum Message {
     Home(u64, Result<HomeFeed, music::MusicError>, bool),
     Login(Result<(), String>),
     Lyrics(String, Result<lyrics::Lyrics, String>),
-    Accent(String, palette::Palette),
+    /// A cover's colours and backdrop, by track id; `None` if the picture can't be read.
+    Art(String, Option<cover_loader::Art>),
     /// The smudged cover of a song, for the backdrop while it plays.
-    Smudge(String, Option<Arc<glass::Smudge>>),
     Suggestions(u64,Result<Vec<String>,String>),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
@@ -101,6 +102,16 @@ enum Message {
     Folder(Option<std::path::PathBuf>),
     /// The update installer is running: close so it can replace NIGTUBE.
     UpdateInstalling,
+}
+/// Sends a message to the window and wakes it to read it.
+#[derive(Clone)]
+struct Tx(mpsc::Sender<Message>, egui::Context);
+impl Tx {
+    fn send(&self, message: Message) -> Result<(), mpsc::SendError<Message>> {
+        self.0.send(message)?;
+        self.1.request_repaint();
+        Ok(())
+    }
 }
 /// What a notification's button opens.
 #[derive(Clone, Copy, PartialEq)]
@@ -165,7 +176,7 @@ struct Nigtube {
     notice: String,
     notice_action: Option<NoticeAction>,
     notice_since: std::time::Instant,
-    tx: mpsc::Sender<Message>,
+    tx: Tx,
     rx: mpsc::Receiver<Message>,
     live: bool,
     /// Frosted-glass backdrop shader; `None` when the GPU can't run it (the solid look is used).
@@ -187,10 +198,11 @@ struct Nigtube {
     secondary: [f32; 3],
     target_secondary: [f32; 3],
     art_key: String,
-    palette_cache: std::collections::HashMap<String, palette::Palette>,
-    /// Smudged covers by track id (`None` once a cover failed to load), and the backdrop
-    /// they make: the cover shown, the one it fades in over, the fade, and how much shows.
-    smudges: std::collections::HashMap<String, Option<Arc<glass::Smudge>>>,
+    art_image: String,
+    /// Colours and backdrops of recent covers, by track id; `None` while one is being made.
+    art: std::collections::HashMap<String, Option<cover_loader::Art>>,
+    /// Seconds the backdrop has drifted; it stands still while nothing plays.
+    drift: f32,
     art_now: Option<Arc<glass::Smudge>>,
     art_before: Option<Arc<glass::Smudge>>,
     art_mix: f32,
@@ -201,6 +213,7 @@ struct Nigtube {
     lyrics: Option<lyrics::Lyrics>,
     lyrics_error: String,
     lyrics_loading: bool,
+    last_prefetch: String,
     lyrics_key: String,
     lyrics_offset: f64,
     follow: bool,
@@ -242,6 +255,9 @@ impl Nigtube {
         theme::install_fonts(&cc.egui_ctx);
         theme::apply_style(&cc.egui_ctx, preferences["live"].as_bool().unwrap_or(true));
         let (tx, rx) = mpsc::channel();
+        let tx = Tx(tx, cc.egui_ctx.clone());
+        #[cfg(feature = "desktop")]
+        native::wake_with(cc.egui_ctx.clone());
         let shader = match cc.gl.as_ref().map(|gl| glass::Glass::new(gl)) {
             Some(Ok(s)) => Some(Arc::new(Mutex::new(s))),
             Some(Err(e)) => { eprintln!("Glass backdrop unavailable, using the solid look: {e}"); None }
@@ -328,8 +344,9 @@ impl Nigtube {
             secondary: palette::Palette::default().secondary,
             target_secondary: palette::Palette::default().secondary,
             art_key: String::new(),
-            palette_cache: Default::default(),
-            smudges: Default::default(),
+            art_image: String::new(),
+            art: Default::default(),
+            drift: 0.,
             art_now: None,
             art_before: None,
             art_mix: 1.,
@@ -349,6 +366,7 @@ impl Nigtube {
             lyrics: None,
             lyrics_error: String::new(),
             lyrics_loading: false,
+            last_prefetch: String::new(),
             lyrics_key: String::new(),
             lyrics_offset: 0.,
             follow: true,
@@ -603,19 +621,27 @@ impl Nigtube {
             self.error = "Downloads are available in the Windows app.".into();
         }
     }
-    fn fetch_lyrics(&mut self) {
-        let Some(track) = self.snapshot.current.clone() else {
-            return;
-        };
-        self.lyrics_loading = true;
+    /// Shows the current song's lyrics: the saved copy, unless `again` asks to look them up anew.
+    fn fetch_lyrics(&mut self, again: bool) {
+        let Some(track) = self.snapshot.current.clone() else { return };
         self.lyrics_error.clear();
-        self.lyrics = None;
         self.lyrics_key = track.id.clone();
+        self.lyrics = if again { None } else { lyrics::saved(&track.id) };
+        self.lyrics_loading = self.lyrics.is_none();
+        if !self.lyrics_loading { self.prefetch_lyrics(); return; }
         let tx = self.tx.clone();
         let id = track.id.clone();
-        lyrics::fetch(track, self.snapshot.duration, move |result| {
-            let _ = tx.send(Message::Lyrics(id, result));
-        });
+        let duration = if self.snapshot.duration > 0. { self.snapshot.duration } else { presentation::seconds(&track) };
+        lyrics::fetch(track, duration, move |result| { let _ = tx.send(Message::Lyrics(id, result)); });
+    }
+    /// Looks up the next song's lyrics once this song's are here.
+    fn prefetch_lyrics(&mut self) {
+        if self.preview_path.is_some() { return; }
+        let Some(next) = self.queue.upcoming().into_iter().next() else { return };
+        if self.last_prefetch == next.id || lyrics::saved(&next.id).is_some() { return; }
+        self.last_prefetch = next.id.clone();
+        let duration = presentation::seconds(&next);
+        lyrics::fetch(next, duration, |_| ());
     }
     fn update_state(&mut self, ctx: &egui::Context) {
         if self.last_poll.elapsed() > std::time::Duration::from_millis(200) {
@@ -711,10 +737,8 @@ impl Nigtube {
                             Ok(lyrics) => self.lyrics = Some(lyrics),
                             Err(e) => self.lyrics_error = e,
                         }
+                        self.prefetch_lyrics();
                     }
-                }
-                Message::Smudge(id, smudge) => {
-                    self.smudges.insert(id, smudge);
                 }
                 Message::UpdateInstalling => {
                     self.save_preferences();
@@ -731,12 +755,12 @@ impl Nigtube {
                     #[cfg(not(feature = "desktop"))]
                     let _ = folder;
                 }
-                Message::Accent(id, accent) => {
-                    self.palette_cache.insert(id.clone(), accent);
-                    if id == self.art_key {
-                        self.target_accent = accent.primary;
-                        self.target_secondary = accent.secondary;
+                Message::Art(id, art) => {
+                    if let Some(art) = art.as_ref().filter(|_| id == self.art_key) {
+                        self.target_accent = art.palette.primary;
+                        self.target_secondary = art.palette.secondary;
                     }
+                    self.art.insert(id, art);
                 }
             }
         }
@@ -794,7 +818,7 @@ impl Nigtube {
                 );
                 self.recent.truncate(25);
                 #[cfg(feature = "desktop")]
-                if !std::env::args().any(|a|a=="--online-check"||a=="--bridge-check"){native::save_history(&self.recent);}
+                if !trace::flag("--online-check")&&!trace::flag("--bridge-check"){native::save_history(&self.recent);}
             }
         }
         if self.art_key.is_empty() {
@@ -802,32 +826,31 @@ impl Nigtube {
                 self.select_art(&track);
             }
         }
-        if self.full_player && self.lyrics_key.is_empty() && self.snapshot.current.is_some() {
-            self.fetch_lyrics();
+        // Fetched as each song starts, so they are there when Now Playing opens.
+        if self.lyrics_key.is_empty() && self.snapshot.current.is_some() && (self.full_player || self.snapshot.audio.loaded_track == id) {
+            self.fetch_lyrics(false);
         }
         let blend = if self.live {
             1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
         } else {
             1.
         };
+        let far = |a: &[f32; 3], b: &[f32; 3]| (0..3).any(|i| (a[i] - b[i]).abs() > 0.004);
+        let easing = self.live && (far(&self.accent, &self.target_accent) || far(&self.secondary, &self.target_secondary));
         for i in 0..3 {
             self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
             self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
         }
         self.update_backdrop(ctx);
-        if self.live {
-            ctx.request_repaint_after(std::time::Duration::from_millis(33));
-        } else if self.snapshot.playing
-            || self.busy
-            || self.nav.view.loading
-            || self.home_loading
-            || self.lyrics_loading
-            || self.snapshot.preparing
-        {
-            ctx.request_repaint_after(std::time::Duration::from_millis(100));
-        } else {
-            ctx.request_repaint_after(std::time::Duration::from_millis(500));
-        }
+        let pace = pace::Pace {
+            animations: self.live,
+            playing: self.snapshot.playing,
+            focused: ctx.input(|i| i.focused),
+            minimized: minimized(ctx),
+            busy: easing || self.busy || self.nav.view.loading || self.home_loading || self.snapshot.preparing || self.preview_path.is_some(),
+        };
+        if pace.drifts() { self.drift += ctx.input(|i| i.stable_dt).min(0.1); }
+        ctx.request_repaint_after(pace.interval());
     }
     /// Paints the window's backdrop and the floating panes (sidebar, rail, bar).
     /// Glass: one shader pass draws a dark field of artwork-coloured light, and frosted,
@@ -841,7 +864,7 @@ impl Nigtube {
             let pointer = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(screen.center());
             let mut frame = glass::Frame {
                 size: [screen.width(), screen.height()],
-                time: if self.live && self.preview_path.is_none() { self.started.elapsed().as_secs_f32() } else { 0. },
+                time: self.drift,
                 pointer: [pointer.x, pointer.y],
                 accent: self.accent,
                 secondary: self.secondary,
@@ -868,7 +891,6 @@ impl Nigtube {
             for (rect, radius) in panes.iter().filter(|(r, _)| r.width() > 1.) {
                 painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::GLASS_EDGE), egui::StrokeKind::Inside);
             }
-            if self.live && self.preview_path.is_none() { ctx.request_repaint_after(std::time::Duration::from_millis(66)); }
             return;
         }
         painter.rect_filled(screen, 0., if self.full_player { theme::stage_from(self.accent) } else { theme::color::CANVAS });
@@ -910,7 +932,7 @@ impl Nigtube {
     /// Now Playing shows the lyrics beside the song, so opening the lyrics opens it.
     fn open_lyrics(&mut self, ctx: &egui::Context) {
         self.open_full_player(ctx);
-        if self.lyrics_key.is_empty() { self.fetch_lyrics(); }
+        if self.lyrics_key.is_empty() { self.fetch_lyrics(false); }
     }
     fn featured(&self) -> Option<Track> {
         if self.nav.view.page == "collection" {
@@ -935,21 +957,10 @@ impl Nigtube {
     /// smudged, fills the window behind the glass; it fades between songs and away on stop.
     fn update_backdrop(&mut self, ctx: &egui::Context) {
         let track = self.snapshot.current.clone().filter(|t| !t.image.is_empty());
-        if let Some(track) = &track {
-            if !self.smudges.contains_key(&track.id) {
-                self.smudges.insert(track.id.clone(), None);
-                let tx = self.tx.clone();
-                let id = track.id.clone();
-                let ctx = ctx.clone();
-                ehttp::fetch(ehttp::Request::get(&track.image), move |r| {
-                    let smudge = r.ok().and_then(|r| image::load_from_memory(&r.bytes).ok())
-                        .map(|image| Arc::new(glass::Smudge::from_image(id.clone(), &image)));
-                    let _ = tx.send(Message::Smudge(id, smudge));
-                    ctx.request_repaint();
-                });
-            }
-        }
-        let ready = track.as_ref().and_then(|t| self.smudges.get(&t.id).cloned().flatten());
+        let (key, image) = (self.art_key.clone(), self.art_image.clone());
+        self.load_art(ctx, &key, &image);
+        if let Some(track) = &track { self.load_art(ctx, &track.id, &track.image); }
+        let ready = track.as_ref().and_then(|t| self.art.get(&t.id)?.as_ref().map(|a| a.smudge.clone()));
         if let Some(smudge) = &ready {
             if self.art_now.as_ref().map(|a| a.id != smudge.id).unwrap_or(true) {
                 // Fade from the cover on screen, if one still shows; otherwise just appear.
@@ -974,28 +985,41 @@ impl Nigtube {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
+    /// Whether a web page (the online player or the sign-in page) is open; its place is updated
+    /// while drawing.
+    fn needs_native_views(&self) -> bool {
+        #[cfg(all(windows, feature = "desktop"))] { self.online.is_some() || self.signin.is_some() || embedded::active() }
+        #[cfg(not(all(windows, feature = "desktop")))] { false }
+    }
     fn select_art(&mut self, track: &Track) {
         if self.art_key == track.id {
             return;
         }
         self.art_key = track.id.clone();
-        if let Some(p) = self.palette_cache.get(&track.id) {
-            self.target_accent = p.primary;
-            self.target_secondary = p.secondary;
-            return;
+        self.art_image = track.image.clone();
+        if let Some(Some(art)) = self.art.get(&track.id) {
+            self.target_accent = art.palette.primary;
+            self.target_secondary = art.palette.secondary;
         }
-        if track.image.is_empty() {
-            return;
-        }
-        let tx = self.tx.clone();
-        let id = track.id.clone();
-        ehttp::fetch(ehttp::Request::get(&track.image), move |r| {
-            if let Ok(r) = r {
-                if let Ok(image) = image::load_from_memory(&r.bytes) {
-                    let _ = tx.send(Message::Accent(id, palette::Palette::from_image(&image)));
+    }
+    /// Asks for a cover's colours and backdrop, once. The covers of the last few songs are kept.
+    fn load_art(&mut self, ctx: &egui::Context, id: &str, image: &str) {
+        if image.is_empty() || self.art.contains_key(id) { return; }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let tx = self.tx.clone();
+            let key = id.to_owned();
+            if cover_loader::art(ctx, id, image, move |art| { let _ = tx.send(Message::Art(key, art)); }) {
+                if self.art.len() >= 24 {
+                    let current = self.snapshot.current.as_ref().map(|t| t.id.clone());
+                    let shown = self.art_key.clone();
+                    self.art.retain(|k, _| *k == shown || Some(k) == current.as_ref());
                 }
+                self.art.insert(id.to_owned(), None);
             }
-        });
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
     }
     fn cover(track: &Track, size: Vec2) -> egui::Image<'static> {
         let mut url = track.image.clone();
@@ -1079,6 +1103,8 @@ impl eframe::App for Nigtube {
                 cover_loader::release_unused(ctx, std::time::Duration::from_secs(40));
             }
         }
+        // Minimized, only the state above is kept up to date; there is nothing to draw.
+        if minimized(ctx) && !self.needs_native_views() { return; }
         if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
         if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
             self.search_focus=true;
@@ -1246,6 +1272,7 @@ pub(crate) fn downloadable(track: &Track) -> bool {
     #[cfg(feature = "desktop")] { native::valid_id(&track.id) }
     #[cfg(not(feature = "desktop"))] { let _ = track; false }
 }
+fn minimized(ctx: &egui::Context) -> bool { ctx.input(|i| i.viewport().minimized == Some(true)) }
 fn fmt(seconds: f64) -> String {
     format!(
         "{}:{:02}",
