@@ -6,6 +6,10 @@ pub struct Track {
     pub artist: String,
     pub image: String,
 }
+impl Track {
+    /// An album, playlist or artist to open, rather than a song to play.
+    pub fn is_collection(&self) -> bool { self.id.starts_with("browse:") }
+}
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct HomeShelf {
     pub title: String,
@@ -21,6 +25,13 @@ pub struct Job {
     pub progress: f32,
     pub file: String,
     pub error: String,
+    /// The saved file is no longer where it was put; the song streams instead.
+    #[serde(default)]
+    pub missing: bool,
+}
+impl Job {
+    /// Saved, with its file in place.
+    pub fn playable(&self) -> bool { self.status == "completed" && !self.missing }
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -37,6 +48,8 @@ pub struct Snapshot {
     pub preparing: bool,
     pub pending: Option<Track>,
     pub ended: u64,
+    /// Counts songs that could not be played.
+    pub failed: u64,
     pub finished: bool,
     pub audio: crate::audio::Status,
 }

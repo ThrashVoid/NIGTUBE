@@ -47,6 +47,10 @@ impl Nigtube {
                         buttons::menu_separator(ui);
                         if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(); ui.close(); }
                     });
+                    if self.lyrics.as_ref().is_some_and(|l| l.unsure) && !self.lyrics_loading {
+                        ui.label(text("Lyrics matched by title only", Type::Caption)).on_hover_text("No lyrics site lists this song with its artist. These words are from a song with the same name and length, so they may not be this one's.");
+                        ui.add_space(space::S);
+                    }
                     if self.follow && ui.input(|i| i.time) < self.lyrics_manual_until && buttons::pill(ui, None, "Resume follow", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
                         self.lyrics_manual_until = 0.;
                     }
@@ -73,12 +77,14 @@ impl Nigtube {
         let bottom = screen.bottom() - FLOAT_GAP;
         let area = Rect::from_min_max(Pos2::new(top.left() + 24., top.bottom() + 28.), Pos2::new(top.right() - 24., bottom - 24.));
         let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else { return; };
+        // On a short window the cover is small, with the song beside it, so Up next still fits.
+        let short = !fullscreen && area.height() < 660.;
         let left_w = if fullscreen { (area.width() * 0.30).clamp(300., 500.) } else { (area.width() * 0.36).clamp(280., 440.) };
         let gap = if fullscreen { (area.width() * 0.05).clamp(40., 96.) } else { 40. };
         let left = Rect::from_min_size(area.min, Vec2::new(left_w, area.height()));
         // Artwork: in full screen it and the song sit centred in the column; otherwise at the
         // top, with Up next below them.
-        let side = if fullscreen { left_w.min(area.height() * 0.56) } else { left_w.min((area.height() * 0.42).max(160.)) };
+        let side = if fullscreen { left_w.min(area.height() * 0.56) } else if short { (left_w * 0.38).min(132.) } else { left_w.min((area.height() * 0.42).max(160.)) };
         let block = side + space::XL + 200.;
         let lead = if fullscreen { ((area.height() - block) * 0.5).max(0.) } else { 0. };
         let cover = Rect::from_min_size(Pos2::new(left.left(), left.top() + lead), Vec2::splat(side));
@@ -87,9 +93,13 @@ impl Nigtube {
             ui.painter().rect_filled(cover, radius::XL, color::SKELETON);
             self.featured_art(ui, &track, side, radius::XL);
         });
-        let info = Rect::from_min_max(Pos2::new(left.left(), cover.bottom() + space::XL), Pos2::new(left.right(), area.bottom()));
+        if short {
+            let beside = Rect::from_min_max(Pos2::new(cover.right() + space::L, cover.top()), Pos2::new(left.right(), cover.bottom()));
+            Self::region(ctx, "full-song-title", beside, egui::Margin::ZERO, |ui| { self.song_heading(ui, &track, Type::Title, Type::Body); });
+        }
+        let info = Rect::from_min_max(Pos2::new(left.left(), cover.bottom() + if short { space::L } else { space::XL }), Pos2::new(left.right(), area.bottom()));
         Self::region(ctx, "full-song-info", info, egui::Margin::ZERO, |ui| {
-            self.full_info(ui, &track, info.height(), !fullscreen);
+            self.full_info(ui, &track, info.height(), !fullscreen, !short);
         });
         // Lyrics: from under the top bar to the window's foot; lines fade out at its edges.
         let words = Rect::from_min_max(Pos2::new(left.right() + gap, top.bottom() + FLOAT_GAP + 8.), Pos2::new(area.right(), bottom));
@@ -101,7 +111,8 @@ impl Nigtube {
         }
     }
 
-    fn full_info(&mut self, ui: &mut egui::Ui, track: &Track, height: f32, queue: bool) {
+    /// The state line, title and artist.
+    fn song_heading(&self, ui: &mut egui::Ui, track: &Track, title_type: Type, artist_type: Type) {
         let current = self.snapshot.current.is_some();
         let width = ui.available_width();
         let state = if self.snapshot.preparing && !self.snapshot.playing { "Connecting to audio" } else if current { "Now playing" } else { "Ready to play" };
@@ -115,12 +126,21 @@ impl Nigtube {
         });
         ui.add_space(space::S);
         let (title, _) = lyrics::clean(track);
-        let mut job = egui::text::LayoutJob::simple(title, font(if queue { Type::Display } else { theme::hero_for(width, 360.) }), color::TEXT, width);
+        let title_font = if title_type == Type::Hero { theme::hero_for(width, 360.) } else { title_type };
+        let mut job = egui::text::LayoutJob::simple(title, font(title_font), color::TEXT, width);
         job.wrap.max_rows = 2;
         ui.add(egui::Label::new(job).selectable(false));
         ui.add_space(space::S);
-        ui.add(egui::Label::new(text(presentation::artist(track), Type::Title).color(color::TEXT_2).family(egui::FontFamily::Proportional)).truncate().selectable(false));
-        ui.add_space(space::XL);
+        ui.add(egui::Label::new(text(presentation::artist(track), artist_type).color(color::TEXT_2).family(egui::FontFamily::Proportional)).truncate().selectable(false));
+    }
+
+    fn full_info(&mut self, ui: &mut egui::Ui, track: &Track, height: f32, queue: bool, heading: bool) {
+        let current = self.snapshot.current.is_some();
+        let width = ui.available_width();
+        if heading {
+            self.song_heading(ui, track, if queue { Type::Display } else { Type::Hero }, Type::Title);
+            ui.add_space(space::XL);
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT_L + 2.);
@@ -177,6 +197,6 @@ impl Nigtube {
             self.full_card = Some(shown.response.rect);
         }
         if open_queue { self.queue_open = true; }
-        if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
+        if let Some(i) = play { self.play_queued(i); }
     }
 }

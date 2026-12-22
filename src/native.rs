@@ -102,7 +102,7 @@ fn downloads_dir() -> PathBuf {
 pub fn set_download_folder(folder: Option<PathBuf>) {
     let file = data_dir().join("download-folder.txt");
     match &folder {
-        Some(path) => { let _ = fs::write(&file, path.to_string_lossy().as_bytes()); }
+        Some(path) => { let _ = crate::store::write(&file, path.to_string_lossy().as_bytes()); }
         None => { let _ = fs::remove_file(&file); }
     }
     app().data.lock().unwrap().folder = downloads_dir().to_string_lossy().into();
@@ -303,10 +303,25 @@ pub fn disconnect() -> Result<()> {
     app().data.lock().unwrap().connected = false;
     Ok(())
 }
-pub fn search(query: String, playlist: bool) -> Result<Vec<Track>> {
-    if crate::music::has_browser_session() {
-        return crate::music::search(&query, playlist);
+pub fn search(query: String) -> Result<Vec<Track>> {
+    if crate::music::has_browser_session() { return crate::music::search(&query); }
+    data_api(query, false)
+}
+/// The account's playlists, as collections to open.
+pub fn playlists() -> Result<Vec<Track>> {
+    if crate::music::has_browser_session() { return crate::music::playlists(); }
+    let mut tracks = data_api(String::new(), true)?;
+    for t in &mut tracks { t.id = format!("browse:VL{}", t.id); }
+    Ok(tracks)
+}
+/// The songs of an album, playlist or artist, by its YouTube Music browse id.
+pub fn collection(id: &str) -> Result<Vec<Track>> {
+    match id.strip_prefix("VL") {
+        Some(list) if !crate::music::has_browser_session() => playlist(list.to_owned()),
+        _ => crate::music::browse(id),
     }
+}
+fn data_api(query: String, playlist: bool) -> Result<Vec<Track>> {
     let route = if playlist { "playlists" } else { "search" };
     let mut url =
         reqwest::Url::parse(&format!("https://www.googleapis.com/youtube/v3/{route}")).unwrap();
@@ -360,10 +375,7 @@ pub fn search(query: String, playlist: bool) -> Result<Vec<Track>> {
         })
         .collect())
 }
-pub fn playlist(id: String) -> Result<Vec<Track>> {
-    if crate::music::has_browser_session() {
-        return crate::music::browse(&format!("VL{id}"));
-    }
+fn playlist(id: String) -> Result<Vec<Track>> {
     let response = http()?
         .get("https://www.googleapis.com/youtube/v3/playlistItems")
         .query(&[
@@ -456,7 +468,7 @@ pub fn init() {
                     status: "completed".into(),
                     progress: 100.,
                     file: p.to_string_lossy().into(),
-                    error: String::new(),
+                    ..Default::default()
                 });
             }
         }
@@ -499,6 +511,7 @@ pub fn init() {
         }
     });
     std::thread::spawn(move || audio_worker(state, arx));
+    std::thread::spawn(check_files);
 }
 pub fn snapshot() -> Snapshot {
     app().data.lock().unwrap().clone()
@@ -510,14 +523,11 @@ pub fn preferences() -> Value {
         .unwrap_or(Value::Null)
 }
 pub fn save_preferences(value: Value) {
-    let _ = fs::write(data_dir().join("appearance.json"), value.to_string());
+    let _ = crate::store::write(&data_dir().join("appearance.json"), value.to_string().as_bytes());
 }
 fn save_jobs(state: &State) {
     if let Ok(data) = state.data.lock() {
-        let _ = fs::write(
-            data_dir().join("downloads.json"),
-            serde_json::to_vec(&data.jobs).unwrap_or_default(),
-        );
+        if let Ok(jobs) = serde_json::to_vec(&data.jobs) { let _ = crate::store::write(&data_dir().join("downloads.json"), &jobs); }
     }
 }
 pub(crate) fn valid_id(id: &str) -> bool {
@@ -644,7 +654,7 @@ pub fn retry(key: String) -> Result<()> {
     let state=app();
     if state.active_key.lock().unwrap().as_ref()==Some(&key){return Err("Cancellation is finishing. Retry shortly.".into());}
     {let mut data=state.data.lock().unwrap();let job=data.jobs.iter_mut().find(|j|j.key==key).ok_or("Download not found")?;
-     if !["failed","cancelled"].contains(&job.status.as_str()){return Err("This download is already active or completed".into());}
+     if !["failed","cancelled"].contains(&job.status.as_str())&&!job.missing{return Err("This download is already active or completed".into());}
      job.status="queued".into();job.progress=0.;job.error.clear();}
     save_jobs(state);state.downloads.send(key).map_err(|e|e.to_string())
 }
@@ -728,8 +738,10 @@ fn process_download(state: Arc<State>, key: String) {
             fetched = save_stream(&stream, &part, &|p| set_job(&state, &key, |j| if j.status == "downloading" { j.progress = p.min(99.); }), &cancelled);
         }
         fetched?;
+        // Copied beside the target first, so the folder never holds half a song under its name.
         let target = downloads_dir().join(download_name(&job.track));
-        fs::copy(&part, &target).map_err(|e| e.to_string())?;
+        let partial = target.with_extension("m4a.part");
+        fs::copy(&part, &partial).and_then(|_| crate::store::replace(&partial, &target)).map_err(|e| { let _ = fs::remove_file(&partial); e.to_string() })?;
         Ok(target)
     })();
     let _ = fs::remove_dir_all(&temp);
@@ -741,6 +753,7 @@ fn process_download(state: Arc<State>, key: String) {
                     Ok(file) => {
                         j.file = file.to_string_lossy().into();
                         j.progress = 100.;
+                        j.missing = false;
                         j.status = "completed".into()
                     }
                     Err(e) => {
@@ -830,17 +843,9 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
             return;
         }
         let result = (|| -> Result<Media> {
-            let local = file.or_else(||state.last_local.lock().unwrap().as_ref().filter(|(id,_)|id==&track.id).map(|(_,p)|p.to_string_lossy().into())).or_else(||state.data.lock().unwrap().jobs.iter().find(|j|j.track.id==track.id&&j.status=="completed").map(|j|j.file.clone()));
-            if let Some(file) = local {
-                let p = PathBuf::from(file);
-                if p.exists() {
-                    return Ok(Media::File(p));
-                }
-                return Err("The local file was moved or deleted".into());
-            }
-            if !valid_id(&track.id) {
-                return Err("Invalid track".into());
-            }
+            if let Some(file) = file.map(PathBuf::from).filter(|p| p.is_file()).or_else(|| local_file(&state, &track.id)) { return Ok(Media::File(file)); }
+            // Without its file, a download plays online; a song that was only ever a file can't.
+            if !valid_id(&track.id) { return Err("The local file was moved or deleted".into()); }
             let dir = data_dir().join("playback").join(&track.id);
             if let Some(file) = fs::read_dir(&dir).ok().into_iter().flatten()
                 .flatten()
@@ -876,10 +881,31 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
                 d.preparing = false;
                 d.pending = None;
                 d.error = error;
+                d.failed = d.failed.wrapping_add(1);
             }
         }
     });
 }
+/// The song's saved file, if it was downloaded and the file is still there. A file that is gone
+/// is marked, so its row says so and nothing waits for it again.
+fn local_file(state: &State, id: &str) -> Option<PathBuf> {
+    let last = state.last_local.lock().unwrap().as_ref().filter(|(i, _)| i == id).map(|(_, p)| p.clone());
+    if let Some(path) = last.filter(|p| p.is_file()) { return Some(path); }
+    let mut d = state.data.lock().unwrap();
+    d.jobs.iter_mut().filter(|j| j.track.id == id && j.status == "completed").find_map(|j| {
+        let path = PathBuf::from(&j.file);
+        j.missing = !path.is_file();
+        (!j.missing).then_some(path)
+    })
+}
+/// Notes which saved files are still in place. Reads the disk, so call it off the UI thread.
+pub fn check_files() {
+    let state = app();
+    let files: Vec<_> = state.data.lock().unwrap().jobs.iter().filter(|j| j.status == "completed").map(|j| (j.key.clone(), j.file.clone())).collect();
+    let found: std::collections::HashMap<_, _> = files.into_iter().map(|(key, file)| (key, Path::new(&file).is_file())).collect();
+    for j in &mut state.data.lock().unwrap().jobs { if let Some(there) = found.get(&j.key) { j.missing = !there; } }
+}
+pub fn clear_error() { app().data.lock().unwrap().error.clear(); }
 struct WarmGuard { state:Arc<State>, id:String }
 impl Drop for WarmGuard {fn drop(&mut self){self.state.warming.lock().unwrap().remove(&self.id);self.state.warm_ready.notify_all();}}
 fn still_wanted(state:&State,id:&str,epoch:u64)->bool{
@@ -895,7 +921,7 @@ pub fn hint(id: &str) {
     if !valid_id(id) || std::env::args().any(|a| a == "--render-preview") { return; }
     let state = app().clone();
     if state.ready.lock().unwrap().contains_key(id) || state.streams.lock().unwrap().contains_key(id) { return; }
-    if state.data.lock().unwrap().jobs.iter().any(|j| j.track.id == id && j.status == "completed") { return; }
+    if state.data.lock().unwrap().jobs.iter().any(|j| j.track.id == id && j.playable()) { return; }
     if RUNNING.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 { RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); return; }
     let id = id.to_string();
     std::thread::spawn(move || {
@@ -917,12 +943,12 @@ pub fn warm(tracks: Vec<Track>) {
         let state=state.clone();
         std::thread::spawn(move||{for track in extra{
             if !still_wanted(&state,&track.id,epoch){break;}
-            let local=state.data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
+            let local=state.data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
             if !local{let _=get_stream(&state,&track.id,None);}
         }});
     }
     for track in tracks.into_iter().take(2){
-        let local=state.data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
+        let local=state.data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
         if local||state.ready.lock().unwrap().contains_key(&track.id){continue;}
         if !state.warming.lock().unwrap().insert(track.id.clone()){continue;}
         let state=state.clone();
@@ -1139,7 +1165,7 @@ pub fn embedded_event(v:Value){
         if let Some(track)=track {crate::embedded::remember_native(&track.id);play_route(track,None,false);}
         return;
     }
-    if let Some(error)=v["error"].as_u64(){d.error=match error{101|150=>"This song’s owner has disabled embedded playback. Choose another recording or play a local copy.".into(),100=>"This recording is unavailable. Choose another result.".into(),_=>format!("Online player error {error}. Try another recording.")};d.preparing=false;d.playing=false;d.pending=None;return;}
+    if let Some(error)=v["error"].as_u64(){d.error=match error{101|150=>"This song’s owner has disabled embedded playback. Choose another recording or play a local copy.".into(),100=>"This recording is unavailable. Choose another result.".into(),_=>format!("Online player error {error}. Try another recording.")};d.preparing=false;d.playing=false;d.pending=None;d.failed=d.failed.wrapping_add(1);return;}
     if v["blocked"].as_bool()==Some(true){d.error="Click Play inside the video to start playback.".into();d.preparing=false;d.playing=false;return;}
     let state=v["state"].as_i64().unwrap_or(-1);
     if state==0&&!d.finished&&!d.preparing{d.ended=d.ended.wrapping_add(1);d.finished=true;}
@@ -1553,9 +1579,11 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                         }
                         Err(e) => {
                             wanted = false;
-                            state.data.lock().unwrap().audio.error = format!("Playback: {e}");
                             let mut d = state.data.lock().unwrap();
+                            d.error = format!("Playback: {e}");
                             d.preparing = false;
+                            d.pending = None;
+                            d.failed = d.failed.wrapping_add(1);
                             if matches!(file, Some(Media::Stream(_))) { state.streams.lock().unwrap().remove(&track.id); }
                         }
                     }
@@ -1720,9 +1748,9 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             .map(|t| t.elapsed() > Duration::from_millis(400))
             .unwrap_or(false)
         {
-            let _ = fs::write(
-                data_dir().join("audio.json"),
-                serde_json::to_vec(&config).unwrap_or_default(),
+            let _ = crate::store::write(
+                &data_dir().join("audio.json"),
+                &serde_json::to_vec(&config).unwrap_or_default(),
             );
             dirty = None;
         }
@@ -2026,10 +2054,7 @@ pub fn history() -> Vec<Recent> {
         .unwrap_or_default()
 }
 pub fn save_history(history: &[Recent]) {
-    let _ = fs::write(
-        data_dir().join("recent.json"),
-        serde_json::to_vec(history).unwrap_or_default(),
-    );
+    if let Ok(history) = serde_json::to_vec(history) { let _ = crate::store::write(&data_dir().join("recent.json"), &history); }
 }
 #[cfg(test)]
 mod session_cookie_tests {

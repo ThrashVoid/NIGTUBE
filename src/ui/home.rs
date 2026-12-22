@@ -65,11 +65,9 @@ impl Nigtube {
             ShelfEvent::Page(page) => { self.shelf_offsets.insert(index, page); }
             ShelfEvent::ShowAll => {
                 let shelf = &self.home[index];
-                self.tracks = shelf.tracks.clone();
-                self.collection_title = shelf.title.clone();
-                self.page = "collection".into();
-                self.focus = None;
-                self.playlists = false;
+                let mut view = crate::nav::View { title: shelf.title.clone(), ..crate::nav::View::page("collection") };
+                view.set_tracks(shelf.tracks.clone());
+                self.nav.open(view);
             }
             ShelfEvent::Card(action, i) => {
                 let track = self.home[index].tracks[i].clone();

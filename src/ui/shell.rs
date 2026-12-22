@@ -65,6 +65,16 @@ const SIDE_ROW: f32 = 40.;
 const SIDE_PLAYER_OPEN: f32 = 200.;
 const SIDE_PLAYER_FOLDED: f32 = 108.;
 
+/// The gap above the destinations and the height of each, for `room` below the brand row with
+/// a player `player` tall at the foot: full size when they fit, closer together on a short
+/// window (a small laptop, or Windows scaling at 125–150%).
+fn side_rows(room: f32, player: f32) -> (f32, f32) {
+    let rows = SIDEBAR_ITEMS.len() as f32;
+    let spare = room - player - space::M;
+    if spare >= space::XL + rows * (SIDE_ROW + 2.) { return (space::XL, SIDE_ROW); }
+    (space::S, ((spare - space::S) / rows - 2.).clamp(28., SIDE_ROW))
+}
+
 /// The open player is laid out on a grid of five equal columns, so its controls line up and
 /// mirror each other: the cover and the expand button take the outer columns of the song row,
 /// shuffle and repeat (and lyrics and queue below them) the outer columns of the controls.
@@ -112,20 +122,8 @@ impl Nigtube {
         Self::region(ctx, "toolbar", rect, super::margins::TOOLBAR, |ui| {
             ui.spacing_mut().item_spacing.x = space::XS;
             ui.horizontal_centered(|ui| {
-                if ui.add_enabled_ui(!self.nav_back.is_empty(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() {
-                    if let Some(page) = self.nav_back.pop() {
-                        self.nav_forward.push(self.page.clone());
-                        self.page = page.clone();
-                        self.observed_page = page;
-                    }
-                }
-                if ui.add_enabled_ui(!self.nav_forward.is_empty(), |ui| icons::button(ui, Icon::Forward, "Forward")).inner.clicked() {
-                    if let Some(page) = self.nav_forward.pop() {
-                        self.nav_back.push(self.page.clone());
-                        self.page = page.clone();
-                        self.observed_page = page;
-                    }
-                }
+                if ui.add_enabled_ui(self.nav.can_back(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() { self.go_back(); }
+                if ui.add_enabled_ui(self.nav.can_forward(), |ui| icons::button(ui, Icon::Forward, "Forward")).inner.clicked() { self.go_forward(); }
                 ui.add_space(space::M);
                 // The right cluster is two icon buttons and the account button; search takes the remaining width up to a comfortable measure.
                 let right_cluster = 3. * size::HIT + 2. * space::XS + space::L + 2. * theme::FOCUS_GAP;
@@ -159,7 +157,7 @@ impl Nigtube {
                 if input.has_focus() { ctx.request_repaint_after(std::time::Duration::from_millis(50)); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
-                    if icons::toggle(ui, Icon::Appearance, "Settings", self.page == "settings").clicked() { self.go_to(ctx, "settings"); }
+                    if icons::toggle(ui, Icon::Appearance, "Settings", self.nav.view.page == "settings").clicked() { self.go_to(ctx, "settings"); }
                     #[cfg(feature = "desktop")]
                     if let crate::update::State::Available(release) = crate::update::state() {
                         if buttons::pill(ui, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(0., size::HIT)).on_hover_text(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
@@ -168,7 +166,7 @@ impl Nigtube {
                 });
             });
         });
-        if submit { self.search(false); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
+        if submit { self.search(); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
         if let Some(bounds) = search_bounds { self.suggestions_popup(ctx, bounds); }
         #[cfg(feature = "desktop")]
         if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.snapshot.connected && self.preview_path.is_none()) {
@@ -215,19 +213,20 @@ impl Nigtube {
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, fold_label));
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(fold_label).clicked() { self.sidebar_open = true; }
             }
-            ui.add_space(space::XL);
-            for (id, label) in SIDEBAR_ITEMS {
-                self.side_item(ui, id, label, width, labels, fade);
-            }
             let player_h = if !labels { SIDE_PLAYER_FOLDED } else if self.player_idle() { 52. } else { SIDE_PLAYER_OPEN };
+            let (gap, row) = side_rows(ui.available_height(), player_h);
+            ui.add_space(gap);
+            for (id, label) in SIDEBAR_ITEMS {
+                self.side_item(ui, id, label, Vec2::new(width, row), labels, fade);
+            }
             ui.add_space((ui.available_height() - player_h).max(space::M));
             self.side_player(ctx, ui, width, labels);
         });
     }
 
-    fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, width: f32, labels: bool, fade: f32) {
-        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && self.page == id };
-        let (r, response) = ui.allocate_exact_size(Vec2::new(width, SIDE_ROW), egui::Sense::click());
+    fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, size: Vec2, labels: bool, fade: f32) {
+        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && self.nav.view.page == id };
+        let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
         // 16 = the pane's 28 px corner less its 12 px inset, so the rows nest in the pane.
         buttons::glass_surface(ui, r, &response, selected, 16.);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
@@ -466,17 +465,12 @@ impl Nigtube {
         if id == "audio" { self.open_audio(); return; }
         if id == "lyrics" { self.open_lyrics(ctx); return; }
         if self.full_player { self.close_full_player(ctx); }
-        self.page = id.into();
-        if id == "home" {
-            self.playlists = false;
-            if self.home.is_empty() { self.refresh_home(); }
-        }
-        if id == "search" {
-            self.search_focus = true;
-            self.tracks.clear();
-            self.playlists = false;
-        }
-        if id == "library" { self.search(true); }
+        if id == "library" { self.open_library(); return; }
+        self.show_page(id);
+        if id == "home" && self.home.is_empty() { self.refresh_home(); }
+        if id == "search" { self.search_focus = true; }
+        #[cfg(feature = "desktop")]
+        if id == "downloads" && self.preview_path.is_none() { std::thread::spawn(native::check_files); }
     }
 
     /// The right rail: current song (and the embedded player area), then the queue and history.
@@ -542,7 +536,7 @@ impl Nigtube {
                     if compact_row(ui, track, row, false, ("rail-next", index)).clicked() { play = Some(index); }
                 }
                 room = room.saturating_sub(upcoming.min(next_rows) + 1);
-                if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
+                if let Some(i) = play { self.play_queued(i); }
             }
             let recent = || self.recent.iter().map(|r| &r.track).filter(|t| Some(&t.id) != current_id.as_ref());
             if room > 1 && has_recent {
@@ -652,7 +646,7 @@ mod tests {
     use super::*;
     #[test]
     fn shell_regions_do_not_overlap_with_the_sidebar_open_or_folded() {
-        for (w, h, rail) in [(1040., 700., false), (1160., 760., true), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
+        for (w, h, rail) in [(900., 520., false), (1040., 700., false), (1160., 760., true), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
             for open in [0., 0.5, 1.] {
                 let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail, open);
                 assert!(s.sidebar.left() >= FLOAT_GAP && s.sidebar.bottom() <= h - FLOAT_GAP + 0.1, "sidebar floats inside the window");
@@ -679,6 +673,11 @@ mod tests {
         assert!(48. + space::S + size::PLAY + 4. + 2. <= SIDE_PLAYER_FOLDED);
         // Each of the open player's five columns holds its largest control (play) with room to spare.
         assert!((SIDEBAR_OPEN - 24.) / SIDE_COLUMNS as f32 >= size::PLAY + space::XS);
+        // The shortest window allowed (520 pt) closes the rows up instead of overflowing.
+        let room = 520. - 2. * FLOAT_GAP - 24. - size::HIT;
+        let (gap, row) = side_rows(room, SIDE_PLAYER_OPEN);
+        assert!(row >= 28. && gap + SIDEBAR_ITEMS.len() as f32 * (row + 2.) + SIDE_PLAYER_OPEN <= room + 0.1, "{row} pt rows overflow the shortest window");
+        assert_eq!(side_rows(660., SIDE_PLAYER_OPEN), (space::XL, SIDE_ROW));
         // Folded, each destination is still a comfortable target.
         assert!(SIDEBAR_FOLDED - 24. >= size::HIT_L);
     }

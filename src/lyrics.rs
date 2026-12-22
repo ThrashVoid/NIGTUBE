@@ -15,6 +15,9 @@ pub struct Lyrics {
     /// Where the words came from ("LRCLIB" or "YouTube Music").
     #[serde(default)]
     pub source: String,
+    /// Matched by the song's name and length alone, so they may be another song's words.
+    #[serde(default)]
+    pub unsure: bool,
 }
 pub fn parse_lrc(input: &str) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -161,6 +164,7 @@ fn decode(value: &serde_json::Value) -> Lyrics {
         title: value["trackName"].as_str().unwrap_or("").into(),
         artist: value["artistName"].as_str().unwrap_or("").into(),
         source: "LRCLIB".into(),
+        unsure: false,
     }
 }
 
@@ -268,16 +272,14 @@ pub fn upload_parts(title: &str) -> (Vec<String>, Vec<String>) {
 
 /// A record with exactly this title, preferring one whose artist is named anywhere in the
 /// upload's title, then timed lyrics, then the nearest length.
-fn by_title<'a>(records: &'a [serde_json::Value], title: &str, upload: &str, duration: f64) -> Option<&'a serde_json::Value> {
+fn by_title<'a>(records: impl IntoIterator<Item = &'a serde_json::Value>, title: &str, upload: &str, duration: f64) -> Option<&'a serde_json::Value> {
     let wanted = normalize(title);
-    let upload = normalize(upload);
-    records.iter()
+    records.into_iter()
         .filter(|v| !wanted.is_empty() && normalize(v["trackName"].as_str().unwrap_or("")) == wanted)
         .filter(|v| !v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty() || !v["plainLyrics"].as_str().unwrap_or("").trim().is_empty())
         .min_by(|a, b| {
             let score = |v: &serde_json::Value| {
-                let artist = normalize(v["artistName"].as_str().unwrap_or(""));
-                let named = !artist.is_empty() && upload.contains(&artist);
+                let named = names(v, upload);
                 let unsynced = v["syncedLyrics"].as_str().unwrap_or("").trim().is_empty();
                 let length = v["duration"].as_f64().unwrap_or(0.);
                 let gap = if duration > 0. && length > 0. { (length - duration).abs().min(60.) } else { 0. };
@@ -285,6 +287,32 @@ fn by_title<'a>(records: &'a [serde_json::Value], title: &str, upload: &str, dur
             };
             score(a).total_cmp(&score(b))
         })
+}
+
+/// Whether an upload's title names the record's artist, or the album or film it is from
+/// (film songs are uploaded with the film's name and its actors, not the singer).
+fn names(record: &serde_json::Value, upload: &str) -> bool {
+    let upload = format!(" {} ", spaced(upload));
+    let within = |words: &str| { let words = spaced(words); words.len() > 2 && upload.contains(&format!(" {words} ")) };
+    let artist = record["artistName"].as_str().unwrap_or("");
+    let album = record["albumName"].as_str().unwrap_or("");
+    // "Aashiqui 2 (Original Motion Picture Soundtrack)" is "Aashiqui 2"; a single's album is
+    // only the song's title again.
+    let album = album.split(['(', '[']).next().unwrap_or("").split(" - ").next().unwrap_or("").trim();
+    within(artist) || (normalize(album) != normalize(record["trackName"].as_str().unwrap_or("")) && within(album))
+}
+/// Lower case words, single spaces between them.
+fn spaced(s: &str) -> String {
+    s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether a record found by its title alone can be shown: `Some(true)` when the upload names
+/// its artist or film, `Some(false)` (shown with a note) when only its length agrees, to within three
+/// seconds, and `None` otherwise: many songs share a name.
+fn trusted(record: &serde_json::Value, upload: &str, duration: f64) -> Option<bool> {
+    if names(record, upload) { return Some(true); }
+    let length = record["duration"].as_f64().unwrap_or(0.);
+    (duration > 0. && length > 0. && (length - duration).abs() <= 3.).then_some(false)
 }
 
 /// The same song in another cut (radio edit, extended mix, film version): same title and
@@ -419,8 +447,7 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         }
         if found_named.is_none() {
             if let Some(best) = by_title(&records, candidate, &track.title, duration) {
-                let artist = normalize(best["artistName"].as_str().unwrap_or(""));
-                if !artist.is_empty() && normalize(&track.title).contains(&artist) { found_named = Some(best.clone()); }
+                if names(best, &track.title) { found_named = Some(best.clone()); }
             }
         }
         seen.extend(records);
@@ -433,8 +460,9 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
     if plain.is_none() {
         let name = upload_titles.first().cloned().unwrap_or(short.clone());
         for candidate in std::iter::once(name.clone()).chain(upload_titles.iter().skip(1).cloned()).take(3) {
-            if let Some(best) = by_title(&seen, &candidate, &track.title, duration) {
-                if let Some(l) = take!(decode(best)) { return Ok(l); }
+            if let Some((best, unsure)) = by_title(seen.iter().filter(|v| trusted(v, &track.title, duration).is_some()), &candidate, &track.title, duration).and_then(|v| Some((v, !trusted(v, &track.title, duration)?))) {
+                let found = Lyrics { unsure, ..decode(best) };
+                if let Some(l) = take!(found) { return Ok(l); }
             }
         }
     }
@@ -456,6 +484,19 @@ mod tests {
         assert_eq!(lines[1].time, 3.2);
         assert_eq!(active_index(&lines, 0.), None);
         assert_eq!(active_index(&lines, 3.3), Some(1));
+    }
+    #[test]
+    fn a_shared_title_alone_is_not_enough() {
+        let hello = serde_json::json!({"trackName":"Hello","artistName":"Adele","duration":295.0});
+        assert_eq!(trusted(&hello, "Hello | Adele | Live", 100.), Some(true));
+        assert_eq!(trusted(&hello, "Hello", 296.), Some(false));
+        assert_eq!(trusted(&hello, "Hello", 240.), None);
+        assert_eq!(trusted(&hello, "Hello", 0.), None);
+        let film = serde_json::json!({"trackName":"Tum Hi Ho","artistName":"Arijit Singh","albumName":"Aashiqui 2 (Original Motion Picture Soundtrack)","duration":262.0});
+        assert_eq!(trusted(&film, "Tum Hi Ho Aashiqui 2 Full Song With Lyrics", 0.), Some(true));
+        assert_eq!(trusted(&film, "Tum Hi Ho cover", 0.), None);
+        let single = serde_json::json!({"trackName":"Stay","artistName":"Someone","albumName":"Stay - Single","duration":100.0});
+        assert_eq!(trusted(&single, "Stay (Official Video)", 200.), None, "a single's album says nothing");
     }
     #[test]
     fn strips_video_decoration() {

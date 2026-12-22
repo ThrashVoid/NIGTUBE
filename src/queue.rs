@@ -4,13 +4,36 @@ use serde::{Deserialize, Serialize};
 pub enum Repeat { #[default] Off, All, One }
 impl Repeat { pub fn next(self)->Self { match self {Self::Off=>Self::All,Self::All=>Self::One,Self::One=>Self::Off} } pub fn label(self)->&'static str {match self{Self::Off=>"Repeat off",Self::All=>"Repeat queue",Self::One=>"Repeat song"}} }
 #[derive(Clone, Default, Serialize, Deserialize)]
-pub struct Queue { pub tracks: Vec<Track>, pub cursor: Option<usize>, pub shuffle: bool, pub repeat: Repeat, history: Vec<usize>, bag: Vec<usize>, #[serde(default)] play_next: bool, #[serde(default)] shuffle_started: bool }
+pub struct Queue { pub tracks: Vec<Track>, pub cursor: Option<usize>, pub shuffle: bool, pub repeat: Repeat, history: Vec<usize>, bag: Vec<usize>, #[serde(default)] play_next: bool, #[serde(default)] shuffle_started: bool,
+ /// Identifies the list this queue came from, so picking another song from the same list
+ /// moves within the queue (keeping songs added to it) instead of starting it again.
+ #[serde(default)] source: u64 }
+fn fingerprint(tracks: &[Track]) -> u64 {
+ use std::hash::{Hash, Hasher};
+ let mut h = std::collections::hash_map::DefaultHasher::new();
+ for t in tracks { t.id.hash(&mut h); }
+ h.finish()
+}
 impl Queue {
+ pub fn current(&self) -> Option<&Track> { self.cursor.and_then(|i| self.tracks.get(i)) }
+ /// Points the queue at `selected`, picked from `list`. The list becomes the queue, unless the
+ /// queue already came from it. A song from outside the list (Recently played) is found in the
+ /// queue, or becomes a queue of its own. Returns whether the queue was kept.
+ pub fn play_from(&mut self, list: Vec<Track>, selected: &Track) -> bool {
+  let listed = list.iter().any(|t| t.id == selected.id);
+  let source = fingerprint(&list);
+  if !listed || source == self.source {
+   if let Some(i) = self.tracks.iter().position(|t| t.id == selected.id) { self.select(i); return true; }
+  }
+  self.seed(if listed { list } else { vec![selected.clone()] }, selected);
+  self.source = if listed { source } else { 0 };
+  false
+ }
  pub fn seed(&mut self, tracks: Vec<Track>, selected: &Track) {
   let mut ids=std::collections::HashSet::new();
   self.tracks=tracks.into_iter().filter(|t|!t.id.starts_with("browse:")&&ids.insert(t.id.clone())).collect();
   if !self.tracks.iter().any(|t|t.id==selected.id){self.tracks.push(selected.clone());}
-  self.play_next=false;self.shuffle_started=false;self.cursor=self.tracks.iter().position(|t|t.id==selected.id);self.history.clear();self.bag.clear();
+  self.source=0;self.play_next=false;self.shuffle_started=false;self.cursor=self.tracks.iter().position(|t|t.id==selected.id);self.history.clear();self.bag.clear();
  }
  pub fn select(&mut self,index:usize)->Option<Track> { if index>=self.tracks.len(){return None;} if let Some(old)=self.cursor{if old!=index{self.history.push(old);}}self.cursor=Some(index);self.bag.retain(|i|*i!=index);Some(self.tracks[index].clone()) }
  pub fn advance(&mut self, backwards:bool, automatic:bool)->Option<Track>{
@@ -41,6 +64,22 @@ impl Queue {
 #[cfg(test)] mod tests{
  use super::*;fn t(n:usize)->Track{Track{id:n.to_string(),..Default::default()}}fn q()->Queue{let mut q=Queue::default();q.seed((0..4).map(t).collect(),&t(0));q}
  #[test]fn ordered_auto_end_and_repeat(){let mut q=q();for i in 1..4{assert_eq!(q.advance(false,true).unwrap().id,i.to_string());}assert!(q.advance(false,true).is_none());q.repeat=Repeat::All;assert_eq!(q.advance(false,true).unwrap().id,"0");q.repeat=Repeat::One;assert_eq!(q.advance(false,true).unwrap().id,"0");assert_eq!(q.advance(false,false).unwrap().id,"1");}
+ #[test]fn picking_from_another_list_replaces_the_queue(){
+  let mut q=Queue::default();
+  assert!(!q.play_from((0..4).map(t).collect(),&t(2)));
+  // Same list: the queue stays, with songs added to it.
+  q.add(t(9),false);
+  assert!(q.play_from((0..4).map(t).collect(),&t(1)));
+  assert_eq!((q.cursor,q.tracks.len()),(Some(1),5));
+  // The song is in the old queue too, but it was picked from another playlist.
+  assert!(!q.play_from(vec![t(7),t(1),t(8)],&t(1)));
+  assert_eq!(q.tracks.iter().map(|t|t.id.as_str()).collect::<Vec<_>>(),["7","1","8"]);
+  assert_eq!(q.advance(false,true).unwrap().id,"8");
+  // A song from elsewhere (Recently played): found in the queue, or on its own.
+  assert!(q.play_from(vec![t(3)],&t(7)));
+  assert!(!q.play_from(vec![t(3)],&t(5)));
+  assert_eq!(q.tracks.len(),1);
+ }
  #[test]fn reorder_tracks_current_and_preserves_order(){let mut q=q();q.reorder(0,3);assert_eq!(q.cursor,Some(3));assert_eq!(q.tracks[3].id,"0");q.reorder(1,0);assert_eq!(q.cursor,Some(3));q.remove(0);assert_eq!(q.cursor,Some(2));}
  #[test]fn preloading_cannot_restart_an_exhausted_shuffle(){let mut q=q();q.shuffle=true;let mut ids=std::collections::HashSet::from(["0".to_string()]);loop{q.upcoming();let Some(t)=q.advance(false,true)else{break;};assert!(ids.insert(t.id));}assert_eq!(ids.len(),4);}
  #[test]fn warmed_shuffle_track_is_the_one_that_plays(){let mut q=q();q.shuffle=true;let next=q.upcoming()[0].id.clone();assert_eq!(q.advance(false,false).unwrap().id,next);}

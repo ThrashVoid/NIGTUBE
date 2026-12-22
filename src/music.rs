@@ -725,17 +725,12 @@ pub fn suggestions(query:&str)->Result<Vec<String>,String>{
  #[test]#[ignore="uses the connected music account"]fn live_suggestions(){let result=suggestions("shape of").expect("suggestion request");assert!(!result.is_empty());println!("Loaded {} music suggestions",result.len());}
 }
 #[cfg(feature = "desktop")]
-pub fn search(query: &str, playlist: bool) -> Result<Vec<Track>, String> {
-    let response = if playlist {
-        request("FEmusic_liked_playlists")?
-    } else {
-        request_with(
-            "search",
-            json!({"query":query,"params":"EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"}),
-            None,
-        )?
-    };
-    Ok(parse_tracks(&response))
+pub fn search(query: &str) -> Result<Vec<Track>, String> {
+    request_with("search", json!({"query":query,"params":"EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"}), None).map(|v| parse_tracks(&v))
+}
+#[cfg(feature = "desktop")]
+pub fn playlists() -> Result<Vec<Track>, String> {
+    request("FEmusic_liked_playlists").map(|v| parse_tracks(&v))
 }
 #[cfg(feature="desktop")]
 fn profile_with(browser:Option<&session::Browser>)->Result<String,String>{

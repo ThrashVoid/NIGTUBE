@@ -123,7 +123,7 @@ impl Nigtube {
                 }
             });
         });
-        if let Some(value) = chosen { self.query = value; self.search(false); ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("music-search"))); }
+        if let Some(value) = chosen { self.query = value; self.search(); ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("music-search"))); }
         if ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_hover_pos().is_some_and(|p| !bounds.contains(p) && !popup.response.rect.contains(p)) { self.suggestions.open = false; }
     }
 
@@ -131,7 +131,8 @@ impl Nigtube {
         if self.notice.is_empty() { return; }
         if self.notice_since.elapsed().as_secs_f32() > 4. { self.notice.clear(); return; }
         let width = (ctx.content_rect().width() - 48.).min(420.);
-        let queue = self.notice.contains("queue") || self.notice.contains("play next");
+        let queue = self.notice_action == Some(crate::NoticeAction::Queue);
+        let has_action = self.notice_action.is_some();
         let mut action = false;
         let mut dismiss = false;
         let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::bottom_zone() + space::M)]).show(ctx, |ui| {
@@ -143,16 +144,16 @@ impl Nigtube {
                     ui.painter().circle_filled(r.center(), 14., theme::accent(ui.ctx()).gamma_multiply(0.2));
                     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(15.)), if queue { Icon::Queue } else { Icon::Check }, theme::accent(ui.ctx()));
                     let label = if queue { "View queue" } else { "View downloads" };
-                    let button_w = buttons::pill_width(ui, false, label, size::HIT);
+                    let button_w = if has_action { buttons::pill_width(ui, false, label, size::HIT) } else { 0. };
                     ui.add_sized([(width - 22. - 28. - button_w - size::HIT - 3. * space::M).max(60.), 30.], egui::Label::new(text(&self.notice, Type::BodyStrong)).truncate().halign(Align::Min));
-                    action = buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
+                    action = has_action && buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
                     dismiss = icons::button(ui, Icon::Close, "Dismiss notification").clicked();
                 });
             });
         });
         if toast.response.contains_pointer() { self.notice_since = std::time::Instant::now(); }
         if action {
-            if queue { self.queue_open = true; } else { self.close_full_player(ctx); self.page = "downloads".into(); }
+            if queue { self.queue_open = true; } else { self.go_to(ctx, "downloads"); }
             self.notice.clear();
         }
         if dismiss { self.notice.clear(); }
@@ -272,7 +273,7 @@ impl Nigtube {
             if let Some(to) = drop_at { if let Some(from) = self.queue_drag.take() { self.queue.reorder(from, to); } }
             if ctx.input(|i| i.pointer.any_released()) { self.queue_drag = None; }
             if let Some(i) = remove { self.queue.remove(i); }
-            if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
+            if let Some(i) = play { self.play_queued(i); }
             if drop_at.is_some() || remove.is_some() {
                 #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
             }
@@ -302,7 +303,9 @@ impl Nigtube {
         let mut changed = false;
         let modal = egui::Modal::new(egui::Id::new("audio-effects")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(580.);
-            dialog_title(ui, "Audio & effects", "Output device and playback effects for local and native playback", &mut open);
+            dialog_title(ui, "Audio & effects", "Output device and playback effects", &mut open);
+            // Scrolls when the window is too short for all of it.
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
             section(ui, "Output");
             let status = self.snapshot.audio.clone();
             let mut selected = status.selected.clone();
@@ -388,7 +391,8 @@ impl Nigtube {
                 });
             });
             ui.add_space(space::M);
-            ui.add(egui::Label::new(text("Local files use NIGTUBE’s native effects and selected output. Streaming uses your browser player and its Windows sound output.", Type::Caption)).wrap());
+            ui.add(egui::Label::new(text("These apply to streamed songs and downloads. A song that only plays in the online player uses the Windows sound output instead.", Type::Caption)).wrap());
+            });
         });
         if modal.should_close() { open = false; }
         self.audio_settings = open;
@@ -409,6 +413,7 @@ impl Nigtube {
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(500.);
             dialog_title(ui, "Connect YouTube Music", "Sign in once; NIGTUBE remembers you", &mut open);
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
             let in_app = cfg!(all(windows, feature = "desktop"));
             let google = crate::google_sign_in_available() && !in_app;
             ui.add(egui::Label::new(text("Sign in with your Google account on Google's own page, inside NIGTUBE. Your password goes only to Google; NIGTUBE keeps the resulting YouTube Music session in Windows Credential Manager.", Type::Body)).wrap());
@@ -449,6 +454,7 @@ impl Nigtube {
             ui.add_space(space::L);
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 if buttons::pill(ui, None, "Done", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.music_consent = false; }
+            });
             });
         });
         if !open || modal.should_close() { self.music_consent = false; }

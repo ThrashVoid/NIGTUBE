@@ -127,9 +127,10 @@ impl Nigtube {
         let scale = (body.height() / 640.).clamp(1., 1.6);
         let column_w = (body.width() - 64.).min(900. * scale);
         let column = Rect::from_min_max(Pos2::new(body.center().x - column_w * 0.5, body.top()), Pos2::new(body.center().x + column_w * 0.5, body.bottom() - 36.));
-        let big = if column_w > 600. { 30. } else { 24. } * scale;
-        let small = 18. * scale;
-        let max_bubble = column_w * 0.74;
+        let big = if column_w > 600. { 30. } else if column_w < 340. { 21. } else { 24. } * scale;
+        let small = if column_w < 340. { 16. } else { 18. } * scale;
+        // Nearly the whole width in a narrow window, so lines stay lines.
+        let max_bubble = column_w * egui::remap_clamp(column_w, 300.0..=600.0, 0.92..=0.74);
 
         // Messages so far: every sung, non-empty line up to the one being sung.
         let last = active.unwrap_or(0);

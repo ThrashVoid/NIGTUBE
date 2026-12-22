@@ -12,10 +12,12 @@ use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
 impl Nigtube {
     pub(crate) fn search_page(&mut self, ui: &mut egui::Ui) {
-        let caption = if !self.tracks.is_empty() && !self.query.trim().is_empty() { Some(format!("{} results for “{}”", self.tracks.len(), self.query.trim())) } else { None };
-        page_header(ui, "Search", caption.as_deref(), self.busy);
-        if self.tracks.is_empty() {
-            if self.busy {
+        // The words searched for, not what is being typed for the next search.
+        let words = self.nav.view.query.clone();
+        let caption = if !self.nav.view.tracks.is_empty() && !words.is_empty() { Some(format!("{} results for “{words}”", self.nav.view.tracks.len())) } else { None };
+        page_header(ui, "Search", caption.as_deref(), self.nav.view.loading);
+        if self.nav.view.tracks.is_empty() {
+            if self.nav.view.loading {
                 list_skeleton(ui, self.live, 6);
             } else {
                 ui.add_space(space::XXXL);
@@ -23,14 +25,25 @@ impl Nigtube {
             }
             return;
         }
-        let chosen = self.song_table(ui, &self.tracks);
-        self.apply_row_action(chosen);
+        self.view_tracks(ui);
+    }
+
+    /// The view's songs as a list, then its albums, playlists and artists as cards.
+    fn view_tracks(&mut self, ui: &mut egui::Ui) {
+        let view = &self.nav.view;
+        let songs = if view.songs().is_empty() { None } else { self.song_table(ui, view.songs()) };
+        let mut chosen = songs.map(|(action, i)| (action, view.songs()[i].clone()));
+        if !view.collections().is_empty() {
+            if !view.songs().is_empty() { ui.add_space(space::SECTION); super::home::shelf_title(ui, "Albums and playlists"); ui.add_space(space::M); }
+            if let Some((action, i)) = self.cards(ui, view.collections()) { chosen = Some((action, view.collections()[i].clone())); }
+        }
+        if let Some((action, track)) = chosen { self.row_action(action, track); }
     }
 
     pub(crate) fn playlists_page(&mut self, ui: &mut egui::Ui) {
-        page_header(ui, "Playlists", Some("From your YouTube account"), self.busy);
-        if self.tracks.is_empty() {
-            if self.busy {
+        page_header(ui, "Playlists", Some("From your YouTube account"), self.nav.view.loading);
+        if self.nav.view.tracks.is_empty() {
+            if self.nav.view.loading {
                 super::home::skeleton_shelves(ui, self.live, 1);
             } else {
                 ui.add_space(space::XXXL);
@@ -38,20 +51,7 @@ impl Nigtube {
             }
             return;
         }
-        if self.playlists {
-            let chosen = self.cards(ui, &self.tracks);
-            self.apply_card_action(chosen);
-        } else {
-            let chosen = self.song_table(ui, &self.tracks);
-            self.apply_row_action(chosen);
-        }
-    }
-
-    /// Applies a song-table action for `self.tracks[index]` after the list has been drawn.
-    pub(crate) fn apply_row_action(&mut self, chosen: Option<(CardAction, usize)>) {
-        let Some((action, index)) = chosen else { return };
-        let Some(track) = self.tracks.get(index).cloned() else { return };
-        self.row_action(action, track);
+        self.view_tracks(ui);
     }
 
     pub(crate) fn row_action(&mut self, action: CardAction, track: Track) {
@@ -60,16 +60,6 @@ impl Nigtube {
             CardAction::PlayNext => self.queue_add(track, true),
             CardAction::AddToQueue => self.queue_add(track, false),
             CardAction::Download => self.download(track),
-        }
-    }
-
-    /// Applies a card-grid action for `self.tracks[index]` (opening a playlist card browses it).
-    fn apply_card_action(&mut self, chosen: Option<(CardAction, usize)>) {
-        let Some((action, index)) = chosen else { return };
-        let Some(track) = self.tracks.get(index).cloned() else { return };
-        match action {
-            CardAction::Open => self.play(track, None),
-            other => self.row_action(other, track),
         }
     }
 
@@ -83,7 +73,7 @@ impl Nigtube {
             if ui.is_rect_visible(row) {
                 for (i, track) in chunk.iter().enumerate() {
                     let r = Rect::from_min_size(Pos2::new(row.left() + i as f32 * (card + space::GUTTER), row.top()), Vec2::new(card, card + CARD_TEXT));
-                    if let Some(action) = self.track_card(ui, r, track, !self.playlists) { chosen = Some((action, row_index * columns + i)); }
+                    if let Some(action) = self.track_card(ui, r, track, !track.is_collection()) { chosen = Some((action, row_index * columns + i)); }
                 }
             }
             ui.add_space(space::XL);
@@ -93,17 +83,17 @@ impl Nigtube {
 
     /// Collection ("Show all" and opened albums/playlists): artwork header, then the song list.
     pub(crate) fn collection_page(&mut self, ui: &mut egui::Ui) {
-        let side = (ui.available_width() * 0.22).clamp(140., 200.);
+        let side = (ui.available_width() * 0.22).clamp(156., 200.);
         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side), egui::Sense::hover());
         let art = Rect::from_min_size(head.min, Vec2::splat(side));
         theme::art_shadow(ui.painter(), art, radius::L, 16.);
         ui.painter().rect_filled(art, radius::L, color::SKELETON);
-        if let Some(track) = &self.focus {
+        if let Some(track) = &self.nav.view.focus {
             Self::cover(track, art.size()).corner_radius(radius::L).paint_at(ui, art);
         } else {
             // A 2x2 mosaic of the first covers.
             let half = side * 0.5;
-            for (i, t) in self.tracks.iter().take(4).enumerate() {
+            for (i, t) in self.nav.view.tracks.iter().take(4).enumerate() {
                 let r = Rect::from_min_size(art.min + Vec2::new((i % 2) as f32 * half, (i / 2) as f32 * half), Vec2::splat(half));
                 let cr = match i { 0 => egui::CornerRadius { nw: 12, ..Default::default() }, 1 => egui::CornerRadius { ne: 12, ..Default::default() }, 2 => egui::CornerRadius { sw: 12, ..Default::default() }, _ => egui::CornerRadius { se: 12, ..Default::default() } };
                 Self::cover(t, r.size()).corner_radius(cr).paint_at(ui, r);
@@ -112,41 +102,37 @@ impl Nigtube {
         ui.painter().rect_stroke(art, radius::L, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
         let info = Rect::from_min_max(Pos2::new(art.right() + space::XL, head.top()), head.max);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("collection-head").max_rect(info).layout(Layout::bottom_up(Align::Min)));
-        let playable = |t: &&Track| !t.id.starts_with("browse:");
-        let count = self.tracks.iter().filter(playable).count();
+        let count = self.nav.view.songs().len();
+        let others = self.nav.view.collections().len();
         // Index among playable songs to start from (Play: the first; Shuffle: a random one).
         let mut start = None;
-        child.horizontal(|ui| {
+        if count > 0 { child.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
-            if ui.add_enabled_ui(count > 0, |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
+            if buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L + 2.)).clicked() {
                 start = Some((0, false));
             }
             if ui.add_enabled_ui(count > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
                 start = Some(((ui.input(|i| i.time) * 1000.) as usize % count.max(1), true));
             }
         });
-        child.add_space(space::L);
-        child.label(text(if self.busy && self.tracks.is_empty() { "Loading…".to_string() } else if count == 1 { "1 song".to_string() } else { format!("{count} songs") }, Type::Label));
+        child.add_space(space::L); }
+        child.label(text(if self.nav.view.loading && self.nav.view.tracks.is_empty() { "Loading…".to_string() } else { collection_count(count, others) }, Type::Label));
         child.add_space(space::XS);
-        let title = if self.collection_title.is_empty() { "Collection" } else { self.collection_title.as_str() };
+        let title = if self.nav.view.title.is_empty() { "Collection" } else { self.nav.view.title.as_str() };
         let mut job = egui::text::LayoutJob::simple(title.to_owned(), font(theme::hero_for(info.width(), 520.)), color::TEXT, info.width());
         job.wrap.max_rows = 2;
         child.add(egui::Label::new(job).selectable(false));
         child.add_space(space::XS);
         child.label(text("Collection", Type::Overline));
         ui.add_space(space::XXL);
-        if self.tracks.is_empty() {
-            if self.busy { list_skeleton(ui, self.live, 6); } else { ui.label(text("Nothing to show here yet.", Type::Label)); }
-        } else if self.playlists {
-            let chosen = self.cards(ui, &self.tracks);
-            self.apply_card_action(chosen);
+        if self.nav.view.tracks.is_empty() {
+            if self.nav.view.loading { list_skeleton(ui, self.live, 6); } else { ui.label(text("Nothing to show here yet.", Type::Label)); }
         } else {
-            let chosen = self.song_table(ui, &self.tracks);
-            self.apply_row_action(chosen);
+            self.view_tracks(ui);
         }
         if let Some((nth, shuffle)) = start {
             if shuffle && !self.queue.shuffle { self.queue.toggle_shuffle(); }
-            if let Some(track) = self.tracks.iter().filter(playable).nth(nth).cloned() { self.play_selection(track); }
+            if let Some(track) = self.nav.view.songs().get(nth).cloned() { self.play_selection(track); }
         }
     }
 
@@ -285,8 +271,8 @@ impl Nigtube {
             let p = ui.painter();
             theme::paint_line(p, Pos2::new(x, cover.top() + 2.), egui::Align2::LEFT_TOP, &lyrics::clean(&job.track).0, font(Type::BodyStrong), color::TEXT, max_w);
             theme::paint_line(p, Pos2::new(x, cover.top() + 22.), egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, max_w);
-            let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Finishing…".into(), "completed" => "Saved · M4A".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
-            let status_color = if failed { color::DANGER } else if job.status == "completed" { color::SUCCESS } else { color::TEXT_3 };
+            let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Finishing…".into(), "completed" if job.missing => "File moved or deleted · plays online".into(), "completed" => "Saved · M4A".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
+            let status_color = if failed { color::DANGER } else if job.playable() { color::SUCCESS } else { color::TEXT_3 };
             let sy = cover.top() + 42.;
             if active {
                 let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new(max_w.min(260.), 4.));
@@ -304,7 +290,9 @@ impl Nigtube {
             actions.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT);
             if job.status == "completed" {
-                if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
+                if job.missing {
+                    if crate::downloadable(&job.track) && buttons::pill(&mut actions, Some(Icon::Download), "Again", Kind::Ghost, h).on_hover_text("Download this song again").clicked() { chosen = Some((JobAction::Retry, index)); }
+                } else if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
                 if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Play, index)); }
             } else if failed {
                 if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Retry, index)); }
@@ -315,7 +303,7 @@ impl Nigtube {
         let Some((action, index)) = chosen else { return };
         let Some(job) = self.snapshot.jobs.get(index) else { return };
         match action {
-            JobAction::Play => { let (track, file) = (job.track.clone(), job.file.clone()); self.play(track, Some(file)); }
+            JobAction::Play => { let track = job.track.clone(); self.play_selection(track); }
             JobAction::Reveal => {
                 #[cfg(feature = "desktop")] native::reveal(job.file.clone());
             }
@@ -329,21 +317,7 @@ impl Nigtube {
         }
     }
 
-    /// In-library lyrics page (the dock's lyrics button opens the immersive view; this remains for navigation history).
-    pub(crate) fn lyrics_view(&mut self, ui: &mut egui::Ui) {
-        page_header(ui, "Lyrics", Some("Lyrics from LRCLIB, or YouTube Music when you are signed in"), self.lyrics_loading);
-        ui.horizontal(|ui| {
-            if buttons::pill(ui, Some(Icon::Refresh), "Refresh lyrics", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.fetch_lyrics(); }
-            ui.add_space(space::S);
-            buttons::switch(ui, &mut self.follow, "Follow playback");
-            ui.add_space(space::S);
-            let mut offset = self.lyrics_offset as f32;
-            if buttons::value_slider(ui, "Timing offset", &mut offset, -90.0..=90.0, " s", 360.) { self.lyrics_offset = (offset as f64 * 10.).round() / 10.; }
-        });
-        ui.add_space(space::XL);
-        self.lyrics_content(ui, false);
-    }
-
+    /// Lyrics that aren't drawn as moving lines: states, untimed words and instrumentals.
     pub(crate) fn lyrics_content(&mut self, ui: &mut egui::Ui, immersive: bool) {
         if self.snapshot.current.is_none() {
             super::shell::empty_note(ui, Icon::Lyrics, "Nothing playing", "Play a song to see its lyrics.");
@@ -396,6 +370,16 @@ impl Nigtube {
         } else {
             ui.label(text("Lyrics are unavailable for this recording.", Type::Label));
         }
+    }
+}
+
+/// "12 songs", "3 albums and playlists", or both.
+fn collection_count(songs: usize, others: usize) -> String {
+    let s = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    match (songs, others) {
+        (_, 0) => s(songs, "song", "songs"),
+        (0, _) => s(others, "album or playlist", "albums and playlists"),
+        _ => format!("{} · {}", s(songs, "song", "songs"), s(others, "album or playlist", "albums and playlists")),
     }
 }
 
