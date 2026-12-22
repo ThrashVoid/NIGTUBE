@@ -73,6 +73,9 @@ impl Nigtube {
         });
         note(ui, "Songs are saved as M4A (AAC audio), which NIGTUBE and most music players open. Songs already saved stay where they are.");
 
+        section(ui, "Keyboard shortcuts");
+        super::keys::list(ui);
+
         #[cfg(feature = "desktop")]
         self.updates_section(ui);
 

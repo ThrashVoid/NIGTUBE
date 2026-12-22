@@ -64,6 +64,10 @@ pub const SIDEBAR_ITEMS: [(&str, &str); 7] = [("home", "Home"), ("search", "Sear
 const SIDE_ROW: f32 = 40.;
 const SIDE_PLAYER_OPEN: f32 = 200.;
 const SIDE_PLAYER_FOLDED: f32 = 108.;
+/// The song row (with its gap) of the open and the folded player, left out where the song is
+/// already on show in the rail or in Now Playing.
+const SONG_OPEN: f32 = 52. + space::XS + 2.;
+const SONG_FOLDED: f32 = 48. + space::S + 2.;
 
 /// The gap above the destinations and the height of each, for `room` below the brand row with
 /// a player `player` tall at the foot: full size when they fit, closer together on a short
@@ -125,8 +129,8 @@ impl Nigtube {
                 if ui.add_enabled_ui(self.nav.can_back(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() { self.go_back(); }
                 if ui.add_enabled_ui(self.nav.can_forward(), |ui| icons::button(ui, Icon::Forward, "Forward")).inner.clicked() { self.go_forward(); }
                 ui.add_space(space::M);
-                // The right cluster is two icon buttons and the account button; search takes the remaining width up to a comfortable measure.
-                let right_cluster = 3. * size::HIT + 2. * space::XS + space::L + 2. * theme::FOCUS_GAP;
+                // The right cluster is an icon button and the account button; search takes the remaining width up to a comfortable measure.
+                let right_cluster = 2. * size::HIT + space::XS + space::L + 2. * theme::FOCUS_GAP;
                 let search_width = (ui.available_width() - right_cluster).clamp(160., 560.);
                 let (field, field_response) = ui.allocate_exact_size(Vec2::new(search_width, size::HIT_L), egui::Sense::click());
                 let focused = ctx.memory(|m| m.has_focus(search_id));
@@ -157,7 +161,6 @@ impl Nigtube {
                 if let Some(wait) = self.suggestions.due(std::time::Instant::now()) { ctx.request_repaint_after(wait); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
-                    if icons::toggle(ui, Icon::Appearance, "Settings", self.nav.view.page == "settings").clicked() { self.go_to(ctx, "settings"); }
                     #[cfg(feature = "desktop")]
                     if let crate::update::State::Available(release) = crate::update::state() {
                         if buttons::pill(ui, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(0., size::HIT)).on_hover_text(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
@@ -183,7 +186,9 @@ impl Nigtube {
     /// The floating sidebar: brand, destinations, the Glass switch, and the player at its foot.
     /// Folded, it is an icon strip in the same order, each icon named in a tooltip and to
     /// screen readers. `open` eases from 0 (folded) to 1 (open); labels appear past 0.6.
-    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect, open: f32) {
+    /// `song` is false while the rail or Now Playing already shows the song.
+    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect, open: f32, song: bool) {
+        let song = song || self.player_idle();
         let labels = open > 0.6;
         let fade = ((open - 0.6) / 0.4).clamp(0., 1.);
         Self::region(ctx, "sidebar", rect, egui::Margin::same(12), |ui| {
@@ -213,13 +218,14 @@ impl Nigtube {
                 response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, fold_label));
                 if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(fold_label).clicked() { self.sidebar_open = true; }
             }
-            let player_h = if !labels { SIDE_PLAYER_FOLDED } else if self.player_idle() { 52. } else { SIDE_PLAYER_OPEN };
+            let player_h = if !labels { SIDE_PLAYER_FOLDED - if song { 0. } else { SONG_FOLDED } } else if self.player_idle() { 52. } else { SIDE_PLAYER_OPEN - if song { 0. } else { SONG_OPEN } };
             let (gap, row) = side_rows(ui.available_height(), player_h);
             ui.add_space(gap);
             for (id, label) in SIDEBAR_ITEMS {
                 self.side_item(ui, id, label, Vec2::new(width, row), labels, fade);
             }
             ui.add_space((ui.available_height() - player_h).max(space::M));
+            if song { self.side_song(ctx, ui, width, labels); }
             self.side_player(ctx, ui, width, labels);
         });
     }
@@ -252,16 +258,12 @@ impl Nigtube {
         if response.clicked() { self.go_to(ui.ctx(), id); }
     }
 
-    /// The player at the sidebar's foot, in full screen as well as in the library. Open: song,
-    /// seek bar, transport, then lyrics, volume and queue, all on a grid of five equal columns
-    /// (see `side_columns`) so each row is centred and mirrors itself. Folded: the cover (opens
-    /// or leaves the full-screen player) and play / pause.
-    fn side_player(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
+    /// The song above the sidebar's player: its cover and title, which open Now Playing. Folded,
+    /// only the cover.
+    fn side_song(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
         let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone());
         let has_track = self.snapshot.current.is_some();
-        let has_queue = has_track || !self.queue.tracks.is_empty();
-        let full = self.full_player;
-        let (expand_icon, expand_label) = if full { (Icon::Collapse, "Back to library (Esc)") } else { (Icon::Expand, "Open Now Playing") };
+        let (expand_icon, expand_label) = (Icon::Expand, "Open Now Playing (Ctrl+L)");
         let cover_side = 48.;
         let (row, _) = ui.allocate_exact_size(Vec2::new(width, if labels { 52. } else { cover_side }), egui::Sense::hover());
         let cols = side_columns(row);
@@ -279,16 +281,13 @@ impl Nigtube {
                 icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), expand_icon, Color32::WHITE.gamma_multiply(hover));
             }
             buttons::focus_ring(ui, &response, cover, radius::M);
-            if response.clicked() { if full { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
+            if response.clicked() { self.open_full_player(ctx); }
         } else {
             ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
             icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
         }
         if !labels {
             ui.add_space(space::S);
-            let (p_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
-            let mut centre = centred(ui, "side-play", p_row.center(), size::PLAY + 4.);
-            if transport(&mut centre, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
             return;
         }
         // Song: the cover in the first column, the expand (or back) button in the last, and the
@@ -301,15 +300,27 @@ impl Nigtube {
         };
         theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
         theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
-        if track.is_some() || full {
+        if track.is_some() {
             let mut end = centred(ui, "side-expand", cols[4].center(), size::HIT);
-            if end.add_enabled_ui(full || track.is_some(), |ui| icons::button(ui, expand_icon, expand_label)).inner.clicked() {
-                if full { self.close_full_player(ctx); } else { self.open_full_player(ctx); }
-            }
+            if icons::button(&mut end, expand_icon, expand_label).clicked() { self.open_full_player(ctx); }
+        }
+        ui.add_space(space::XS);
+    }
+
+    /// The player at the sidebar's foot, in full screen as well as in the library. Open: seek
+    /// bar, transport, then more, volume and queue, all on a grid of five equal columns (see
+    /// `side_columns`) so each row is centred and mirrors itself. Folded: play / pause.
+    fn side_player(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
+        if !labels {
+            let (p_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
+            let mut centre = centred(ui, "side-play", p_row.center(), size::PLAY + 4.);
+            if transport(&mut centre, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+            return;
         }
         if self.player_idle() { return; }
+        let has_track = self.snapshot.current.is_some();
+        let has_queue = has_track || !self.queue.tracks.is_empty();
         // Seek bar between the outer columns, with the times centred under shuffle and repeat.
-        ui.add_space(space::XS);
         let (seek_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
         let seek_cols = side_columns(seek_row);
         let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
@@ -338,8 +349,12 @@ impl Nigtube {
         volume_ui.spacing_mut().item_spacing.x = space::XS;
         let mut percent = crate::audio::volume_percent(self.snapshot.volume);
         let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
-        let (vr, _) = volume_ui.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::hover());
-        icons::paint(volume_ui.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, color::TEXT_2);
+        let (vr, mute) = volume_ui.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::click());
+        icons::paint(volume_ui.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, if mute.hovered() { color::TEXT } else { color::TEXT_2 });
+        buttons::focus_ring(&volume_ui, &mute, vr, radius::S);
+        let mute_label = if percent < 0.5 { "Unmute (Ctrl+0)" } else { "Mute (Ctrl+0)" };
+        mute.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, mute_label));
+        if mute.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(mute_label).clicked() { self.toggle_mute(); }
         let number_w = 34.;
         let slider_w = (middle.width() - 20. - number_w - 2. * space::XS).max(40.);
         let mut volume = percent as f32;
@@ -364,9 +379,7 @@ impl Nigtube {
         }).inner;
         let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
         if number_changed || slider_changed {
-            let volume = crate::audio::volume_from_percent(percent.round());
-            self.snapshot.volume = volume;
-            #[cfg(feature = "desktop")] native::volume(volume);
+            self.set_volume_percent(percent as f32);
         }
     }
 
@@ -421,8 +434,7 @@ impl Nigtube {
     fn transport_controls(&mut self, ui: &mut egui::Ui, cols: [Rect; SIDE_COLUMNS], has_queue: bool) {
         let mut shuffle = centred(ui, "side-shuffle", cols[0].center(), size::HIT);
         if shuffle.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
-            self.queue.toggle_shuffle();
-            #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+            self.toggle_shuffle();
         }
         let mut previous = centred(ui, "side-previous", cols[1].center(), size::HIT_L);
         if transport(&mut previous, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
@@ -432,8 +444,7 @@ impl Nigtube {
         if transport(&mut next, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
         let mut repeat = centred(ui, "side-repeat", cols[4].center(), size::HIT);
         if repeat.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
-            self.queue.repeat = self.queue.repeat.next();
-            #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+            self.next_repeat();
         }
     }
 
@@ -513,14 +524,14 @@ impl Nigtube {
             let current = self.snapshot.current.clone();
             let (head, _) = ui.allocate_exact_size(Vec2::new(width, size::TOOLBAR), egui::Sense::hover());
             ui.painter().text(head.left_center(), egui::Align2::LEFT_CENTER, if current.is_some() || self.featured().is_none() { "Now playing" } else { "Ready to play" }, font(Type::Subhead), color::TEXT);
-            // The sidebar player already opens full screen, lyrics and the queue, so the rail
-            // keeps only what is about this song.
             let mut head_ui = ui.new_child(egui::UiBuilder::new().max_rect(head).layout(Layout::right_to_left(Align::Center)));
-            if let Some(track) = current.clone().or_else(|| self.featured()) {
+            let shown = current.clone().or_else(|| self.snapshot.pending.clone()).or_else(|| self.featured());
+            if let Some(track) = shown.clone() {
+                if icons::button(&mut head_ui, Icon::Expand, "Open Now Playing (Ctrl+L)").clicked() { self.open_full_player(ctx); }
                 self.song_buttons(&mut head_ui, &track);
             }
             ui.add_space(space::XS);
-            let Some(track) = current.clone().or_else(|| self.featured()) else {
+            let Some(track) = shown else {
                 ui.add_space(space::XXL);
                 empty_note(ui, Icon::Music, "Nothing playing", "Pick a song from Home or search to start listening.");
                 return;
@@ -542,7 +553,7 @@ impl Nigtube {
                 ui.add_space(space::XS);
                 ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); ui.label(text("Preparing audio…", Type::Caption)); });
             }
-            if current.is_none() {
+            if current.is_none() && !self.snapshot.preparing {
                 ui.add_space(space::M);
                 if buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.play_selection(track.clone()); }
             }
@@ -717,6 +728,7 @@ mod tests {
         // The open player's rows: song, seek, transport and volume, with their gaps.
         assert!(52. + space::XS + size::HIT + size::PLAY + 4. + space::XS + size::HIT + 4. * 2. <= SIDE_PLAYER_OPEN);
         assert!(48. + space::S + size::PLAY + 4. + 2. <= SIDE_PLAYER_FOLDED);
+        assert!(SONG_OPEN < SIDE_PLAYER_OPEN && SONG_FOLDED + size::PLAY + 4. <= SIDE_PLAYER_FOLDED);
         // Each of the open player's five columns holds its largest control (play) with room to spare.
         assert!((SIDEBAR_OPEN - 24.) / SIDE_COLUMNS as f32 >= size::PLAY + space::XS);
         // The shortest window allowed (520 pt) closes the rows up instead of overflowing.

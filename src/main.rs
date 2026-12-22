@@ -144,6 +144,8 @@ pub(crate) struct PlaylistPicker {
 }
 struct Nigtube {
     sleep: Option<Sleep>,
+    /// The volume, in percent, to go back to after muting.
+    unmuted: f32,
     /// The window as it was before it became the mini player.
     mini: Option<ui::mini::Before>,
     /// What was last written of the queue and of the place in the song, and when.
@@ -343,6 +345,7 @@ impl Nigtube {
         let restored = queue::Queue::default();
         Self {
             sleep: None,
+            unmuted: 50.,
             mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
             saved_queue: restored.fingerprint(),
             saved_place: Default::default(),
@@ -1414,7 +1417,7 @@ impl eframe::App for Nigtube {
             if fullscreen && !self.full_player { self.full_player = true; }
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::M)) { self.toggle_mini(ctx); }
+        self.shortcuts(ctx);
         let screen = ctx.content_rect();
         self.online_bounds=None;
         theme::set_accent(ctx, self.accent);
@@ -1438,7 +1441,7 @@ impl eframe::App for Nigtube {
         } else {
             self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.top, theme::radius::XXL), (layout.main, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
             // The sidebar comes first, so Tab moves through it before the toolbar and content.
-            self.sidebar(ctx, layout.sidebar, open);
+            self.sidebar(ctx, layout.sidebar, open, layout.rail.width() <= 1.);
             self.toolbar(ctx, layout.toolbar);
             self.main_panel(ctx, layout.main);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
@@ -1456,10 +1459,6 @@ impl eframe::App for Nigtube {
         self.sign_in_frame(ctx, frame);
         #[cfg(not(all(windows,feature="desktop")))]
         { let _ = frame; self.signin_request = None; }
-        if self.intro_finished && ctx.input(|i| i.key_pressed(egui::Key::Space)) && !ctx.wants_keyboard_input() {
-            #[cfg(feature = "desktop")]
-            native::toggle();
-        }
         if !self.intro_finished {
             let start = *self.intro_started.get_or_insert_with(std::time::Instant::now);
             // Previews can freeze the reveal at a moment: --preview-intro <seconds>.

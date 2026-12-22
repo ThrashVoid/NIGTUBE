@@ -16,7 +16,7 @@ impl Nigtube {
         *PREVIEW.get_or_init(|| std::env::args().any(|a| a == "--preview-fullscreen")) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
     }
 
-    /// The top bar of Now Playing: back to the library, the lyrics settings, audio, and the
+    /// The top bar of Now Playing: back to the library, the lyrics settings and the
     /// full-screen switch (full screen is only ever entered from here, F11 or Settings).
     fn full_toolbar(&mut self, ctx: &egui::Context, top: Rect) {
         let fullscreen = Self::os_fullscreen(ctx);
@@ -32,7 +32,6 @@ impl Nigtube {
                     if buttons::pill(ui, Some(icon), if fullscreen { "Exit full screen" } else { "Full screen" }, Kind::Secondary, Vec2::new(0., size::HIT)).on_hover_text(label).clicked() {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
                     }
-                    if icons::button(ui, Icon::Audio, "Audio output & effects").clicked() { self.open_audio(); }
                     let more = icons::button(ui, Icon::More, "Lyrics settings");
                     egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| {
                         ui.set_min_width(280.);
@@ -72,7 +71,7 @@ impl Nigtube {
         let card = if fullscreen { self.full_card = None; (Rect::NOTHING, 0.) } else { self.full_card.take().map(|r| (r, radius::XL)).unwrap_or((Rect::NOTHING, 0.)) };
         self.background(ctx, screen, &[(layout.sidebar, radius::XXL), (top, radius::XXL), card]);
         // The sidebar comes first, so Tab moves through it before the toolbar and the song.
-        self.sidebar(ctx, layout.sidebar, open);
+        self.sidebar(ctx, layout.sidebar, open, false);
         self.full_toolbar(ctx, top);
         let bottom = screen.bottom() - FLOAT_GAP;
         let area = Rect::from_min_max(Pos2::new(top.left() + 24., top.bottom() + 28.), Pos2::new(top.right() - 24., bottom - 24.));

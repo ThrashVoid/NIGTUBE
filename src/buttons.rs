@@ -317,6 +317,13 @@ pub fn bar_slider_from(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: 
             }
         }
     }
+    // Reached with Tab, the left and right arrows move it a fortieth at a time.
+    if enabled && response.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(response_id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let steps = ui.input(|i| i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32);
+        let next = (*value + steps * span / 40.).clamp(lo, hi);
+        if steps != 0. && next != *value { *value = next; response.mark_changed(); }
+    }
     let active = enabled && (response.hovered() || response.dragged() || response.has_focus());
     let hover = ui.ctx().animate_bool_with_time(response_id.with("bar-hover"), active, ui.style().animation_time);
     let t = ((*value - lo) / span).clamp(0., 1.);
