@@ -1,5 +1,6 @@
 //! Read-only YouTube Music browse integration. This is an unofficial endpoint,
 //! separate from the YouTube Data API; see ytmusicapi's get_home implementation.
+use crate::hold::Hold;
 use crate::model::{HomeFeed, HomeShelf, Kind, Page, Track};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -669,7 +670,7 @@ fn request_checked(
     static CONFIG_FETCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let config_cache=CLIENT_CONFIG.get_or_init(||std::sync::Mutex::new(None));
     let identity=if let Some(s)=browser {use sha2::Digest;format!("{:x}",sha2::Sha256::digest(format!("{}|{}|{}",s.auth_user,s.page_id,s.cookie)))}else{"oauth".into()};
-    let lookup=||config_cache.lock().unwrap().as_ref().filter(|(t,k,_)|k==&identity&&t.elapsed()<CONFIG_TTL).map(|(_,_,v)|v.clone());
+    let lookup=||config_cache.hold().as_ref().filter(|(t,k,_)|k==&identity&&t.elapsed()<CONFIG_TTL).map(|(_,_,v)|v.clone());
     let cached=lookup();
     let _fetching=if cached.is_none(){Some(CONFIG_FETCH.lock().unwrap_or_else(|e|e.into_inner()))}else{None};
     let config=if let Some(value)=cached.or_else(lookup){value}else{
@@ -696,7 +697,7 @@ fn request_checked(
                 })
         })
         .ok_or("YouTube Music client configuration is unavailable. Try refreshing Home.")?;
-        *config_cache.lock().unwrap()=Some((std::time::Instant::now(),identity,value.clone()));value
+        *config_cache.hold()=Some((std::time::Instant::now(),identity,value.clone()));value
     };
     drop(_fetching);
     let version = config["INNERTUBE_CLIENT_VERSION"]

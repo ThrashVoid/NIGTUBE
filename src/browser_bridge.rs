@@ -1,4 +1,5 @@
 //! Browser connection. Login cookies stay in the browser; only music data and controls cross this pipe.
+use crate::hold::Hold;
 use serde_json::{json,Value};
 use std::{collections::HashMap,io::{self,Read,Write},net::{TcpListener,TcpStream},sync::{mpsc,Mutex,OnceLock,atomic::{AtomicBool,AtomicU64,Ordering}},time::{Duration,Instant}};
 const MAX_FRAME:usize=8*1024*1024;
@@ -41,43 +42,43 @@ fn serve(mut socket:TcpStream,token:&str){
  if read_frame(&mut socket).ok().and_then(|v|v["token"].as_str().map(str::to_owned)).as_deref()!=Some(token){return;}
  let b=state();if !b.enabled.load(Ordering::SeqCst){return;}let connection=b.connection.fetch_add(1,Ordering::SeqCst)+1;
  b.preferred.store(true,Ordering::SeqCst);save_settings();
- let (tx,rx)=mpsc::channel();*b.tx.lock().unwrap()=Some(tx);
+ let (tx,rx)=mpsc::channel();*b.tx.hold()=Some(tx);
  let Ok(mut writer)=socket.try_clone() else{return;};let _=writer.set_write_timeout(Some(Duration::from_secs(5)));
  std::thread::spawn(move||{loop{if state().connection.load(Ordering::SeqCst)!=connection{break;}match rx.recv_timeout(Duration::from_secs(2)){Ok(value)=>if write_frame(&mut writer,&value).is_err(){break;},Err(mpsc::RecvTimeoutError::Timeout)=>continue,Err(_)=>break}}let _=writer.shutdown(std::net::Shutdown::Both);});
  while let Ok(value)=read_frame(&mut socket){
   if b.connection.load(Ordering::SeqCst)!=connection{break;}
-  *b.seen.lock().unwrap()=Instant::now();
+  *b.seen.hold()=Instant::now();
   match value["kind"].as_str(){
-   Some("result")=>{if let Some(id)=value["request"].as_u64(){if let Some(reply)=b.pending.lock().unwrap().remove(&id){let result=if let Some(error)=value["error"].as_str(){Err(error.chars().take(300).collect())}else{Ok(value["value"].clone())};let _=reply.send(result);}}},
-   Some("status")=>{let profile=value["profile"].as_str().unwrap_or("");*b.profile.lock().unwrap()=profile.chars().take(200).collect();if b.active.load(Ordering::SeqCst){crate::native::browser_event(&value);}},
+   Some("result")=>{if let Some(id)=value["request"].as_u64(){if let Some(reply)=b.pending.hold().remove(&id){let result=if let Some(error)=value["error"].as_str(){Err(error.chars().take(300).collect())}else{Ok(value["value"].clone())};let _=reply.send(result);}}},
+   Some("status")=>{let profile=value["profile"].as_str().unwrap_or("");*b.profile.hold()=profile.chars().take(200).collect();if b.active.load(Ordering::SeqCst){crate::native::browser_event(&value);}},
    Some("error")=>{if b.active.load(Ordering::SeqCst){crate::native::browser_event(&value);}},_=>{}
   }
  }
  if b.connection.load(Ordering::SeqCst)==connection{
-  *b.tx.lock().unwrap()=None;*b.profile.lock().unwrap()=String::new();
-  for (_,reply)in b.pending.lock().unwrap().drain(){let _=reply.send(Err("Music browser disconnected. Reopen your Music tab.".into()));}
+  *b.tx.hold()=None;*b.profile.hold()=String::new();
+  for (_,reply)in b.pending.hold().drain(){let _=reply.send(Err("Music browser disconnected. Reopen your Music tab.".into()));}
   if b.active.swap(false,Ordering::SeqCst){crate::native::browser_disconnected();}
  }
 }
-pub fn connected()->bool{let b=state();b.enabled.load(Ordering::SeqCst)&&b.tx.lock().unwrap().is_some()&&b.seen.lock().unwrap().elapsed()<Duration::from_secs(8)}
+pub fn connected()->bool{let b=state();b.enabled.load(Ordering::SeqCst)&&b.tx.hold().is_some()&&b.seen.hold().elapsed()<Duration::from_secs(8)}
 pub fn enable(){state().enabled.store(true,Ordering::SeqCst);state().preferred.store(true,Ordering::SeqCst);save_settings();}
 pub fn legacy(){disconnect();state().preferred.store(false,Ordering::SeqCst);save_settings();}
 pub fn disconnect(){
  let b=state();if active(){let _=control("pause",Value::Null);}
  b.active.store(false,Ordering::SeqCst);b.enabled.store(false,Ordering::SeqCst);
- save_settings();b.connection.fetch_add(1,Ordering::SeqCst);*b.tx.lock().unwrap()=None;*b.profile.lock().unwrap()=String::new();
- for(_,reply)in b.pending.lock().unwrap().drain(){let _=reply.send(Err("Browser connection disconnected".into()));}
+ save_settings();b.connection.fetch_add(1,Ordering::SeqCst);*b.tx.hold()=None;*b.profile.hold()=String::new();
+ for(_,reply)in b.pending.hold().drain(){let _=reply.send(Err("Browser connection disconnected".into()));}
 }
-pub fn profile()->String{state().profile.lock().unwrap().clone()}
+pub fn profile()->String{state().profile.hold().clone()}
 pub fn active()->bool{state().active.load(Ordering::SeqCst)}
 pub fn set_active(value:bool){state().active.store(value,Ordering::SeqCst);}
-fn send(value:Value)->Result<(),String>{state().tx.lock().unwrap().as_ref().ok_or("Open your Music tab and connect the NIGTUBE extension.")?.send(value).map_err(|_|"Music browser disconnected.".into())}
+fn send(value:Value)->Result<(),String>{state().tx.hold().as_ref().ok_or("Open your Music tab and connect the NIGTUBE extension.")?.send(value).map_err(|_|"Music browser disconnected.".into())}
 pub fn control(action:&str,value:Value)->Result<(),String>{send(json!({"kind":"command","action":action,"value":value}))}
 pub fn request(route:&str,body:Value)->Result<Value,String>{
  if !connected(){return Err("Music browser is not connected.".into());}
- let b=state();let id=b.next.fetch_add(1,Ordering::SeqCst);let(tx,rx)=mpsc::channel();b.pending.lock().unwrap().insert(id,tx);
+ let b=state();let id=b.next.fetch_add(1,Ordering::SeqCst);let(tx,rx)=mpsc::channel();b.pending.hold().insert(id,tx);
  let result=send(json!({"kind":"request","request":id,"route":route,"body":body})).and_then(|_|rx.recv_timeout(Duration::from_secs(20)).map_err(|_|"Music browser request timed out. Check your Music tab.".into()).and_then(|v|v));
- b.pending.lock().unwrap().remove(&id);result
+ b.pending.hold().remove(&id);result
 }
 #[cfg(test)]mod tests{use super::*;
  #[test]fn framing_handles_fragmented_messages_and_rejects_oversized_input(){let mut bytes=Vec::new();write_frame(&mut bytes,&json!({"kind":"command","value":"🎵"})).unwrap();write_frame(&mut bytes,&json!({"kind":"status"})).unwrap();let mut reader=io::Cursor::new(bytes);assert_eq!(read_frame(&mut reader).unwrap()["value"],"🎵");assert_eq!(read_frame(&mut reader).unwrap()["kind"],"status");assert!(read_frame(&mut io::Cursor::new((MAX_FRAME as u32+1).to_le_bytes())).is_err());assert!(read_frame(&mut io::Cursor::new([0u8;4])).is_err());}

@@ -253,44 +253,6 @@ pub fn chip(ui: &mut egui::Ui, label: &str, selected: bool) -> egui::Response {
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// Segmented control. Returns the newly chosen index when it changes.
-fn segment_widths(ui: &egui::Ui, options: &[&str]) -> Vec<f32> {
-    options.iter().map(|o| ui.painter().layout_no_wrap(o.to_string(), font(Type::BodyStrong), color::TEXT).size().x + 2. * space::L).collect()
-}
-
-/// The width `segmented` will take for these options, so callers can centre it.
-pub fn segmented_width(ui: &egui::Ui, options: &[&str]) -> f32 {
-    segment_widths(ui, options).iter().sum::<f32>() + 8.
-}
-
-pub fn segmented(ui: &mut egui::Ui, id: &str, options: &[&str], selected: usize) -> Option<usize> {
-    let widths = segment_widths(ui, options);
-    let total = widths.iter().sum::<f32>() + 8.;
-    let (outer, _) = ui.allocate_exact_size(Vec2::new(total, size::HIT_L), egui::Sense::hover());
-    ui.painter().rect_filled(outer, outer.height() * 0.5, color::FIELD);
-    ui.painter().rect_stroke(outer, outer.height() * 0.5, Stroke::new(1_f32, color::CONTROL), egui::StrokeKind::Inside);
-    let mut x = outer.left() + 4.;
-    let mut chosen = None;
-    let thumb_x = ui.ctx().animate_value_with_time(egui::Id::new((id, "thumb")), outer.left() + 4. + widths[..selected].iter().sum::<f32>(), ui.style().animation_time);
-    let thumb = Rect::from_min_size(Pos2::new(thumb_x, outer.top() + 4.), Vec2::new(widths[selected], outer.height() - 8.));
-    // The thumb is a milky glass lens that slides over the sunken track.
-    let moving = (thumb_x - (outer.left() + 4. + widths[..selected].iter().sum::<f32>())).abs().min(24.) / 24.;
-    liquid(ui.painter(), thumb, thumb.height() * 0.5, &Liquid { tint: color::PRIMARY, body: 0.9, hover: 0., down: moving * 0.6, pointer: None });
-    for (i, (label, w)) in options.iter().zip(&widths).enumerate() {
-        let r = Rect::from_min_size(Pos2::new(x, outer.top() + 4.), Vec2::new(*w, outer.height() - 8.));
-        let response = ui.interact(r, egui::Id::new((id, i)), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let c = if i == selected { color::ON_PRIMARY } else if response.hovered() { color::TEXT } else { color::TEXT_2 };
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, *label, font(Type::BodyStrong), c);
-        focus_ring_inside(ui, &response, r.shrink(1.), r.height() * 0.5);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, i == selected, *label));
-        if response.clicked() && i != selected {
-            chosen = Some(i);
-        }
-        x += w;
-    }
-    chosen
-}
-
 /// Thin progress-style slider used for seek and volume. Shows a knob on hover/drag.
 pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::ops::RangeInclusive<f32>, width: f32, label: &str) -> egui::Response {
     bar_slider_from(ui, id, value, range, width, label, None)
@@ -410,24 +372,6 @@ fn switch_track(ui: &egui::Ui, response: &egui::Response, tr: Rect, on: bool, en
     } else {
         ui.painter().circle_filled(knob, radius_k, knob_c);
     }
-}
-
-/// A full-width settings row: leading icon and label, with the switch at the end. The whole
-/// row is one target, announced as a checkbox with its label.
-pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, icon: Icon, label: &str, width: f32) -> egui::Response {
-    let (r, mut response) = ui.allocate_exact_size(Vec2::new(width, size::HIT_L), egui::Sense::click());
-    let enabled = ui.is_enabled() && response.enabled();
-    if enabled && response.clicked() {
-        *on = !*on;
-        response.mark_changed();
-    }
-    surface(ui, r, &response, false, crate::theme::radius::L);
-    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 20., r.center().y), Vec2::splat(size::ICON)), icon, color::TEXT_2);
-    ui.painter().text(Pos2::new(r.left() + 44., r.center().y), egui::Align2::LEFT_CENTER, label, font(Type::Body), color::TEXT);
-    let tr = Rect::from_min_size(Pos2::new(r.right() - 34. - 10., r.center().y - 10.), Vec2::new(34., 20.));
-    switch_track(ui, &response, tr, *on, enabled);
-    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
-    if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
 /// Trailing mark on a menu row.

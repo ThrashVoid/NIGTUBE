@@ -7,6 +7,7 @@
 //! `NIGTUBE_TRACE_FILE=C:\path\trace.txt` as well to append lines to a file.
 //! Starting `NIGTUBE.exe --trace` (the installer's "NIGTUBE (timing log)"
 //! shortcut) writes "NIGTUBE trace.txt" to the Desktop instead.
+use crate::hold::Hold;
 use std::{
     collections::HashMap,
     fmt::Display,
@@ -96,7 +97,7 @@ fn clicks() -> &'static Mutex<HashMap<String, Instant>> {
 /// Record the moment a song was selected.
 pub fn play_requested(id: &str) {
     if enabled() {
-        let mut clicks = clicks().lock().unwrap();
+        let mut clicks = clicks().hold();
         if clicks.len() > 64 {
             clicks.clear();
         }
@@ -108,7 +109,7 @@ pub fn play_requested(id: &str) {
 /// Report click-to-audio time once for the selected song.
 pub fn play_audible(id: &str, route: &str) {
     if enabled() {
-        if let Some(started) = clicks().lock().unwrap().remove(id) {
+        if let Some(started) = clicks().hold().remove(id) {
             log("play.audible", format_args!("{:.1}ms via {route} ({id})", started.elapsed().as_secs_f64() * 1000.));
         }
     }

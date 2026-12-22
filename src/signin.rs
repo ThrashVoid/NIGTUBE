@@ -5,6 +5,8 @@
 //! the session cookies are read from this window's own WebView2 profile (never
 //! from the user's browser), validated against YouTube Music, and kept in Windows
 //! Credential Manager exactly like the manual "Advanced" connection.
+#[cfg(windows)]
+use crate::hold::Hold;
 use std::path::PathBuf;
 #[cfg(windows)]
 use std::{
@@ -61,7 +63,7 @@ impl SignIn {
             .with_navigation_handler(|url| url.starts_with("https://") || url == "about:blank")
             // Google opens help pages in new windows; keep the user on the sign-in flow.
             .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
-            .with_on_page_load_handler(move |_, url| *seen.lock().unwrap() = url)
+            .with_on_page_load_handler(move |_, url| *seen.hold() = url)
             .build_as_child(window)
             .map_err(|e| format!("The sign-in window could not open ({e}). Make sure Microsoft Edge WebView2 Runtime is installed."))?;
         let marker = signed_out_marker();
@@ -97,7 +99,7 @@ impl SignIn {
             return None;
         }
         self.checked = Instant::now();
-        let url = self.url.lock().unwrap().clone();
+        let url = self.url.hold().clone();
         let Ok(page) = url::Url::parse(&url) else { return None };
         if page.host_str() != Some("music.youtube.com") {
             return None;

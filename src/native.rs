@@ -1,3 +1,4 @@
+use crate::hold::Hold;
 use crate::model::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use rand::RngCore;
@@ -71,6 +72,7 @@ fn stream_ttl(url: &str, now: u64) -> Duration {
 #[derive(Clone)]
 enum Media { File(PathBuf), Stream(ResolvedStream) }
 struct Resolution { result: Mutex<Option<Result<ResolvedStream>>>, ready: std::sync::Condvar }
+#[cfg_attr(not(windows), allow(dead_code, reason = "sent only by the embedded player, on Windows"))]
 enum Audio {
     Preparing(u64),
     Suspend,
@@ -91,7 +93,8 @@ pub(crate) fn data_dir() -> PathBuf {
         .join("NIGTUBE-Rust")
 }
 fn default_downloads_dir() -> PathBuf {
-    dirs::download_dir().unwrap_or_else(data_dir)
+    // Linux names one only when the desktop has set it up.
+    dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).unwrap_or_else(data_dir)
 }
 /// Where downloads are saved: the folder chosen in Settings, while it exists, else the
 /// computer's Downloads folder.
@@ -109,7 +112,7 @@ pub fn set_download_folder(folder: Option<PathBuf>) {
         Some(path) => { let _ = crate::store::write(&file, path.to_string_lossy().as_bytes()); }
         None => { let _ = fs::remove_file(&file); }
     }
-    app().data.lock().unwrap().folder = downloads_dir().to_string_lossy().into();
+    app().data.hold().folder = downloads_dir().to_string_lossy().into();
 }
 /// Whether downloads go to a folder chosen in Settings.
 pub fn custom_download_folder() -> bool {
@@ -285,7 +288,7 @@ fn login_with_scope() -> Result<()> {
             let _ = request.respond(tiny_http::Response::from_string(
                 "NIGTUBE connected. You can close this tab and return to the app.",
             ));
-            app().data.lock().unwrap().connected = true;
+            app().data.hold().connected = true;
             return Ok(());
         }
     }
@@ -304,7 +307,7 @@ pub fn disconnect() -> Result<()> {
     }
     let _ = credential()?.delete_credential();
     crate::music::clear_browser_session();
-    app().data.lock().unwrap().connected = false;
+    app().data.hold().connected = false;
     Ok(())
 }
 /// The account's playlists, as collections to open.
@@ -480,14 +483,27 @@ pub fn init() {
     let download_state = state.clone();
     std::thread::spawn(move || {
         for key in rx {
-            process_download(download_state.clone(), key)
+            let (state, id) = (download_state.clone(), key.clone());
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || process_download(state, key))).is_err() {
+                *download_state.active_key.hold() = None;
+                set_job(&download_state, &id, |j| { j.status = "failed".into(); j.error = "Something went wrong while saving this song. Retry to try again.".into(); });
+                save_jobs(&download_state);
+            }
         }
     });
-    std::thread::spawn(move || audio_worker(state, arx));
+    // A song that breaks the player must not end playback for good: start the player afresh.
+    std::thread::spawn(move || while std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audio_worker(state.clone(), &arx))).is_err() {
+        let mut d = state.data.hold();
+        d.playing = false;
+        d.preparing = false;
+        d.pending = None;
+        d.error = "This song could not be played.".into();
+        d.failed = d.failed.wrapping_add(1);
+    });
     std::thread::spawn(|| { check_files(); crate::lyrics::store::trim(); });
 }
 pub fn snapshot() -> Snapshot {
-    app().data.lock().unwrap().clone()
+    app().data.hold().clone()
 }
 pub fn preferences() -> Value {
     fs::read(data_dir().join("appearance.json"))
@@ -508,6 +524,11 @@ pub(crate) fn valid_id(id: &str) -> bool {
         && id
             .bytes()
             .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+/// The yt-dlp that came with NIGTUBE, when there is one to keep up to date.
+pub(crate) fn bundled_ytdlp() -> Option<Command> {
+    let own = std::env::current_exe().ok()?.parent()?.join("tools").join("yt-dlp.exe");
+    (own.is_file() && executable("yt-dlp.exe") == own).then(|| command("yt-dlp.exe"))
 }
 fn executable(name: &str) -> PathBuf {
     let base = std::env::current_exe()
@@ -585,7 +606,7 @@ pub fn enqueue(track: Track) -> Result<()> {
     let state = app();
     let key = format!("{}-{}", now(), rand::random::<u32>());
     {
-        let mut data = state.data.lock().unwrap();
+        let mut data = state.data.hold();
         if data.jobs.iter().any(|j| {
             j.track.id == track.id
                 && ["queued", "downloading", "converting"].contains(&j.status.as_str())
@@ -608,15 +629,15 @@ pub fn enqueue(track: Track) -> Result<()> {
 pub fn cancel(key: String) {
     let state = app();
     {
-        let mut data = state.data.lock().unwrap();
+        let mut data = state.data.hold();
         if let Some(j) = data.jobs.iter_mut().find(|j| {
             j.key == key && ["queued", "downloading", "converting"].contains(&j.status.as_str())
         }) {
             j.status = "cancelled".into();
         }
     }
-    if let Some(c) = state.child.lock().unwrap().as_mut() {
-        let active = state.active_key.lock().unwrap().as_ref() == Some(&key);
+    if let Some(c) = state.child.hold().as_mut() {
+        let active = state.active_key.hold().as_ref() == Some(&key);
         if active {
             let _ = c.kill();
         }
@@ -625,14 +646,14 @@ pub fn cancel(key: String) {
 }
 pub fn retry(key: String) -> Result<()> {
     let state=app();
-    if state.active_key.lock().unwrap().as_ref()==Some(&key){return Err("Cancellation is finishing. Retry shortly.".into());}
-    {let mut data=state.data.lock().unwrap();let job=data.jobs.iter_mut().find(|j|j.key==key).ok_or("Download not found")?;
+    if state.active_key.hold().as_ref()==Some(&key){return Err("Cancellation is finishing. Retry shortly.".into());}
+    {let mut data=state.data.hold();let job=data.jobs.iter_mut().find(|j|j.key==key).ok_or("Download not found")?;
      if !["failed","cancelled"].contains(&job.status.as_str())&&!job.missing{return Err("This download is already active or completed".into());}
      job.status="queued".into();job.progress=0.;job.error.clear();}
     save_jobs(state);state.downloads.send(key).map_err(|e|e.to_string())
 }
 fn set_job(state: &State, key: &str, change: impl FnOnce(&mut Job)) {
-    if let Some(j) = state.data.lock().unwrap().jobs.iter_mut().find(|j| j.key == key) { change(j); }
+    if let Some(j) = state.data.hold().jobs.iter_mut().find(|j| j.key == key) { change(j); }
 }
 /// "Title - Artist [id].m4a", with characters Windows refuses in file names replaced.
 fn download_name(track: &Track) -> String {
@@ -717,13 +738,13 @@ fn cover_url(image: &str) -> Option<String> {
 /// the Recycle Bin. A song still being saved is stopped instead, with `cancel`.
 pub fn delete(key: &str) -> Result<()> {
     let state = app();
-    let job = state.data.lock().unwrap().jobs.iter().find(|j| j.key == key).cloned().ok_or("Download not found")?;
+    let job = state.data.hold().jobs.iter().find(|j| j.key == key).cloned().ok_or("Download not found")?;
     if ["queued", "downloading", "converting"].contains(&job.status.as_str()) { return Err("This song is still being saved".into()); }
     let file = Path::new(&job.file);
     if job.status == "completed" && !job.file.is_empty() && file.is_file() {
         recycle(file).map_err(|e| format!("Could not delete the file: {e}"))?;
     }
-    state.data.lock().unwrap().jobs.retain(|j| j.key != key);
+    state.data.hold().jobs.retain(|j| j.key != key);
     save_jobs(state);
     Ok(())
 }
@@ -751,13 +772,13 @@ pub(crate) fn check_decodes(file: &Path, at_least: f64) {
     assert!(audio.source.by_ref().take(48000).any(|s| s.abs() > 0.01), "silent");
 }
 fn process_download(state: Arc<State>, key: String) {
-    let job = state.data.lock().unwrap().jobs.iter().find(|j| j.key == key).cloned();
+    let job = state.data.hold().jobs.iter().find(|j| j.key == key).cloned();
     let Some(job) = job else { return };
     if job.status != "queued" { return; }
     let temp = data_dir().join("temporary").join(&key);
-    *state.active_key.lock().unwrap() = Some(key.clone());
+    *state.active_key.hold() = Some(key.clone());
     set_job(&state, &key, |j| { j.status = "downloading".into(); j.progress = 0.; });
-    let cancelled = || state.data.lock().unwrap().jobs.iter().any(|j| j.key == key && j.status == "cancelled");
+    let cancelled = || state.data.hold().jobs.iter().any(|j| j.key == key && j.status == "cancelled");
     // The same lookup playback uses (direct, then yt-dlp, then the signed-in session), and
     // YouTube's own AAC audio saved as M4A: no ffmpeg or Node.js needed on this computer.
     let result = (|| -> Result<PathBuf> {
@@ -779,7 +800,7 @@ fn process_download(state: Arc<State>, key: String) {
     })();
     let _ = fs::remove_dir_all(&temp);
     {
-        let mut data = state.data.lock().unwrap();
+        let mut data = state.data.hold();
         if let Some(j) = data.jobs.iter_mut().find(|j| j.key == key) {
             if j.status != "cancelled" {
                 match result {
@@ -797,7 +818,7 @@ fn process_download(state: Arc<State>, key: String) {
             }
         }
     }
-    *state.active_key.lock().unwrap() = None;
+    *state.active_key.hold() = None;
     save_jobs(&state);
 }
 /// Plays with NIGTUBE's own audio engine. The online (WebView2) player is only a fallback
@@ -809,7 +830,7 @@ pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&
 fn play_embedded(state: &Arc<State>, track: Track) {
     state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     state.native_race.store(0, std::sync::atomic::Ordering::SeqCst);
-    let mut d = state.data.lock().unwrap();
+    let mut d = state.data.hold();
     d.current = Some(track.clone()); d.pending = Some(track.clone()); d.preparing = true;
     d.playing = false; d.finished = false; d.position = 0.; d.duration = 0.; d.error.clear();
     crate::embedded::load(&track.id);
@@ -819,14 +840,14 @@ fn play_embedded(state: &Arc<State>, track: Track) {
 #[cfg_attr(not(windows), allow(unused_variables))]
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     #[cfg(windows)]{
-        let local=file.is_some()||app().last_local.lock().unwrap().as_ref().is_some_and(|(id,p)|id==&track.id&&p.exists())||app().data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
-        if prefer_embed&&!local&&valid_id(&track.id)&&!crate::embedded::prefer_native(&track.id)&&!app().ready.lock().unwrap().contains_key(&track.id){
+        let local=file.is_some()||app().last_local.hold().as_ref().is_some_and(|(id,p)|id==&track.id&&p.exists())||app().data.hold().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
+        if prefer_embed&&!local&&valid_id(&track.id)&&!crate::embedded::prefer_native(&track.id)&&!app().ready.hold().contains_key(&track.id){
             if !crate::embedded::available(){play_route(track,file,false);return;}
             let state=app().clone();
             let generation=state.play_generation.fetch_add(1,std::sync::atomic::Ordering::SeqCst)+1;
             state.native_race.store(generation,std::sync::atomic::Ordering::SeqCst);
             {
-                let mut d=state.data.lock().unwrap();
+                let mut d=state.data.hold();
                 d.current=Some(track.clone());d.pending=Some(track.clone());d.preparing=true;
                 d.playing=false;d.finished=false;d.position=0.;d.duration=0.;d.error.clear();
                 crate::embedded::load(&track.id);
@@ -839,11 +860,11 @@ fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
         if crate::embedded::active(){crate::embedded::leave();}
     }
     let state = app().clone();
-    { let mut resume = state.resume.lock().unwrap(); if resume.as_ref().is_some_and(|(id, _)| *id != track.id) { *resume = None; } }
-    {let d=state.data.lock().unwrap();if d.preparing&&d.pending.as_ref().is_some_and(|t|t.id==track.id){return;}}
+    { let mut resume = state.resume.hold(); if resume.as_ref().is_some_and(|(id, _)| *id != track.id) { *resume = None; } }
+    {let d=state.data.hold();if d.preparing&&d.pending.as_ref().is_some_and(|t|t.id==track.id){return;}}
     let generation = state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     {
-        let mut data = state.data.lock().unwrap();
+        let mut data = state.data.hold();
         data.pending = Some(track.clone());
         data.preparing = true;
         data.error.clear();
@@ -854,7 +875,7 @@ fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
 }
 fn start_prepared(state:&State,track:Track,generation:u64,media:Media,prepared:PreparedAudio){
     // Serialize the two ready notifications: only the current selection may win.
-    let _data=state.data.lock().unwrap();
+    let _data=state.data.hold();
     if state.play_generation.load(std::sync::atomic::Ordering::SeqCst)!=generation{return;}
     #[cfg(windows)] if crate::embedded::active(){crate::embedded::leave();}
     state.native_race.compare_exchange(generation,0,std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst).ok();
@@ -863,14 +884,14 @@ fn start_prepared(state:&State,track:Track,generation:u64,media:Media,prepared:P
 fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation:u64){
     std::thread::spawn(move || {
         // Join an existing preload instead of opening a second stream and decoder.
-        let mut warming=state.warming.lock().unwrap();
+        let mut warming=state.warming.hold();
         while warming.contains(&track.id){
             if state.play_generation.load(std::sync::atomic::Ordering::SeqCst)!=generation{return;}
-            warming=state.warm_ready.wait_timeout(warming,Duration::from_millis(50)).unwrap().0;
+            warming=state.warm_ready.wait_timeout(warming,Duration::from_millis(50)).unwrap_or_else(|e|e.into_inner()).0;
         }
         drop(warming);
         if state.play_generation.load(std::sync::atomic::Ordering::SeqCst)!=generation{return;}
-        if let Some((media, prepared)) = state.ready.lock().unwrap().remove(&track.id) {
+        if let Some((media, prepared)) = state.ready.hold().remove(&track.id) {
             if state.play_generation.load(std::sync::atomic::Ordering::SeqCst) == generation {
                 start_prepared(&state,track,generation,media,prepared);
             }
@@ -899,8 +920,8 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
                 start_prepared(&state,track,generation,file,source);
             }
             Err(error) => {
-                state.streams.lock().unwrap().remove(&track.id);
-                let mut d = state.data.lock().unwrap();
+                state.streams.hold().remove(&track.id);
+                let mut d = state.data.hold();
                 if state.play_generation.load(std::sync::atomic::Ordering::SeqCst)!=generation{return;}
                 state.native_race.compare_exchange(generation,0,std::sync::atomic::Ordering::SeqCst,std::sync::atomic::Ordering::SeqCst).ok();
                 #[cfg(windows)] if crate::embedded::active(){return;}
@@ -923,9 +944,9 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
 /// The song's saved file, if it was downloaded and the file is still there. A file that is gone
 /// is marked, so its row says so and nothing waits for it again.
 fn local_file(state: &State, id: &str) -> Option<PathBuf> {
-    let last = state.last_local.lock().unwrap().as_ref().filter(|(i, _)| i == id).map(|(_, p)| p.clone());
+    let last = state.last_local.hold().as_ref().filter(|(i, _)| i == id).map(|(_, p)| p.clone());
     if let Some(path) = last.filter(|p| p.is_file()) { return Some(path); }
-    let mut d = state.data.lock().unwrap();
+    let mut d = state.data.hold();
     d.jobs.iter_mut().filter(|j| j.track.id == id && j.status == "completed").find_map(|j| {
         let path = PathBuf::from(&j.file);
         j.missing = !path.is_file();
@@ -935,9 +956,9 @@ fn local_file(state: &State, id: &str) -> Option<PathBuf> {
 /// Notes which saved files are still in place. Reads the disk, so call it off the UI thread.
 pub fn check_files() {
     let state = app();
-    let files: Vec<_> = state.data.lock().unwrap().jobs.iter().filter(|j| j.status == "completed").map(|j| (j.key.clone(), j.file.clone())).collect();
+    let files: Vec<_> = state.data.hold().jobs.iter().filter(|j| j.status == "completed").map(|j| (j.key.clone(), j.file.clone())).collect();
     let found: std::collections::HashMap<_, _> = files.into_iter().map(|(key, file)| (key, Path::new(&file).is_file())).collect();
-    for j in &mut state.data.lock().unwrap().jobs { if let Some(there) = found.get(&j.key) { j.missing = !there; } }
+    for j in &mut state.data.hold().jobs { if let Some(there) = found.get(&j.key) { j.missing = !there; } }
 }
 static WINDOW: OnceLock<eframe::egui::Context> = OnceLock::new();
 /// The window to redraw when playback or a download changes, so it needn't keep checking.
@@ -956,11 +977,11 @@ static DEVICES_SHOWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 fn uptime() -> u64 { static START: OnceLock<std::time::Instant> = OnceLock::new(); START.get_or_init(std::time::Instant::now).elapsed().as_secs() + 10 }
 /// Called while the list of outputs is on screen: it is kept up to date only then.
 pub fn devices_shown() { DEVICES_SHOWN.store(uptime(), std::sync::atomic::Ordering::Relaxed); }
-pub fn clear_error() { app().data.lock().unwrap().error.clear(); }
+pub fn clear_error() { app().data.hold().error.clear(); }
 struct WarmGuard { state:Arc<State>, id:String }
-impl Drop for WarmGuard {fn drop(&mut self){self.state.warming.lock().unwrap().remove(&self.id);self.state.warm_ready.notify_all();}}
+impl Drop for WarmGuard {fn drop(&mut self){self.state.warming.hold().remove(&self.id);self.state.warm_ready.notify_all();}}
 fn still_wanted(state:&State,id:&str,epoch:u64)->bool{
-    epoch==state.warm_epoch.load(std::sync::atomic::Ordering::SeqCst)||state.data.lock().unwrap().pending.as_ref().is_some_and(|t|t.id==id)
+    epoch==state.warm_epoch.load(std::sync::atomic::Ordering::SeqCst)||state.data.hold().pending.as_ref().is_some_and(|t|t.id==id)
 }
 /// Resolve a track's stream URL in the background because the pointer is resting
 /// on it, so a click can start from the cache. Does not touch the warm-up epoch,
@@ -971,8 +992,8 @@ pub fn hint(id: &str) {
     impl Drop for Slot { fn drop(&mut self) { RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); } }
     if !valid_id(id) || crate::trace::flag("--render-preview") { return; }
     let state = app().clone();
-    if state.ready.lock().unwrap().contains_key(id) || state.streams.lock().unwrap().contains_key(id) { return; }
-    if state.data.lock().unwrap().jobs.iter().any(|j| j.track.id == id && j.playable()) { return; }
+    if state.ready.hold().contains_key(id) || state.streams.hold().contains_key(id) { return; }
+    if state.data.hold().jobs.iter().any(|j| j.track.id == id && j.playable()) { return; }
     if RUNNING.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 2 { RUNNING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst); return; }
     let id = id.to_string();
     std::thread::spawn(move || {
@@ -994,14 +1015,14 @@ pub fn warm(tracks: Vec<Track>) {
         let state=state.clone();
         std::thread::spawn(move||{for track in extra{
             if !still_wanted(&state,&track.id,epoch){break;}
-            let local=state.data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
+            let local=state.data.hold().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
             if !local{let _=get_stream(&state,&track.id,None);}
         }});
     }
     for track in tracks.into_iter().take(2){
-        let local=state.data.lock().unwrap().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
-        if local||state.ready.lock().unwrap().contains_key(&track.id){continue;}
-        if !state.warming.lock().unwrap().insert(track.id.clone()){continue;}
+        let local=state.data.hold().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
+        if local||state.ready.hold().contains_key(&track.id){continue;}
+        if !state.warming.hold().insert(track.id.clone()){continue;}
         let state=state.clone();
         std::thread::spawn(move||{
             let _guard=WarmGuard{state:state.clone(),id:track.id.clone()};
@@ -1010,8 +1031,8 @@ pub fn warm(tracks: Vec<Track>) {
                 if !still_wanted(&state,&track.id,epoch){return;}
                 if let Ok((media,prepared))=prepare_or_fallback(&state,&track.id,Media::Stream(remote),None){
                     if still_wanted(&state,&track.id,epoch){
-                        let pending=state.data.lock().unwrap().pending.as_ref().map(|t|t.id.clone());
-                        let mut ready=state.ready.lock().unwrap();
+                        let pending=state.data.hold().pending.as_ref().map(|t|t.id.clone());
+                        let mut ready=state.ready.hold();
                         if ready.len()>=3{if let Some(key)=ready.keys().find(|k|Some(*k)!=pending.as_ref()).cloned(){ready.remove(&key);}}
                         ready.insert(track.id,(media,prepared));
                     }
@@ -1038,7 +1059,7 @@ fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option
     crate::trace::log("stream.retry", format_args!("{id}: {error}; resolving again"));
     if previous.direct { crate::player_api::note_failure(); }
     // Drop the refused URL, unless a concurrent retry already replaced it.
-    { let mut cache = state.streams.lock().unwrap(); if cache.get(id).is_some_and(|s| s.resolved <= previous.resolved) { cache.remove(id); } }
+    { let mut cache = state.streams.hold(); if cache.get(id).is_some_and(|s| s.resolved <= previous.resolved) { cache.remove(id); } }
     if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
     // Through the shared in-flight resolver, so a warm-up and playback that
     // both hit the refused URL resolve it once.
@@ -1055,7 +1076,7 @@ fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option
             let cookies = SessionCookies::write();
             let stream = resolve_stream_profile(state, id, generation, false, cookies.as_ref().map(|c| c.0.as_path()))
                 .map_err(|_| "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.".to_string())?;
-            state.streams.lock().unwrap().insert(id.to_owned(), stream.clone());
+            state.streams.hold().insert(id.to_owned(), stream.clone());
             let media = Media::Stream(stream);
             prepare_audio(&media).map(|prepared| (media, prepared))
                 .map_err(|e| if e.contains("403") { "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.".to_string() } else { e })
@@ -1076,10 +1097,10 @@ fn resolution_slot(id: &str, refused: Option<&ResolvedStream>) -> (String, bool)
 /// audio server just rejected: only a newer cached stream is accepted.
 fn get_stream_via(state: &State, id: &str, generation: Option<u64>, refused: Option<&ResolvedStream>) -> Result<ResolvedStream> {
     let newer = |s: &ResolvedStream| refused.is_none_or(|r| s.resolved > r.resolved);
-    if let Some(stream) = state.streams.lock().unwrap().get(id).filter(|s| s.fresh() && newer(s)).cloned() { crate::trace::log("stream.cache_hit", id); return Ok(stream); }
+    if let Some(stream) = state.streams.hold().get(id).filter(|s| s.fresh() && newer(s)).cloned() { crate::trace::log("stream.cache_hit", id); return Ok(stream); }
     let (slot, ytdlp_only) = resolution_slot(id, refused);
     let (flight, owner) = {
-        let mut active = state.resolving.lock().unwrap();
+        let mut active = state.resolving.hold();
         if let Some(flight) = active.get(&slot) { (flight.clone(), false) }
         else {
             let flight = Arc::new(Resolution { result: Mutex::new(None), ready: std::sync::Condvar::new() });
@@ -1089,20 +1110,20 @@ fn get_stream_via(state: &State, id: &str, generation: Option<u64>, refused: Opt
     if owner {
         let result = if ytdlp_only { resolve_stream_ytdlp(state, id, generation) } else { resolve_stream(state, id, generation) };
         if let Ok(stream) = &result {
-            let mut cache = state.streams.lock().unwrap();
+            let mut cache = state.streams.hold();
             cache.retain(|_, s| s.fresh());
             cache.insert(id.to_owned(), stream.clone());
         }
-        *flight.result.lock().unwrap() = Some(result.clone());
+        *flight.result.hold() = Some(result.clone());
         flight.ready.notify_all();
-        state.resolving.lock().unwrap().remove(&slot);
+        state.resolving.hold().remove(&slot);
         result
     } else {
-        let mut result = flight.result.lock().unwrap();
+        let mut result = flight.result.hold();
         loop {
             if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
             if let Some(result) = &*result { return result.clone(); }
-            result = flight.ready.wait_timeout(result, Duration::from_millis(100)).unwrap().0;
+            result = flight.ready.wait_timeout(result, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 }
@@ -1171,6 +1192,7 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
     };
     let bytes = stdout.join().unwrap_or_default();
     let error = stderr.join().unwrap_or_default();
+    if !status.success() && !is_bot_check(&String::from_utf8_lossy(&error)) { crate::update::refresh_ytdlp(true); }
     if !status.success() { return Err(format!("Could not start this stream: {}", String::from_utf8_lossy(&error).chars().take(500).collect::<String>())); }
     let info: Value = serde_json::from_slice(&bytes).map_err(|_| "The audio resolver returned invalid metadata")?;
     let url = info["url"].as_str().ok_or("No direct audio stream is available for this song")?.to_owned();
@@ -1191,7 +1213,7 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
 pub fn embedded_event(v:Value){
     if !crate::embedded::active(){return;}
     let args:Vec<String>=if crate::trace::flag("--online-check"){std::env::args().collect()}else{Vec::new()};
-    let checking=!args.is_empty()&&app().data.lock().unwrap().current.as_ref().is_some_and(|t|t.title=="Embedded player check"&&Some(t.id.as_str())==v["id"].as_str());
+    let checking=!args.is_empty()&&app().data.hold().current.as_ref().is_some_and(|t|t.title=="Embedded player check"&&Some(t.id.as_str())==v["id"].as_str());
     if let Some(path)=args.iter().position(|a|a=="--online-check").and_then(|i|args.get(i+1)).filter(|_|checking){
         static PHASE:std::sync::atomic::AtomicU8=std::sync::atomic::AtomicU8::new(0);
         let phase=PHASE.load(std::sync::atomic::Ordering::Relaxed);let state=v["state"].as_i64().unwrap_or(-1);let pos=v["position"].as_f64().unwrap_or(0.);
@@ -1202,7 +1224,7 @@ pub fn embedded_event(v:Value){
         if complete{stop();return;}
     }
     if !crate::embedded::active(){return;}
-    let mut d=app().data.lock().unwrap();if !crate::embedded::active(){return;}if d.current.as_ref().map(|t|t.id.as_str())!=v["id"].as_str(){return;}
+    let mut d=app().data.hold();if !crate::embedded::active(){return;}if d.current.as_ref().map(|t|t.id.as_str())!=v["id"].as_str(){return;}
     if v["error"].as_u64().is_some_and(|code|matches!(code,5|101|150|153)) {
         if let Some(track)=&d.current{crate::embedded::remember_native(&track.id);}
         let generation=app().play_generation.load(std::sync::atomic::Ordering::SeqCst);
@@ -1231,27 +1253,28 @@ pub fn embedded_event(v:Value){
     d.playing=state==1;d.preparing=state==3||state == -1;
     if let Some(p)=v["position"].as_f64().filter(|p|p.is_finite()&&*p>=0.){d.position=p;}
     if let Some(t)=v["duration"].as_f64().filter(|t|t.is_finite()&&*t>0.){d.duration=t;}
-    if !args.iter().any(|a|a=="--online-check")&&app().volume_edit.lock().unwrap().elapsed()>Duration::from_millis(400){
+    if !args.iter().any(|a|a=="--online-check")&&app().volume_edit.hold().elapsed()>Duration::from_millis(400){
         if let Some(percent)=v["volume"].as_f64().filter(|v|v.is_finite()&&*v>=0.&&*v<=100.){let gain=percent as f32/100.;if (d.volume-gain).abs()>0.005{d.volume=gain;let _=app().audio.send(Audio::Volume);}}
     }
 }
 /// Shows the song the last session ended with, paused where it was. Playing it starts it there.
 pub fn restore(track: Track, position: f64, duration: f64) {
     let state = app();
-    *state.resume.lock().unwrap() = Some((track.id.clone(), position));
-    let mut d = state.data.lock().unwrap();
+    *state.resume.hold() = Some((track.id.clone(), position));
+    let mut d = state.data.hold();
     d.position = position;
     d.duration = duration;
     d.current = Some(track);
 }
 /// The restored song, if it still waits to be loaded.
 fn waiting() -> Option<Track> {
-    let id = app().resume.lock().unwrap().as_ref().map(|(id, _)| id.clone())?;
-    app().data.lock().unwrap().current.clone().filter(|t| t.id == id)
+    let id = app().resume.hold().as_ref().map(|(id, _)| id.clone())?;
+    app().data.hold().current.clone().filter(|t| t.id == id)
 }
 /// Seconds each song fades into the next.
 pub fn crossfade(seconds: f32) { let _ = app().audio.send(Audio::Crossfade(seconds)); }
 pub fn set_playing(value:bool){if let Some(t)=waiting(){if value{play(t,None);}return;}#[cfg(windows)]if crate::embedded::active(){crate::embedded::control(if value{"play"}else{"pause"},0.);return;}if value{let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}}let _=app().audio.send(Audio::Playing(value));}
+#[cfg(any(windows, test))]
 pub fn stop(){#[cfg(windows)]if crate::embedded::active(){crate::embedded::leave();}let _=app().audio.send(Audio::Stop);}
 pub fn toggle() {
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("toggle",0.);return;}
@@ -1261,16 +1284,16 @@ pub fn toggle() {
 }
 pub fn volume(v: f32) {
     let v=if v.is_finite(){v.clamp(0.,1.)}else{0.};
-    app().data.lock().unwrap().volume=v;
-    *app().volume_edit.lock().unwrap()=std::time::Instant::now();
+    app().data.hold().volume=v;
+    *app().volume_edit.hold()=std::time::Instant::now();
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("volume",(v*100.) as f64);}
     let _ = app().audio.send(Audio::Volume);
 }
 pub fn seek(v: f64) {
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("seek",v);return;}
     if waiting().is_some() {
-        if let Some((_, at)) = app().resume.lock().unwrap().as_mut() { *at = v.max(0.); }
-        app().data.lock().unwrap().position = v.max(0.);
+        if let Some((_, at)) = app().resume.hold().as_mut() { *at = v.max(0.); }
+        app().data.hold().position = v.max(0.);
         return;
     }
     let _ = app().audio.send(Audio::Seek(v.max(0.)));
@@ -1403,7 +1426,7 @@ fn same_media(a: &str, b: &str) -> bool {
 }
 impl RangeClient {
     async fn request(&self, url: &reqwest::Url, range: String) -> std::result::Result<reqwest::Response, reqwest::Error> {
-        let current = self.refresh.as_ref().map(|r| r.lock().unwrap().clone());
+        let current = self.refresh.as_ref().map(|r| r.hold().clone());
         let (target, headers) = match &current {
             Some(stream) => (stream.url.parse().unwrap_or_else(|_| url.clone()), stream.headers.clone()),
             None => (url.clone(), Default::default()),
@@ -1416,14 +1439,14 @@ impl RangeClient {
                     if previous.video.is_empty() || previous.resolved.elapsed() < Duration::from_secs(20) { return None; }
                     crate::trace::log("stream.refresh", format_args!("{}: audio URL refused mid-song; looking it up again", previous.video));
                     let state = app();
-                    state.streams.lock().unwrap().remove(&previous.video);
+                    state.streams.hold().remove(&previous.video);
                     let fresh = get_stream_via(state, &previous.video, None, Some(&previous)).ok()?;
                     same_media(&previous.url, &fresh.url).then_some(fresh)
                 }).await.ok().flatten();
                 if let Some(fresh) = replaced {
                     let target: reqwest::Url = fresh.url.parse().unwrap_or_else(|_| url.clone());
                     let headers = fresh.headers.clone();
-                    *shared.lock().unwrap() = fresh;
+                    *shared.hold() = fresh;
                     response = self.client.get(target).headers(headers).header(reqwest::header::RANGE, range).send().await?;
                 }
             }
@@ -1626,7 +1649,7 @@ impl AudioRoute {
         Ok(duration)
     }
 }
-fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
+fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
     use std::sync::atomic::Ordering;
     let mut config = audio_preferences();
     let fx = Arc::new(Mutex::new(config.effects.clone()));
@@ -1647,7 +1670,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
     loop {
         let mut force = false;
         // Commands arrive at once; in between, only a playing song needs watching closely.
-        let watch = wanted || state.data.lock().unwrap().preparing;
+        let watch = wanted || state.data.hold().preparing;
         let command = rx.recv_timeout(Duration::from_millis(if fade.is_some() { 15 } else if watch { 50 } else { 200 }));
         // Anything done by hand ends a fade: the starting song is on its own from then on.
         if fade.is_some() && matches!(&command, Ok(Audio::Suspend | Audio::Play(..) | Audio::Stop | Audio::Playing(false) | Audio::Toggle | Audio::Seek(_) | Audio::Output(_))) {
@@ -1664,9 +1687,9 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             Ok(Audio::Play(path, track, generation, prepared)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
                 pending_track = track.id.clone();
-                *state.last_local.lock().unwrap()=match &path{Media::File(p)=>Some((track.id.clone(),p.clone())),_=>None};
+                *state.last_local.hold()=match &path{Media::File(p)=>Some((track.id.clone(),p.clone())),_=>None};
                 file = Some(path);
-                pos = state.resume.lock().unwrap().take().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| at);
+                pos = state.resume.hold().take().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| at);
                 // The song before asked for this one ahead of its end: fade between them.
                 let ending = route.as_mut().filter(|r| asked && wanted && !r.sink.empty()).map(|r| {
                     let new = rodio::Sink::connect_new(r._stream.mixer());
@@ -1689,7 +1712,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                             length = duration;
                             if generation != state.play_generation.load(Ordering::SeqCst) { r.sink.stop(); continue; }
                             crate::trace::play_audible(&track.id, if matches!(file, Some(Media::File(_))) {"local file"} else {"native stream"});
-                            let mut d = state.data.lock().unwrap();
+                            let mut d = state.data.hold();
                             d.duration = duration;
                             d.current = Some(track);
                             d.finished = false;
@@ -1700,24 +1723,24 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                         }
                         Err(e) => {
                             wanted = false;
-                            let mut d = state.data.lock().unwrap();
+                            let mut d = state.data.hold();
                             d.error = format!("Playback: {e}");
                             d.preparing = false;
                             d.pending = None;
                             d.failed = d.failed.wrapping_add(1);
-                            if matches!(file, Some(Media::Stream(_))) { state.streams.lock().unwrap().remove(&track.id); }
+                            if matches!(file, Some(Media::Stream(_))) { state.streams.hold().remove(&track.id); }
                         }
                     }
                 } else {
-                    { let mut d=state.data.lock().unwrap();d.current=Some(track);d.finished=false;d.pending=None; }
+                    { let mut d=state.data.hold();d.current=Some(track);d.finished=false;d.pending=None; }
                     pending_ready = Some(prepared);
                     force = true;
                 }
             }
             Ok(Audio::Stop) => {
                 state.play_generation.fetch_add(1,Ordering::SeqCst);
-                if let Some(r)=&route{r.sink.stop();}wanted=false;file=None;pending_ready=None;pos=0.;*state.resume.lock().unwrap()=None;
-                let mut d=state.data.lock().unwrap();d.position=0.;d.pending=None;d.preparing=false;d.current=None;d.finished=false;d.duration=0.;d.audio.loaded_track.clear();
+                if let Some(r)=&route{r.sink.stop();}wanted=false;file=None;pending_ready=None;pos=0.;*state.resume.hold()=None;
+                let mut d=state.data.hold();d.position=0.;d.pending=None;d.preparing=false;d.current=None;d.finished=false;d.duration=0.;d.audio.loaded_track.clear();
             }
             Ok(Audio::Playing(value)) => {wanted=value;if let Some(r)=&route{if wanted{r.sink.play();}else{r.sink.pause();}}}
             Ok(Audio::Toggle) => {
@@ -1732,7 +1755,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             }
             Ok(Audio::Volume) => {
                 // Apply the latest slider value, never an older queued drag event.
-                let v=state.data.lock().unwrap().volume;
+                let v=state.data.hold().volume;
                 config.volume = v;
                 if let Some(r) = &route { if fade.is_none() { r.sink.set_volume(loud(v)); } }
                 dirty = Some(std::time::Instant::now());
@@ -1741,7 +1764,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 if let Some(r) = &route {
                     match r.sink.try_seek(Duration::from_secs_f64(v)) {
                         Ok(()) => { pos = v; asked = false; }
-                        Err(e) => state.data.lock().unwrap().audio.error = format!("Seek: {e}"),
+                        Err(e) => state.data.hold().audio.error = format!("Seek: {e}"),
                     }
                 } else {
                     pos = v;
@@ -1753,14 +1776,14 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Effects(e)) => {
-                *fx.lock().unwrap() = e.clone();
+                *fx.hold() = e.clone();
                 config.effects = e.clone();
-                state.data.lock().unwrap().audio.effects = e;
+                state.data.hold().audio.effects = e;
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Crossfade(seconds)) => {
                 config.crossfade = seconds.clamp(0., crate::audio::MAX_CROSSFADE);
-                state.data.lock().unwrap().audio.crossfade = config.crossfade;
+                state.data.hold().audio.crossfade = config.crossfade;
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Refresh) => force = true,
@@ -1786,7 +1809,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 devices.iter().find(|(d, _)| d.id == config.output)
             };
             {
-                let mut d = state.data.lock().unwrap();
+                let mut d = state.data.hold();
                 d.audio.devices = devices.iter().map(|(info, _)| info.clone()).collect();
                 d.audio.selected = config.output.clone();
             }
@@ -1823,7 +1846,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                                     new._stream.config().channel_count()
                                 );
                                 route = Some(new);
-                                let mut d = state.data.lock().unwrap();
+                                let mut d = state.data.hold();
                                 d.audio.active = name;
                                 if file.is_some() {
                                     crate::trace::play_audible(&pending_track, "native");
@@ -1839,15 +1862,15 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                             }
                             Err(e) => {
                                 route = None;
-                                state.data.lock().unwrap().audio.error =
+                                state.data.hold().audio.error =
                                     format!("Could not resume audio: {e}");
-                                state.data.lock().unwrap().preparing = false;
+                                state.data.hold().preparing = false;
                             }
                         }
                     }
                     Err(e) => {
                         route = None;
-                        let mut d = state.data.lock().unwrap();
+                        let mut d = state.data.hold();
                         d.audio.active.clear();
                         d.audio.format.clear();
                         d.audio.error = e;
@@ -1864,7 +1887,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             if t >= 1. || f.sink.empty() { r.sink.set_volume(loud(config.volume)); fade = None; }
         }
         {
-            let mut d = state.data.lock().unwrap();
+            let mut d = state.data.hold();
             #[cfg(windows)] let online=crate::embedded::active();
             #[cfg(not(windows))] let online=false;
             // With nothing loaded there may still be a song on show from the last session.
@@ -1923,7 +1946,7 @@ mod tests {
         let media=Media::File(path.clone());let track=favourites()[0].clone();
         let generation=app().play_generation.fetch_add(1,SeqCst)+1;
         app().native_race.store(generation,SeqCst);
-        {let mut d=app().data.lock().unwrap();d.current=Some(track.clone());d.pending=Some(track.clone());d.preparing=true;}
+        {let mut d=app().data.hold();d.current=Some(track.clone());d.pending=Some(track.clone());d.preparing=true;}
         crate::embedded::load(&track.id);
         embedded_event(json!({"id":track.id,"error":150}));
         assert!(!crate::embedded::active());assert_eq!(app().play_generation.load(SeqCst),generation);
@@ -1934,7 +1957,7 @@ mod tests {
         // An embedded winner invalidates its pending native decoder.
         let second=favourites()[1].clone();let generation=app().play_generation.fetch_add(1,SeqCst)+1;
         app().native_race.store(generation,SeqCst);
-        {let mut d=app().data.lock().unwrap();d.current=Some(second.clone());d.pending=Some(second.clone());d.preparing=true;}
+        {let mut d=app().data.hold();d.current=Some(second.clone());d.pending=Some(second.clone());d.preparing=true;}
         crate::embedded::load(&second.id);
         embedded_event(json!({"id":second.id,"state":1,"position":0.,"duration":100.}));
         assert_ne!(app().play_generation.load(SeqCst),generation);
@@ -1942,7 +1965,7 @@ mod tests {
         assert!(crate::embedded::active(),"losing decoder must not stop the winner");
         crate::embedded::leave();
         // Ready songs bypass the embedded startup even when WebView is available.
-        let third=favourites()[2].clone();app().ready.lock().unwrap().insert(third.id.clone(),(media.clone(),prepare_audio(&media).unwrap()));
+        let third=favourites()[2].clone();app().ready.hold().insert(third.id.clone(),(media.clone(),prepare_audio(&media).unwrap()));
         let started=std::time::Instant::now();play(third.clone(),None);wait(&third.id);
         assert!(!crate::embedded::active());assert!(started.elapsed()<Duration::from_millis(500));
         println!("preloaded selection playing in {:?}; rejection handoff and single winner verified",started.elapsed());
@@ -1957,15 +1980,15 @@ mod tests {
         let base=std::env::temp_dir().join(format!("nigtube-handoff-{}",std::process::id()));let first=base.with_extension("first.wav");let second=base.with_extension("second.wav");wav(&first);wav(&second);
         init();let tracks=favourites();
         let media=Media::File(first.clone());let prepared=prepare_audio(&media).unwrap();let state=app().clone();let id=tracks[0].id.clone();
-        state.warming.lock().unwrap().insert(id.clone());
-        let preload=std::thread::spawn(move||{let _guard=WarmGuard{state:state.clone(),id:id.clone()};std::thread::sleep(Duration::from_millis(250));assert!(still_wanted(&state,&id,0));state.ready.lock().unwrap().insert(id,(media,prepared));});
+        state.warming.hold().insert(id.clone());
+        let preload=std::thread::spawn(move||{let _guard=WarmGuard{state:state.clone(),id:id.clone()};std::thread::sleep(Duration::from_millis(250));assert!(still_wanted(&state,&id,0));state.ready.hold().insert(id,(media,prepared));});
         let started=std::time::Instant::now();play(tracks[0].clone(),Some(base.with_extension("must-not-open.wav").to_string_lossy().into()));warm(Vec::new());
         wait_for(|s|s.playing&&s.audio.loaded_track==tracks[0].id);preload.join().unwrap();assert!(started.elapsed()<Duration::from_secs(2));assert!(snapshot().error.is_empty());
         let original=snapshot().volume;
         for percent in [0.,50.,100.]{let gain=crate::audio::volume_from_percent(percent);volume(gain);wait_for(|s|(s.audio.applied_volume-gain).abs()<0.00001);}
         volume(original);wait_for(|s|(s.audio.applied_volume-original).abs()<0.00001);
         let before=snapshot().position;let generation=app().play_generation.fetch_add(1,std::sync::atomic::Ordering::SeqCst)+1;
-        {let mut s=app().data.lock().unwrap();s.preparing=true;s.pending=Some(tracks[1].clone());}
+        {let mut s=app().data.hold();s.preparing=true;s.pending=Some(tracks[1].clone());}
         app().audio.send(Audio::Preparing(generation)).unwrap();std::thread::sleep(Duration::from_millis(350));let during=snapshot();assert!(during.playing);assert_eq!(during.current.unwrap().id,tracks[0].id);assert!(during.position>before+0.15);
         play(tracks[2].clone(),Some(base.with_extension("missing.wav").to_string_lossy().into()));wait_for(|s|!s.preparing&&!s.error.is_empty());let failed=snapshot();assert!(failed.playing);assert_eq!(failed.current.unwrap().id,tracks[0].id);assert!(failed.pending.is_none());
         play(tracks[1].clone(),Some(second.to_string_lossy().into()));wait_for(|s|s.playing&&!s.preparing&&s.current.as_ref().is_some_and(|t|t.id==tracks[1].id));
@@ -2004,7 +2027,7 @@ mod tests {
         let s = snapshot();
         assert!(!s.playing && s.position == 9. && s.current.as_ref().unwrap().id == songs[0].id, "{s:?}");
         seek(15.);
-        *app().last_local.lock().unwrap() = Some((songs[0].id.clone(), low.clone()));
+        *app().last_local.hold() = Some((songs[0].id.clone(), low.clone()));
         toggle();
         let s = wait("resumed", &|s| s.playing);
         assert!((14.9..16.5).contains(&s.position), "resumed at {}", s.position);
@@ -2033,10 +2056,10 @@ mod tests {
         let path = std::env::temp_dir().join(format!("nigtube-download-{}.m4a", std::process::id()));
         let last = std::sync::Mutex::new(0f32);
         let started = std::time::Instant::now();
-        save_stream(&stream, &path, &|p| *last.lock().unwrap() = p, &|| false).expect("save stream");
+        save_stream(&stream, &path, &|p| *last.hold() = p, &|| false).expect("save stream");
         let size = fs::metadata(&path).unwrap().len();
         assert!(size > 1_000_000, "a whole song, got {size} bytes");
-        assert!(*last.lock().unwrap() > 99.);
+        assert!(*last.hold() > 99.);
         let mut audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
         assert!(audio.duration > 200., "duration {}", audio.duration);
         assert!(audio.source.next().is_some());
@@ -2078,7 +2101,7 @@ mod tests {
         let stream = ResolvedStream { url: range_server(bytes.clone()), headers: Default::default(), duration: 0., resolved: std::time::Instant::now(), available_at: None, ttl: Duration::from_secs(60), direct: true, video: String::new() };
         let path = std::env::temp_dir().join(format!("nigtube-range-{}.m4a", std::process::id()));
         let seen = Mutex::new(Vec::new());
-        save_stream(&stream, &path, &|p| seen.lock().unwrap().push(p), &|| false).expect("save");
+        save_stream(&stream, &path, &|p| seen.hold().push(p), &|| false).expect("save");
         assert_eq!(fs::read(&path).unwrap(), bytes, "saved file matches byte for byte");
         let seen = seen.into_inner().unwrap();
         assert!(seen.windows(2).all(|w| w[0] <= w[1]) && *seen.last().unwrap() >= 99.9);
@@ -2235,13 +2258,13 @@ mod tests {
 
 pub fn restore_music_connection()->Result<()>{
     crate::music::home()?;
-    app().data.lock().unwrap().connected=true;
+    app().data.hold().connected=true;
     Ok(())
 }
 pub fn connect_music_browser(raw: String) -> Result<()> {
     let result = crate::music::connect_browser(&raw);
     if result.is_ok() {
-        app().data.lock().unwrap().connected = true;
+        app().data.hold().connected = true;
     }
     result
 }

@@ -5,6 +5,7 @@ mod buttons;
 #[cfg(not(target_arch = "wasm32"))]
 mod cover_loader;
 mod glass;
+mod hold;
 mod icons;
 mod lyrics;
 mod model;
@@ -37,6 +38,9 @@ mod desktop;
 mod embedded;
 #[cfg(feature="desktop")]
 mod signin;
+#[cfg(feature="desktop")]
+mod crash;
+use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
 use std::sync::{mpsc, Arc, Mutex};
@@ -47,6 +51,7 @@ const MIN_WINDOW: [f32; 2] = [900., 520.];
 const HISTORY: usize = 200;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    crash::install();
     native::init();
     let preview=std::env::args().any(|a|a=="--render-preview");
     let size=std::env::args().position(|a|a=="--preview-size").and_then(|i|std::env::args().nth(i+1)).and_then(|v|v.split_once('x').and_then(|(w,h)|Some([w.parse::<f32>().ok()?,h.parse::<f32>().ok()?]))).unwrap_or([1460.,960.]);
@@ -400,7 +405,7 @@ impl Nigtube {
             busy: false,
             error: String::new(),
             hidden_audio_error: String::new(),
-            notice: String::new(),
+            notice: if launch_args.iter().all(|a| a != "--render-preview") && crash::take_crashed() { "NIGTUBE closed unexpectedly last time. Settings has the crash log.".into() } else { String::new() },
             notice_action: None,
             notice_since: std::time::Instant::now(),
             tx,
@@ -1154,7 +1159,7 @@ impl Nigtube {
             painter.add(egui::PaintCallback {
                 rect: screen,
                 callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| {
-                    shader.lock().unwrap().paint(painter.gl(), &frame);
+                    shader.hold().paint(painter.gl(), &frame);
                 })),
             });
             // A faint outline keeps each pane's edge clear for low vision, over any backdrop.
@@ -1506,7 +1511,7 @@ impl eframe::App for Nigtube {
         self.save_preferences();
         self.save_session(true);
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
-            shader.lock().unwrap().destroy(gl);
+            shader.hold().destroy(gl);
         }
     }
 }

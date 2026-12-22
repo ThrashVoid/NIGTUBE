@@ -1,3 +1,4 @@
+use crate::hold::Hold;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -208,7 +209,7 @@ mod dsp {
             }
             let w = std::f32::consts::TAU * hz.min(sr * 0.45) / sr;
             let a = 10f32.powf(gain / 40.);
-            let alpha = w.sin() / (2. * 1.4142135);
+            let alpha = w.sin() / (2. * std::f32::consts::SQRT_2);
             let a0 = 1. + alpha / a;
             Self {
                 b0: (1. + alpha * a) / a0,
@@ -411,7 +412,7 @@ mod dsp {
     }
     impl<S: rodio::Source> FxSource<S> {
         pub fn new(source: S, shared: Arc<Mutex<Effects>>) -> Self {
-            let settings = shared.lock().unwrap().clone();
+            let settings = shared.hold().clone();
             let processor = Processor::new(source.sample_rate(), &settings);
             let channels = source.channels() as usize;
             Self {

@@ -131,7 +131,11 @@ impl Nigtube {
             update::AUTO.store(self.auto_update, std::sync::atomic::Ordering::Relaxed);
             self.save_preferences();
         }
-        note(ui, "Updates come from nigtube.vercel.app. Each one is checked against its SHA-256 before it runs, installs into the same folder, and keeps your settings, history and downloads.");
+        if crate::crash::log_file().is_file() {
+            ui.add_space(space::S);
+            if buttons::pill(ui, Some(Icon::Folder), "Show crash log", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("What went wrong when NIGTUBE last had a problem. It stays on this computer.").clicked() { crate::native::reveal(crate::crash::log_file().to_string_lossy().into()); }
+        }
+        note(ui, "Updates come from nigtube.vercel.app. Each one is checked against its SHA-256 before it runs, installs into the same folder, and keeps your settings, history and downloads. The song finder, yt-dlp, updates itself from its makers' GitHub page.");
     }
 
     /// Downloads and starts an update off the UI thread; NIGTUBE closes once the installer runs.

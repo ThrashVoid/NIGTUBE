@@ -3,6 +3,7 @@
 //! six hours), downloads the installer when asked, checks the hash, then runs the installer
 //! silently: it replaces NIGTUBE in the folder it was installed to, keeps every setting and
 //! download, and opens NIGTUBE again.
+use crate::hold::Hold;
 use serde::Deserialize;
 use std::{io::{Read, Write}, path::PathBuf, sync::Mutex, time::Duration};
 
@@ -22,6 +23,27 @@ pub struct Release {
     pub notes: String,
     #[serde(default)]
     pub size: u64,
+    /// Ed25519 over `signed_text`, in base64 (see scripts/sign-update.sh).
+    #[serde(default)]
+    pub signature: String,
+}
+
+/// The public half of the key updates are signed with, in base64, from `update-key.pub` when
+/// NIGTUBE was built. Empty: updates aren't signed, and only the checksum is compared.
+const KEY: &str = env!("NIGTUBE_UPDATE_KEY");
+
+fn signed_text(release: &Release) -> String {
+    format!("nigtube-update\n{}\n{}\n{}\n", release.build, release.url, release.sha256)
+}
+
+/// Whether `release` was signed by the holder of `key`; always, when there is no key.
+fn trusted(release: &Release, key: &str) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    if key.trim().is_empty() { return Ok(()); }
+    let wrong = "This update isn't signed by NIGTUBE's maker, so it won't be installed.";
+    let key = STANDARD.decode(key.trim()).map_err(|_| wrong)?;
+    let signature = STANDARD.decode(release.signature.trim()).map_err(|_| wrong)?;
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(signed_text(release).as_bytes(), &signature).map_err(|_| wrong.to_string())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -39,8 +61,8 @@ pub enum State {
 
 static STATE: Mutex<State> = Mutex::new(State::Idle);
 
-pub fn state() -> State { STATE.lock().unwrap().clone() }
-fn set(state: State) { *STATE.lock().unwrap() = state; }
+pub fn state() -> State { STATE.hold().clone() }
+fn set(state: State) { *STATE.hold() = state; }
 
 /// Build numbers as numbers, part by part: 2026.12.21 < 2026.12.21.2 < 2027.1.3.
 fn parts(build: &str) -> Option<Vec<u64>> {
@@ -67,7 +89,9 @@ pub fn check() {
     let result = (|| -> Result<Option<Release>, String> {
         let release: Release = client()?.get(format!("{MANIFEST}?from={BUILD}")).send().map_err(|e| e.to_string())?
             .error_for_status().map_err(|e| e.to_string())?.json().map_err(|e| e.to_string())?;
-        Ok(newer(&release.build, BUILD).then_some(release))
+        if !newer(&release.build, BUILD) { return Ok(None); }
+        trusted(&release, KEY)?;
+        Ok(Some(release))
     })();
     set(match result {
         Ok(Some(release)) => State::Available(release),
@@ -79,6 +103,7 @@ pub fn check() {
 /// Downloads the installer, checks its SHA-256, starts it silently and returns true when
 /// NIGTUBE should now close (the installer reopens it when done).
 pub fn install(release: Release) -> bool {
+    if let Err(e) = trusted(&release, KEY) { set(State::Failed(e)); return false; }
     set(State::Downloading(release.clone(), 0.));
     match download(&release) {
         Ok(path) => match launch(&path) {
@@ -144,6 +169,45 @@ mod tests {
         assert!(!super::newer("garbage", "2026.12.20"));
     }
     #[test]
+    fn only_signed_updates_pass_once_there_is_a_key() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use ring::signature::KeyPair;
+        let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+        let key = STANDARD.encode(pair.public_key().as_ref());
+        let mut r = super::Release { build: "2027.1.1".into(), url: "/a.exe".into(), sha256: "ab".into(), notes: String::new(), size: 0, signature: String::new() };
+        assert!(super::trusted(&r, "").is_ok(), "no key: as before");
+        assert!(super::trusted(&r, &key).is_err(), "unsigned");
+        r.signature = STANDARD.encode(pair.sign(super::signed_text(&r).as_bytes()));
+        assert!(super::trusted(&r, &key).is_ok());
+        r.sha256 = "ac".into();
+        assert!(super::trusted(&r, &key).is_err(), "another installer under an old signature");
+    }
+    /// The signing script and this check agree on what is signed.
+    #[test]
+    #[ignore = "needs bash, python3 and openssl"]
+    fn the_signing_script_makes_signatures_that_pass() {
+        let dir = std::env::temp_dir().join(format!("nigtube-sign-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (private, public, manifest) = (dir.join("key.pem"), dir.join("key.pub"), dir.join("latest.json"));
+        std::fs::write(&manifest, r#"{"build":"2027.1.1","url":"/download/NIGTUBE-Setup.exe","sha256":"ab","size":3,"notes":"Déjà vu"}"#).unwrap();
+        let run = |args: &[&std::ffi::OsStr]| assert!(std::process::Command::new("bash").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/sign-update.sh")).args(args).env("UPDATE_KEY_PUB", &public).status().unwrap().success());
+        run(&["new-key".as_ref(), private.as_ref()]);
+        run(&["sign".as_ref(), private.as_ref(), manifest.as_ref()]);
+        let release: super::Release = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+        assert_eq!((release.notes.as_str(), release.size), ("Déjà vu", 3));
+        super::trusted(&release, &std::fs::read_to_string(&public).unwrap()).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn ytdlp_updates_are_spaced_out() {
+        assert!(super::ytdlp_due(None, 1_000_000, false));
+        assert!(!super::ytdlp_due(Some(1_000_000), 1_000_000 + 3600, true));
+        assert!(super::ytdlp_due(Some(1_000_000), 1_000_000 + 13 * 3600, true), "sooner when lookups fail");
+        assert!(!super::ytdlp_due(Some(1_000_000), 1_000_000 + 13 * 3600, false));
+        assert!(super::ytdlp_due(Some(1_000_000), 1_000_000 + 4 * 86400, false));
+        assert!(super::ytdlp_due(Some(9_000_000), 1_000_000, false), "a clock that was set back");
+    }
+    #[test]
     fn manifest_parses() {
         let r: super::Release = serde_json::from_str(r#"{"build":"2026.12.21","url":"/download/NIGTUBE-Setup.exe","sha256":"ab","notes":"Fixes"}"#).unwrap();
         assert_eq!(r.build, "2026.12.21");
@@ -154,6 +218,30 @@ mod tests {
 /// Whether the background check runs (the Settings switch).
 pub static AUTO: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Whether yt-dlp should look for its own update: every three days, or twice a day while it
+/// can't find songs, which usually means YouTube changed something.
+fn ytdlp_due(last: Option<u64>, now: u64, failing: bool) -> bool {
+    let gap = if failing { 12 * 3600 } else { 3 * 86400 };
+    last.is_none_or(|last| last > now || now - last >= gap)
+}
+
+/// Lets the bundled yt-dlp update itself, in the background. It gets the new version from its
+/// makers' GitHub releases and checks it against their published checksums.
+pub fn refresh_ytdlp(failing: bool) {
+    static RUNNING: Mutex<()> = Mutex::new(());
+    if !AUTO.load(std::sync::atomic::Ordering::Relaxed) { return; }
+    let Some(mut command) = crate::native::bundled_ytdlp() else { return };
+    std::thread::spawn(move || {
+        let Ok(_running) = RUNNING.try_lock() else { return };
+        let stamp = crate::native::data_dir().join("yt-dlp-checked.txt");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+        if !ytdlp_due(std::fs::read_to_string(&stamp).ok().and_then(|s| s.trim().parse().ok()), now, failing) { return; }
+        let _ = crate::store::write(&stamp, now.to_string().as_bytes());
+        let done = command.args(["--ignore-config", "--update-to", "stable"]).stdin(std::process::Stdio::null()).output();
+        crate::trace::log("yt-dlp.update", format_args!("{}", match &done { Ok(o) if o.status.success() => "checked".to_string(), Ok(o) => format!("failed: {}", o.status), Err(e) => e.to_string() }));
+    });
+}
+
 /// Checks a few seconds after start, then every six hours, while `AUTO` is on.
 pub fn start_checks(ctx: eframe::egui::Context) {
     if BUILD == "dev" { return; }
@@ -163,6 +251,7 @@ pub fn start_checks(ctx: eframe::egui::Context) {
             if AUTO.load(std::sync::atomic::Ordering::Relaxed) {
                 check();
                 ctx.request_repaint();
+                refresh_ytdlp(false);
             }
             std::thread::sleep(Duration::from_secs(6 * 3600));
         }

@@ -4,6 +4,7 @@
 //! the rest of the session, so a Home page that asks for a hundred covers at once can leave
 //! a few blank for good. This one fetches at most `WORKERS` covers at a time, retries a
 //! failed fetch, and lets a cover that still failed be fetched again after `RETRY_AFTER`.
+use crate::hold::Hold;
 use eframe::egui::{
     load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, LoadError},
     mutex::Mutex,
@@ -45,7 +46,7 @@ impl CoverLoader {
             let rx = rx.clone();
             let cache = cache.clone();
             std::thread::spawn(move || loop {
-                let job = rx.lock().unwrap().recv();
+                let job = rx.hold().recv();
                 let Ok((uri, ctx)) = job else { return };
                 let entry = match fetch(&uri) {
                     Ok((bytes, mime)) => Entry::Ready(bytes, mime, Instant::now()),
@@ -162,7 +163,7 @@ impl CoverImages {
             let rx = rx.clone();
             let cache = cache.clone();
             std::thread::spawn(move || loop {
-                let job = rx.lock().unwrap().recv();
+                let job = rx.hold().recv();
                 let Ok((uri, bytes, ctx)) = job else { return };
                 let decoded = match decode(&bytes) { Ok(image) => Decoded::Ready(Arc::new(image)), Err(e) => Decoded::Failed(e) };
                 let filled = match cache.lock().get_mut(&uri) {
@@ -252,7 +253,7 @@ impl eframe::egui::load::ImageLoader for CoverImages {
 static SEEN: std::sync::Mutex<Option<HashMap<String, Instant>>> = std::sync::Mutex::new(None);
 
 pub fn mark_used(uri: &str) {
-    let mut seen = SEEN.lock().unwrap();
+    let mut seen = SEEN.hold();
     let seen = seen.get_or_insert_with(HashMap::new);
     match seen.get_mut(uri) { Some(at) => *at = Instant::now(), None => { seen.insert(uri.to_owned(), Instant::now()); } }
 }
@@ -260,7 +261,7 @@ pub fn mark_used(uri: &str) {
 /// Forgets the textures of covers not drawn in the last `idle`.
 pub fn release_unused(ctx: &eframe::egui::Context, idle: Duration) {
     let stale: Vec<String> = {
-        let mut seen = SEEN.lock().unwrap();
+        let mut seen = SEEN.hold();
         let Some(seen) = seen.as_mut() else { return };
         let stale: Vec<String> = seen.iter().filter(|(_, at)| at.elapsed() > idle).map(|(k, _)| k.clone()).collect();
         for k in &stale { seen.remove(k); }

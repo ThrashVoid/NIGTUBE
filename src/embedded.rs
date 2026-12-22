@@ -1,4 +1,5 @@
 //! Visible YouTube IFrame player hosted by Windows WebView2, controlled from Rust.
+use crate::hold::Hold;
 use serde_json::{json, Value};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -45,7 +46,7 @@ pub fn active() -> bool {
     ACTIVE.load(Ordering::Relaxed)
 }
 fn send(v: Value) {
-    let _ = channel().0.lock().unwrap().send(v);
+    let _ = channel().0.hold().send(v);
 }
 pub fn load(id: &str) {
     ACTIVE.store(true, Ordering::Relaxed);
@@ -68,10 +69,10 @@ pub struct Player {
 }
 impl Player {
     pub fn new(window: &impl raw_window_handle::HasWindowHandle, egui_ctx: &eframe::egui::Context) -> Result<Self, String> {
-        let rx = channel().1.lock().unwrap().take().ok_or("Player already open")?;
+        let rx = channel().1.hold().take().ok_or("Player already open")?;
         match Self::open(window, egui_ctx) {
             Ok((view, context, server)) => Ok(Self { view, _context: context, server, rx: Some(rx), last: None, loading: None }),
-            Err(e) => { *channel().1.lock().unwrap() = Some(rx); Err(e) }
+            Err(e) => { *channel().1.hold() = Some(rx); Err(e) }
         }
     }
     fn open(window: &impl raw_window_handle::HasWindowHandle, egui_ctx: &eframe::egui::Context) -> Result<(wry::WebView, wry::WebContext, std::sync::Arc<tiny_http::Server>), String> {
@@ -233,12 +234,12 @@ impl Drop for Player {
         self.server.unblock();
         if let Some(rx) = self.rx.take() {
             while rx.try_recv().is_ok() {}
-            *channel().1.lock().unwrap() = Some(rx);
+            *channel().1.hold() = Some(rx);
         }
     }
 }
 
 #[cfg(test)]
 pub(crate) fn test_commands() -> mpsc::Receiver<Value> {
-    channel().1.lock().unwrap().take().expect("commands taken once")
+    channel().1.hold().take().expect("commands taken once")
 }
