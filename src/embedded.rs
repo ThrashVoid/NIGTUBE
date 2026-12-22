@@ -140,6 +140,7 @@ impl Player {
                     title: "Embedded player check".into(),
                     artist: "YouTube Developers".into(),
                     image: String::new(),
+                    ..Default::default()
                 },
                 None,
             );
