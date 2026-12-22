@@ -40,6 +40,9 @@ use model::*;
 use std::sync::{mpsc, Arc, Mutex};
 /// Home warms only this many first-shelf tracks, once the final feed arrives.
 const HOME_WARM_TRACKS: usize = 4;
+const MIN_WINDOW: [f32; 2] = [900., 520.];
+/// Songs remembered in the listening history.
+const HISTORY: usize = 200;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     native::init();
@@ -53,7 +56,7 @@ fn main() -> eframe::Result {
             .with_visible(!preview)
             .with_inner_size(size)
             // Fits a 1366×768 laptop at 125% and a 1080p one at 150%, taskbar and title bar included.
-            .with_min_inner_size([900., 520.])
+            .with_min_inner_size(if std::env::args().any(|a| a == "--preview-mini") { ui::mini::MINI } else { MIN_WINDOW })
             // Opaque: the glass frosts the app's own backdrop, never the desktop behind it.
             .with_transparent(false),
         renderer: eframe::Renderer::Glow,
@@ -125,6 +128,9 @@ impl Tx {
 /// What a notification's button opens.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum NoticeAction { Queue, Downloads }
+/// When playback stops by itself.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Sleep { At(std::time::Instant), EndOfSong }
 /// The "Add to playlist" window.
 #[derive(Default)]
 pub(crate) struct PlaylistPicker {
@@ -135,6 +141,13 @@ pub(crate) struct PlaylistPicker {
     pub error: String,
 }
 struct Nigtube {
+    sleep: Option<Sleep>,
+    /// The window as it was before it became the mini player.
+    mini: Option<ui::mini::Before>,
+    /// What was last written of the queue and of the place in the song, and when.
+    saved_queue: u64,
+    saved_place: (String, i64),
+    saved_at: std::time::Instant,
     /// An account's likes and playlists can be read and changed.
     library: bool,
     liked: std::collections::HashMap<String, bool>,
@@ -309,13 +322,32 @@ impl Nigtube {
             update::AUTO.store(preferences["autoUpdate"].as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
             update::start_checks(cc.egui_ctx.clone());
         }
+        #[cfg(feature = "desktop")]
+        let restored = {
+            // Previews and checks start empty.
+            if launch_args.iter().any(|a| ["--render-preview", "--online-check", "--bridge-check"].contains(&a.as_str())) { Default::default() } else {
+                let (queue, last) = native::last_session();
+                if let Some(track) = queue.current().filter(|t| t.id == last.id).cloned() {
+                    native::restore(track.clone(), last.position, last.duration);
+                    native::warm(vec![track]);
+                }
+                queue
+            }
+        };
+        #[cfg(not(feature = "desktop"))]
+        let restored = queue::Queue::default();
         Self {
+            sleep: None,
+            mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
+            saved_queue: restored.fingerprint(),
+            saved_place: Default::default(),
+            saved_at: std::time::Instant::now(),
             library: false,
             liked: Default::default(),
             picker: None,
             autoplay: preferences["autoplay"].as_bool().unwrap_or(true),
             radio_for: String::new(),
-            queue: queue::Queue::default(),
+            queue: restored,
             queue_open: launch_args.iter().any(|a|a=="--preview-queue"),
             queue_drag: None,
             ended_seen: 0,
@@ -979,8 +1011,20 @@ impl Nigtube {
         }
         if self.snapshot.ended!=self.ended_seen {
             self.ended_seen=self.snapshot.ended;
-            if let Some(track)=self.queue.advance(false,true){self.auto_started=true;self.start(track);}
+            if self.sleep == Some(Sleep::EndOfSong) {
+                // A crossfade asks for the next song early; this one still plays to its end.
+                if self.snapshot.finished { self.sleep = None; }
+            }
+            else if let Some(track)=self.queue.advance(false,true){self.auto_started=true;self.start(track);}
         }
+        if let Some(Sleep::At(at)) = self.sleep {
+            if std::time::Instant::now() >= at {
+                self.sleep = None;
+                #[cfg(feature = "desktop")] if self.snapshot.playing { native::set_playing(false); }
+                self.show_notice("Sleep timer: playback paused", None);
+            }
+        }
+        self.save_session(false);
         if self.snapshot.failed!=self.failed_seen {
             self.failed_seen=self.snapshot.failed;
             self.song_failed();
@@ -1031,7 +1075,7 @@ impl Nigtube {
                             .as_secs(),
                     },
                 );
-                self.recent.truncate(25);
+                self.recent.truncate(HISTORY);
                 #[cfg(feature = "desktop")]
                 if !trace::flag("--online-check")&&!trace::flag("--bridge-check"){native::save_history(&self.recent);}
             }
@@ -1143,6 +1187,28 @@ impl Nigtube {
         let Some(next) = self.queue.advance(false, false).filter(|t| t.id != failed.id) else { return };
         self.show_notice(&format!("Skipped “{}”: it couldn't be played", lyrics::clean(&failed).0), Some(NoticeAction::Queue));
         self.start(next);
+    }
+    /// Keeps the queue and the place in the song on disk, for the next time NIGTUBE opens.
+    fn save_session(&mut self, now: bool) {
+        if self.preview_path.is_some() || (!now && self.saved_at.elapsed() < std::time::Duration::from_secs(5)) { return; }
+        self.saved_at = std::time::Instant::now();
+        #[cfg(feature = "desktop")]
+        {
+            if trace::flag("--online-check") || trace::flag("--bridge-check") { return; }
+            let queue = self.queue.fingerprint();
+            if queue != self.saved_queue {
+                self.saved_queue = queue;
+                native::save_queue(&self.queue);
+            }
+            let s = &self.snapshot;
+            // A song that played to its end starts over next time.
+            let position = if s.finished { 0. } else { s.position };
+            let place = (s.current.as_ref().map(|t| t.id.clone()).unwrap_or_default(), position as i64);
+            if place != self.saved_place {
+                native::save_last_played(&native::LastPlayed { id: place.0.clone(), position, duration: s.duration });
+                self.saved_place = place;
+            }
+        }
     }
     fn show_notice(&mut self,message:&str,action:Option<NoticeAction>){self.notice_action=action;self.notice=message.into();self.notice_since=std::time::Instant::now();}
     /// Now Playing shows the lyrics beside the song, so opening the lyrics opens it.
@@ -1332,14 +1398,16 @@ impl eframe::App for Nigtube {
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-            if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
+            if self.mini.is_some() { self.toggle_mini(ctx); }
+            else if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
             else if self.full_player { self.close_full_player(ctx); }
         }
-        if ctx.input(|i| i.key_pressed(egui::Key::F11)) {
+        if self.mini.is_none() && ctx.input(|i| i.key_pressed(egui::Key::F11)) {
             let fullscreen = !Self::os_fullscreen(ctx);
             if fullscreen && !self.full_player { self.full_player = true; }
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::M)) { self.toggle_mini(ctx); }
         let screen = ctx.content_rect();
         self.online_bounds=None;
         theme::set_accent(ctx, self.accent);
@@ -1356,7 +1424,9 @@ impl eframe::App for Nigtube {
         let open = ctx.animate_bool_with_time(egui::Id::new("sidebar-open"), self.sidebar_open, theme::MOTION * 2.5 * if self.live { 1. } else { 0. });
         // Full screen keeps the floating sidebar (navigation and player); only the rail goes.
         let layout = ui::shell::shell_layout(screen, !self.full_player && ((screen.width() > 1140. && has_session) || embedded_active), open);
-        if self.full_player {
+        if self.mini.is_some() {
+            self.mini_view(ctx, screen);
+        } else if self.full_player {
             self.full_player_view(ctx, screen, layout, open);
         } else {
             self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.top, theme::radius::XXL), (layout.main, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
@@ -1366,11 +1436,13 @@ impl eframe::App for Nigtube {
             self.main_panel(ctx, layout.main);
             if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
         }
-        self.queue_panel(ctx, layout.sidebar);
-        self.notice_toast(ctx);
-        self.connect_dialog(ctx);
-        self.playlist_dialog(ctx);
-        if self.audio_settings {
+        if self.mini.is_none() {
+            self.queue_panel(ctx, layout.sidebar);
+            self.notice_toast(ctx);
+            self.connect_dialog(ctx);
+            self.playlist_dialog(ctx);
+        }
+        if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
         #[cfg(all(windows,feature="desktop"))]
@@ -1426,6 +1498,7 @@ impl eframe::App for Nigtube {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         #[cfg(feature = "desktop")]
         self.save_preferences();
+        self.save_session(true);
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.lock().unwrap().destroy(gl);
         }

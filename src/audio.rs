@@ -154,6 +154,7 @@ pub struct Status {
     pub format: String,
     pub error: String,
     pub effects: Effects,
+    pub crossfade: f32,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -161,6 +162,8 @@ pub struct Settings {
     pub output: String,
     pub volume: f32,
     pub effects: Effects,
+    /// Seconds one song takes to fade into the next; 0 plays them one after the other.
+    pub crossfade: f32,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -168,9 +171,12 @@ impl Default for Settings {
             output: String::new(),
             volume: 0.8,
             effects: Effects::default(),
+            crossfade: 0.,
         }
     }
 }
+/// The longest crossfade offered.
+pub const MAX_CROSSFADE: f32 = 12.;
 
 #[cfg(feature = "desktop")]
 mod dsp {

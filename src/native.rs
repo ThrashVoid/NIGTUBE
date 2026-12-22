@@ -29,6 +29,9 @@ struct State {
     active_key: Mutex<Option<String>>,
     last_local: Mutex<Option<(String,PathBuf)>>,
     volume_edit:Mutex<std::time::Instant>,
+    /// A song shown but not loaded yet (the last one of the previous session), and where in it
+    /// to start.
+    resume: Mutex<Option<(String, f64)>>,
 }
 #[derive(Clone)]
 struct ResolvedStream {
@@ -79,6 +82,7 @@ enum Audio {
     Seek(f64),
     Output(String),
     Effects(crate::audio::Effects),
+    Crossfade(f32),
     Refresh,
 }
 pub(crate) fn data_dir() -> PathBuf {
@@ -451,6 +455,7 @@ pub fn init() {
             audio: crate::audio::Status {
                 selected: audio_config.output,
                 effects: audio_config.effects,
+                crossfade: audio_config.crossfade,
                 ..Default::default()
             },
             ..Default::default()
@@ -469,6 +474,7 @@ pub fn init() {
         active_key: Mutex::new(None),
         last_local: Mutex::new(None),
         volume_edit:Mutex::new(std::time::Instant::now()-Duration::from_secs(1)),
+        resume: Mutex::new(None),
     });
     APP.set(state.clone()).ok();
     let download_state = state.clone();
@@ -773,6 +779,7 @@ fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
         if crate::embedded::active(){crate::embedded::leave();}
     }
     let state = app().clone();
+    { let mut resume = state.resume.lock().unwrap(); if resume.as_ref().is_some_and(|(id, _)| *id != track.id) { *resume = None; } }
     {let d=state.data.lock().unwrap();if d.preparing&&d.pending.as_ref().is_some_and(|t|t.id==track.id){return;}}
     let generation = state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     {
@@ -1168,10 +1175,27 @@ pub fn embedded_event(v:Value){
         if let Some(percent)=v["volume"].as_f64().filter(|v|v.is_finite()&&*v>=0.&&*v<=100.){let gain=percent as f32/100.;if (d.volume-gain).abs()>0.005{d.volume=gain;let _=app().audio.send(Audio::Volume);}}
     }
 }
-pub fn set_playing(value:bool){#[cfg(windows)]if crate::embedded::active(){crate::embedded::control(if value{"play"}else{"pause"},0.);return;}if value{let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}}let _=app().audio.send(Audio::Playing(value));}
+/// Shows the song the last session ended with, paused where it was. Playing it starts it there.
+pub fn restore(track: Track, position: f64, duration: f64) {
+    let state = app();
+    *state.resume.lock().unwrap() = Some((track.id.clone(), position));
+    let mut d = state.data.lock().unwrap();
+    d.position = position;
+    d.duration = duration;
+    d.current = Some(track);
+}
+/// The restored song, if it still waits to be loaded.
+fn waiting() -> Option<Track> {
+    let id = app().resume.lock().unwrap().as_ref().map(|(id, _)| id.clone())?;
+    app().data.lock().unwrap().current.clone().filter(|t| t.id == id)
+}
+/// Seconds each song fades into the next.
+pub fn crossfade(seconds: f32) { let _ = app().audio.send(Audio::Crossfade(seconds)); }
+pub fn set_playing(value:bool){if let Some(t)=waiting(){if value{play(t,None);}return;}#[cfg(windows)]if crate::embedded::active(){crate::embedded::control(if value{"play"}else{"pause"},0.);return;}if value{let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}}let _=app().audio.send(Audio::Playing(value));}
 pub fn stop(){#[cfg(windows)]if crate::embedded::active(){crate::embedded::leave();}let _=app().audio.send(Audio::Stop);}
 pub fn toggle() {
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("toggle",0.);return;}
+    if let Some(t)=waiting(){if !snapshot().preparing{play(t,None);}return;}
     let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}
     let _ = app().audio.send(Audio::Toggle);
 }
@@ -1184,6 +1208,11 @@ pub fn volume(v: f32) {
 }
 pub fn seek(v: f64) {
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("seek",v);return;}
+    if waiting().is_some() {
+        if let Some((_, at)) = app().resume.lock().unwrap().as_mut() { *at = v.max(0.); }
+        app().data.lock().unwrap().position = v.max(0.);
+        return;
+    }
     let _ = app().audio.send(Audio::Seek(v.max(0.)));
 }
 pub fn folder() {
@@ -1203,6 +1232,7 @@ pub fn audio_preferences() -> crate::audio::Settings {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     c.effects.sanitize();
+    c.crossfade = if c.crossfade.is_finite() { c.crossfade.clamp(0., crate::audio::MAX_CROSSFADE) } else { 0. };
     c.volume = if c.volume.is_finite() {
         c.volume.clamp(0., 1.)
     } else {
@@ -1275,6 +1305,19 @@ fn output_devices() -> Vec<(crate::audio::Device, rodio::cpal::Device)> {
             ))
         })
         .collect()
+}
+/// The song that is ending, while the next one fades in over it.
+struct Fade { sink: rodio::Sink, started: std::time::Instant, seconds: f32 }
+/// How loud the ending and the starting song are, `t` of the way through a fade. The two
+/// together stay equally loud throughout.
+fn fade_gains(t: f32) -> (f32, f32) {
+    let angle = t.clamp(0., 1.) * std::f32::consts::FRAC_PI_2;
+    (angle.cos(), angle.sin())
+}
+/// How long before its end a song asks for the next one, so that can be ready to fade in.
+/// `None` for songs too short to fade, or of unknown length.
+fn fade_ahead(crossfade: f32, length: f64) -> Option<f64> {
+    (crossfade >= 0.5 && length > crossfade as f64 * 3. + 10.).then_some(crossfade as f64 + 1.)
 }
 struct AudioRoute {
     sink: rodio::Sink,
@@ -1536,11 +1579,22 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
     let mut checked = std::time::Instant::now() - Duration::from_secs(2);
     let mut dirty: Option<std::time::Instant> = None;
     let mut shown = 0;
+    let mut length = 0.;
+    // Whether this song has already asked for the next one, ahead of its end.
+    let mut asked = false;
+    let mut fade: Option<Fade> = None;
+    let loud = |v: f32| if crate::trace::flag("--online-check") { 0. } else { v };
     loop {
         let mut force = false;
         // Commands arrive at once; in between, only a playing song needs watching closely.
         let watch = wanted || state.data.lock().unwrap().preparing;
-        match rx.recv_timeout(Duration::from_millis(if watch { 50 } else { 200 })) {
+        let command = rx.recv_timeout(Duration::from_millis(if fade.is_some() { 15 } else if watch { 50 } else { 200 }));
+        // Anything done by hand ends a fade: the starting song is on its own from then on.
+        if fade.is_some() && matches!(&command, Ok(Audio::Suspend | Audio::Play(..) | Audio::Stop | Audio::Playing(false) | Audio::Toggle | Audio::Seek(_) | Audio::Output(_))) {
+            fade = None;
+            if let Some(r) = &route { r.sink.set_volume(loud(config.volume)); }
+        }
+        match command {
             Ok(Audio::Suspend)=>{if let Some(r)=&route{r.sink.stop();}file=None;wanted=false;pending_ready=None;pos=0.;}
             Ok(Audio::Preparing(generation)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
@@ -1552,11 +1606,27 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 pending_track = track.id.clone();
                 *state.last_local.lock().unwrap()=match &path{Media::File(p)=>Some((track.id.clone(),p.clone())),_=>None};
                 file = Some(path);
-                pos = 0.;
+                pos = state.resume.lock().unwrap().take().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| at);
+                // The song before asked for this one ahead of its end: fade between them.
+                let ending = route.as_mut().filter(|r| asked && wanted && !r.sink.empty()).map(|r| {
+                    let new = rodio::Sink::connect_new(r._stream.mixer());
+                    new.set_volume(0.);
+                    (std::mem::replace(&mut r.sink, new), (length - r.sink.get_pos().as_secs_f64()) as f32)
+                });
+                asked = false;
                 wanted = true;
                 if let Some(r) = &route {
-                    match r.load_prepared(prepared, 0., true, fx.clone()) {
+                    let result = r.load_prepared(prepared, 0., pos == 0., fx.clone());
+                    // Where it was left off; from the beginning if that part can't be reached.
+                    if result.is_ok() && pos > 0. {
+                        if r.sink.try_seek(Duration::from_secs_f64(pos)).is_err() { pos = 0.; }
+                        r.sink.play();
+                    }
+                    if let Some((sink, left)) = ending { fade = result.is_ok().then(|| Fade { sink, started: std::time::Instant::now(), seconds: config.crossfade.min(left).max(0.2) }); }
+                    if fade.is_none() { r.sink.set_volume(loud(config.volume)); }
+                    match result {
                         Ok(duration) => {
+                            length = duration;
                             if generation != state.play_generation.load(Ordering::SeqCst) { r.sink.stop(); continue; }
                             crate::trace::play_audible(&track.id, if matches!(file, Some(Media::File(_))) {"local file"} else {"native stream"});
                             let mut d = state.data.lock().unwrap();
@@ -1586,8 +1656,8 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
             }
             Ok(Audio::Stop) => {
                 state.play_generation.fetch_add(1,Ordering::SeqCst);
-                if let Some(r)=&route{r.sink.stop();}wanted=false;file=None;pending_ready=None;pos=0.;
-                let mut d=state.data.lock().unwrap();d.pending=None;d.preparing=false;d.current=None;d.finished=false;d.duration=0.;d.audio.loaded_track.clear();
+                if let Some(r)=&route{r.sink.stop();}wanted=false;file=None;pending_ready=None;pos=0.;*state.resume.lock().unwrap()=None;
+                let mut d=state.data.lock().unwrap();d.position=0.;d.pending=None;d.preparing=false;d.current=None;d.finished=false;d.duration=0.;d.audio.loaded_track.clear();
             }
             Ok(Audio::Playing(value)) => {wanted=value;if let Some(r)=&route{if wanted{r.sink.play();}else{r.sink.pause();}}}
             Ok(Audio::Toggle) => {
@@ -1604,15 +1674,13 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 // Apply the latest slider value, never an older queued drag event.
                 let v=state.data.lock().unwrap().volume;
                 config.volume = v;
-                if let Some(r) = &route {
-                    r.sink.set_volume(if crate::trace::flag("--online-check"){0.}else{v});
-                }
+                if let Some(r) = &route { if fade.is_none() { r.sink.set_volume(loud(v)); } }
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Seek(v)) => {
                 if let Some(r) = &route {
                     match r.sink.try_seek(Duration::from_secs_f64(v)) {
-                        Ok(()) => pos = v,
+                        Ok(()) => { pos = v; asked = false; }
                         Err(e) => state.data.lock().unwrap().audio.error = format!("Seek: {e}"),
                     }
                 } else {
@@ -1628,6 +1696,11 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 *fx.lock().unwrap() = e.clone();
                 config.effects = e.clone();
                 state.data.lock().unwrap().audio.effects = e;
+                dirty = Some(std::time::Instant::now());
+            }
+            Ok(Audio::Crossfade(seconds)) => {
+                config.crossfade = seconds.clamp(0., crate::audio::MAX_CROSSFADE);
+                state.data.lock().unwrap().audio.crossfade = config.crossfade;
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Refresh) => force = true,
@@ -1663,6 +1736,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 _ => true,
             };
             if force || failed || changed || route.is_none() {
+                fade = None;
                 if let Some(r) = &route {
                     pos = r.sink.get_pos().as_secs_f64();
                     r.sink.pause();
@@ -1699,6 +1773,7 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                                 d.audio.format = format;
                                 d.audio.error.clear();
                                 if let Some(duration) = duration {
+                                    length = duration;
                                     d.duration = duration;
                                 }
                             }
@@ -1721,16 +1796,30 @@ fn audio_worker(state: Arc<State>, rx: mpsc::Receiver<Audio>) {
                 }
             }
         }
+        if let (Some(f), Some(r)) = (&fade, &route) {
+            let t = f.started.elapsed().as_secs_f32() / f.seconds.max(0.1);
+            let (out, into) = fade_gains(t);
+            f.sink.set_volume(loud(config.volume) * out);
+            r.sink.set_volume(loud(config.volume) * into);
+            if t >= 1. || f.sink.empty() { r.sink.set_volume(loud(config.volume)); fade = None; }
+        }
         {
             let mut d = state.data.lock().unwrap();
             #[cfg(windows)] let online=crate::embedded::active();
             #[cfg(not(windows))] let online=false;
-            if !online {
+            // With nothing loaded there may still be a song on show from the last session.
+            if file.is_none() && !online { d.playing = false; if let Some(r) = &route { d.audio.applied_volume = r.sink.volume(); } }
+            else if !online {
             if let Some(r) = &route {
                 d.audio.applied_volume=r.sink.volume();
                 pos = r.sink.get_pos().as_secs_f64();
+                if !asked && wanted && !d.preparing && fade.is_none() && fade_ahead(config.crossfade, length).is_some_and(|ahead| length - pos <= ahead) {
+                    asked = true;
+                    d.ended = d.ended.wrapping_add(1);
+                }
                 if r.sink.empty() && wanted && file.is_some() {
                     wanted = false;
+                    asked = false;
                     d.finished=true;
                     if !d.preparing { d.ended=d.ended.wrapping_add(1); }
                 }
@@ -1826,6 +1915,54 @@ mod tests {
     }
 
     use super::*;
+    #[test]
+    fn fades_stay_equally_loud_and_skip_short_songs() {
+        for i in 0..=10 { let (out, into) = fade_gains(i as f32 / 10.); assert!((out * out + into * into - 1.).abs() < 1e-5); }
+        assert_eq!((fade_gains(0.), fade_gains(2.).1), ((1., 0.), 1.));
+        assert_eq!(fade_ahead(4., 200.), Some(5.));
+        assert_eq!((fade_ahead(0., 200.), fade_ahead(6., 20.), fade_ahead(6., 0.)), (None, None, None));
+    }
+    #[test]
+    #[ignore = "opens the real output with quiet generated tones"]
+    fn songs_fade_into_each_other_and_resume_where_they_were() {
+        let wait = |what: &str, check: &dyn Fn(&Snapshot) -> bool| { let t = std::time::Instant::now(); loop { let s = snapshot(); if check(&s) { return s; } assert!(t.elapsed() < Duration::from_secs(12), "{what}: {s:?}"); std::thread::sleep(Duration::from_millis(10)); } };
+        let tone = |name: &str, hz: f32| {
+            let path = std::env::temp_dir().join(format!("nigtube-{name}-{}.wav", std::process::id()));
+            let samples: Vec<u8> = (0..48000 * 24).flat_map(|i| (((i as f32 * hz * std::f32::consts::TAU / 48000.).sin() * 8000.) as i16).to_le_bytes()).collect();
+            let mut wav = Vec::new();
+            wav.extend(b"RIFF"); wav.extend((36 + samples.len() as u32).to_le_bytes()); wav.extend(b"WAVEfmt "); wav.extend(16u32.to_le_bytes()); wav.extend(1u16.to_le_bytes()); wav.extend(1u16.to_le_bytes());
+            wav.extend(48000u32.to_le_bytes()); wav.extend(96000u32.to_le_bytes()); wav.extend(2u16.to_le_bytes()); wav.extend(16u16.to_le_bytes()); wav.extend(b"data"); wav.extend((samples.len() as u32).to_le_bytes()); wav.extend(samples);
+            fs::write(&path, wav).unwrap();
+            path
+        };
+        let (low, high) = (tone("low", 440.), tone("high", 1320.));
+        init();
+        let songs = favourites();
+        // The last session's song waits, paused, where it was; seeking moves that place.
+        restore(songs[0].clone(), 9., 24.);
+        std::thread::sleep(Duration::from_millis(500));
+        let s = snapshot();
+        assert!(!s.playing && s.position == 9. && s.current.as_ref().unwrap().id == songs[0].id, "{s:?}");
+        seek(15.);
+        *app().last_local.lock().unwrap() = Some((songs[0].id.clone(), low.clone()));
+        toggle();
+        let s = wait("resumed", &|s| s.playing);
+        assert!((14.9..16.5).contains(&s.position), "resumed at {}", s.position);
+        // Near its end it asks for the next song, which fades in while it still plays.
+        crossfade(4.);
+        let ended = snapshot().ended;
+        let s = wait("asks early", &|s| s.ended > ended);
+        assert!(s.playing && !s.finished && s.position < 20., "asked at {}", s.position);
+        play(songs[1].clone(), Some(high.to_string_lossy().into()));
+        wait("next song", &|s| s.playing && s.current.as_ref().is_some_and(|t| t.id == songs[1].id));
+        std::thread::sleep(Duration::from_secs(6));
+        let s = snapshot();
+        assert_eq!(s.ended, ended + 1, "the end of the faded song isn't counted twice");
+        assert!(s.playing && s.position > 5. && (s.audio.applied_volume - s.volume).abs() < 1e-4, "{s:?}");
+        crossfade(0.);
+        stop();
+        for path in [low, high] { let _ = fs::remove_file(path); }
+    }
     #[test]
     #[ignore = "downloads a real song as M4A and decodes the saved file"]
     fn online_download_saves_a_playable_m4a() {
@@ -2054,6 +2191,20 @@ pub fn history() -> Vec<Recent> {
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
+}
+/// What was playing when NIGTUBE was last open.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+pub struct LastPlayed { pub id: String, pub position: f64, pub duration: f64 }
+fn read_json<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+    fs::read(data_dir().join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+pub fn last_session() -> (crate::queue::Queue, LastPlayed) { (read_json("queue.json"), read_json("last-played.json")) }
+pub fn save_queue(queue: &crate::queue::Queue) {
+    if let Ok(queue) = serde_json::to_vec(queue) { let _ = crate::store::write(&data_dir().join("queue.json"), &queue); }
+}
+pub fn save_last_played(last: &LastPlayed) {
+    if let Ok(last) = serde_json::to_vec(last) { let _ = crate::store::write(&data_dir().join("last-played.json"), &last); }
 }
 pub fn save_history(history: &[Recent]) {
     if let Ok(history) = serde_json::to_vec(history) { let _ = crate::store::write(&data_dir().join("recent.json"), &history); }

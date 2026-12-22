@@ -90,9 +90,10 @@ impl Nigtube {
     fn shelf_event(&mut self, key: (u64, usize), event: ShelfEvent, shelf: crate::model::HomeShelf) {
         match event {
             ShelfEvent::Page(page) => { self.shelf_offsets.insert(key, page); }
+            ShelfEvent::ShowAll if key.1 == RECENT_ROW => self.open_history(),
             ShelfEvent::ShowAll => {
                 let mut view = crate::nav::View { title: shelf.title, ..crate::nav::View::page("collection") };
-                view.set_tracks(if key.1 == RECENT_ROW { self.recent.iter().map(|r| r.track.clone()).collect() } else { shelf.tracks });
+                view.set_tracks(shelf.tracks);
                 self.nav.open(view);
             }
             ShelfEvent::Card(action, i) => self.row_action(action, shelf.tracks[i].clone()),

@@ -3,7 +3,7 @@ use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
-use crate::{lyrics, presentation, queue, Nigtube};
+use crate::{Sleep, lyrics, presentation, queue, Nigtube};
 #[cfg(all(windows, feature = "desktop"))]
 use crate::embedded;
 #[cfg(feature = "desktop")]
@@ -325,15 +325,12 @@ impl Nigtube {
         // Transport: one control centred in each column.
         let (t_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
         self.transport_controls(ui, side_columns(t_row), has_queue);
-        // Lyrics and queue under shuffle and repeat, with the volume centred between them.
+        // More and queue under shuffle and repeat, with the volume centred between them.
         ui.add_space(space::XS);
         let (v_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
         let cols = side_columns(v_row);
-        let lyrics_on = full;
-        let mut lyrics_ui = centred(ui, "side-lyrics", cols[0].center(), size::HIT);
-        if lyrics_ui.add_enabled_ui(has_track || full, |ui| icons::toggle(ui, Icon::Lyrics, if lyrics_on { "Back to library" } else { "Lyrics" }, lyrics_on)).inner.clicked() {
-            if lyrics_on { self.close_full_player(ctx); } else { self.open_lyrics(ctx); }
-        }
+        let mut more_ui = centred(ui, "side-more", cols[0].center(), size::HIT);
+        self.player_menu(ctx, &mut more_ui);
         let mut queue_ui = centred(ui, "side-queue", cols[4].center(), size::HIT);
         if queue_ui.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
         let middle = Rect::from_min_max(cols[1].left_top(), cols[3].right_bottom());
@@ -373,6 +370,39 @@ impl Nigtube {
         }
     }
 
+    /// What can be done with the song that is playing, the sleep timer and the mini player.
+    /// While the timer runs, the button is a moon.
+    fn player_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        let track = self.snapshot.current.clone();
+        let left = self.sleep.map(|s| match s {
+            Sleep::At(at) => { let m = at.saturating_duration_since(std::time::Instant::now()).as_secs().div_ceil(60).max(1); format!("Pausing in {m} min") }
+            Sleep::EndOfSong => "Pausing after this song".into(),
+        });
+        let button = if let Some(left) = &left { icons::toggle(ui, Icon::Timer, &format!("{left} · more actions"), true) } else { icons::button(ui, Icon::More, "More actions") };
+        egui::Popup::menu(&button).align(egui::RectAlign::TOP_START).show(|ui| {
+            let mut chosen = None;
+            if let Some(track) = &track {
+                let menu = self.menu_for(track);
+                super::lists::row_menu(ui, &mut chosen, super::lists::Menu { playing: true, ..menu });
+                buttons::menu_separator(ui);
+            }
+            if buttons::menu_item(ui, Some(Icon::Mini), "Mini player (Ctrl+M)").clicked() { ui.close(); self.toggle_mini(ctx); }
+            buttons::menu_separator(ui);
+            buttons::menu_heading(ui, left.as_deref().unwrap_or("Sleep timer"));
+            ui.horizontal(|ui| {
+                ui.add_space(space::S);
+                ui.spacing_mut().item_spacing.x = space::XS;
+                for minutes in [15, 30, 60] {
+                    if buttons::chip(ui, &format!("{minutes} min"), false).clicked() { self.sleep = Some(Sleep::At(std::time::Instant::now() + std::time::Duration::from_secs(minutes * 60))); ui.close(); }
+                }
+            });
+            ui.add_space(space::XS);
+            if buttons::menu_row(ui, Some(Icon::Timer), "After this song", if self.sleep == Some(Sleep::EndOfSong) { buttons::Accessory::Selected } else { buttons::Accessory::None }, false).clicked() { self.sleep = Some(Sleep::EndOfSong); ui.close(); }
+            if self.sleep.is_some() && buttons::menu_item(ui, Some(Icon::Close), "Turn timer off").clicked() { self.sleep = None; ui.close(); }
+            if let (Some(action), Some(track)) = (chosen, track) { self.row_action(action, track); }
+        });
+    }
+
     /// Nothing playing, nothing queued and nothing featured to start: the player shows just
     /// its "Nothing playing" row instead of a row of disabled controls.
     fn player_idle(&self) -> bool {
@@ -380,7 +410,7 @@ impl Nigtube {
     }
 
     /// Play / pause: toggles the current song, or starts the featured one when nothing plays.
-    fn play_pause(&mut self) {
+    pub(crate) fn play_pause(&mut self) {
         if self.snapshot.current.is_some() {
             #[cfg(feature = "desktop")] native::toggle();
         } else if let Some(t) = self.featured() { self.play_selection(t); }
@@ -541,13 +571,15 @@ impl Nigtube {
             let recent = || self.recent.iter().map(|r| &r.track).filter(|t| Some(&t.id) != current_id.as_ref());
             if room > 1 && has_recent {
                 ui.add_space(space::XL);
-                rail_heading(ui, "Recently played", None, None);
+                let mut all = false;
+                rail_heading(ui, "Recently played", None, Some(("See all", &mut all)));
                 ui.add_space(space::XS);
                 let mut pick = None;
                 for (i, track) in recent().take((room - 1).min(4)).enumerate() {
                     if compact_row(ui, track, row, false, ("rail-recent", i)).clicked() { pick = Some(track.clone()); }
                 }
                 if let Some(track) = pick { self.play_selection(track); }
+                if all { self.open_history(); }
             }
         });
     }

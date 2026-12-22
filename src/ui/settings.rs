@@ -40,6 +40,20 @@ impl Nigtube {
         buttons::switch(ui, &mut self.lyrics_thread, "Show lyrics as a text thread");
         note(ui, "Off, lyrics float in large lines that follow the song. Full screen always uses the large lines.");
 
+        section(ui, "Playback");
+        let autoplay = self.autoplay;
+        buttons::switch(ui, &mut self.autoplay, "Keep playing similar songs");
+        note(ui, "When the queue runs out, go on with songs like the last one.");
+        if autoplay != self.autoplay { self.save_preferences(); }
+        ui.add_space(space::M);
+        let mut fade = self.snapshot.audio.crossfade;
+        if buttons::value_slider(ui, "Crossfade", &mut fade, 0.0..=crate::audio::MAX_CROSSFADE, " sec", 360.) {
+            let fade = fade.round();
+            self.snapshot.audio.crossfade = fade;
+            #[cfg(feature = "desktop")] crate::native::crossfade(fade);
+        }
+        note(ui, "How long one song fades into the next. At 0 they play one after the other.");
+
         section(ui, "Downloads");
         ui.label(text("Save downloads to", Type::BodyStrong));
         ui.add_space(space::XXS);

@@ -424,7 +424,7 @@ impl Nigtube {
             ui.add_enabled_ui(!picker.busy, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S;
-                    let input = ui.add(egui::TextEdit::singleline(&mut picker.name).id(egui::Id::new("new-playlist-name")).char_limit(150).desired_width(400. - 24. - space::S - buttons::pill_width(ui, false, "Create", size::HIT_L)).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text("New playlist name"));
+                    let input = ui.add(egui::TextEdit::singleline(&mut picker.name).id(egui::Id::new("new-playlist-name")).char_limit(150).desired_width(400. - 24. - space::S - buttons::pill_width(ui, false, "Create", size::HIT_L)).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text(egui::RichText::new("New playlist name").color(color::TEXT_3)));
                     let named = !picker.name.trim().is_empty();
                     let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (ui.add_enabled_ui(named, |ui| buttons::pill(ui, None, "Create", if named { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked() || enter) && named { chosen = Some(None); }

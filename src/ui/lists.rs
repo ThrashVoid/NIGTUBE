@@ -66,8 +66,12 @@ impl Nigtube {
 
     pub(crate) fn playlists_page(&mut self, ui: &mut egui::Ui) {
         page_header(ui, "Playlists", self.snapshot.connected.then_some("From your YouTube account"), self.nav.view.loading);
-        if self.library && !self.nav.view.loading {
-            if buttons::pill(ui, Some(Icon::Plus), "New playlist", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.add_to_playlist(Vec::new()); }
+        if !self.nav.view.loading && (self.library || !self.recent.is_empty()) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                if self.library && buttons::pill(ui, Some(Icon::Plus), "New playlist", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.add_to_playlist(Vec::new()); }
+                if !self.recent.is_empty() && buttons::pill(ui, Some(Icon::Refresh), "Listening history", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.open_history(); }
+            });
             ui.add_space(space::L);
         }
         if self.nav.view.tracks.is_empty() {
@@ -88,6 +92,13 @@ impl Nigtube {
         self.view_tracks(ui);
     }
 
+    /// The songs played lately, newest first.
+    pub(crate) fn open_history(&mut self) {
+        let mut view = crate::nav::View { title: "Listening history".into(), ..crate::nav::View::page("collection") };
+        view.set_tracks(self.recent.iter().map(|r| r.track.clone()).collect());
+        self.nav.open(view);
+    }
+
     pub(crate) fn row_action(&mut self, action: CardAction, track: Track) {
         match action {
             CardAction::Open => self.play_selection(track),
@@ -103,7 +114,7 @@ impl Nigtube {
     /// What a song's menu can offer.
     pub(crate) fn menu_for(&self, track: &Track) -> Menu {
         let online = crate::downloadable(track);
-        Menu { online, saved: online && self.saved(&track.id), liked: if self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
+        Menu { online, playing: false, saved: online && self.saved(&track.id), liked: if self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
     }
 
     /// Multi-row card grid (playlists). Rows outside the visible area are skipped.
@@ -464,6 +475,8 @@ pub(crate) struct Menu {
     /// On YouTube Music, rather than only a file on this computer.
     pub online: bool,
     pub saved: bool,
+    /// The song that is playing, which is in the queue already.
+    pub playing: bool,
     /// Whether the account likes it; `None` without one.
     pub liked: Option<bool>,
 }
@@ -471,8 +484,10 @@ pub(crate) struct Menu {
 pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, menu: Menu) {
     ui.set_min_width(210.);
     let mut item = |ui: &mut egui::Ui, icon, label, action| if buttons::menu_item(ui, Some(icon), label).clicked() { *chosen = Some(action); ui.close(); };
-    item(ui, Icon::Next, "Play next", CardAction::PlayNext);
-    item(ui, Icon::Queue, "Add to queue", CardAction::AddToQueue);
+    if !menu.playing {
+        item(ui, Icon::Next, "Play next", CardAction::PlayNext);
+        item(ui, Icon::Queue, "Add to queue", CardAction::AddToQueue);
+    }
     if !menu.online { return; }
     item(ui, Icon::Radio, "Start radio", CardAction::Radio);
     if let Some(liked) = menu.liked {

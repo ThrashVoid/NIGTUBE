@@ -176,15 +176,18 @@ impl CoverImages {
     }
 }
 
-/// The middle square of a picture. Covers are drawn square, but a video's picture is 16:9, and
-/// some sizes of it come with black bars above and below; those are cut off first.
+/// The middle square of a picture. Covers are drawn square, but a video's picture is 16:9 and
+/// can have black bars above and below, from its size or its film; those are cut off first.
 fn square(image: image::DynamicImage) -> image::DynamicImage {
     use image::GenericImageView;
     let (w, h) = image.dimensions();
     if w == h || w < 8 || h < 8 { return image; }
     let dark = |y: u32| (0..16).all(|i| image.get_pixel(w * i / 16, y).0[..3].iter().all(|&c| c < 24));
-    let barred = w * 3 == h * 4 && [h / 24, h / 12, h - 1 - h / 12, h - 1 - h / 24].into_iter().all(dark);
-    let side = if barred { w * 9 / 16 } else { w.min(h) };
+    // Bars are the same height above and below. A picture dark most of the way in is just dark.
+    let most = h * 3 / 10;
+    let bar = (0..most).take_while(|&y| dark(y) && dark(h - 1 - y)).count() as u32;
+    let bar = if bar < h / 40 || bar == most { 0 } else { bar + h / 90 };
+    let side = w.min(h - 2 * bar);
     image.crop_imm((w - side) / 2, (h - side) / 2, side, side)
 }
 
@@ -283,7 +286,7 @@ mod tests {
         let plain = square(DynamicImage::ImageRgb8(RgbImage::from_fn(320, 180, |x, _| red(x, 320, 180))));
         // The same with black bars, as 4:3.
         let barred = square(DynamicImage::ImageRgb8(RgbImage::from_fn(480, 360, |x, y| if !(45..315).contains(&y) { Rgb([0; 3]) } else { red(x, 480, 270) })));
-        for (image, side) in [(plain, 180), (barred, 270)] {
+        for (image, side) in [(plain, 180), (barred, 262)] {
             assert_eq!(image.dimensions(), (side, side));
             assert!(image.to_rgb8().pixels().all(|p| p.0 == [250, 0, 0]));
         }

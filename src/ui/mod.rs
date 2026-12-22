@@ -4,6 +4,7 @@ pub mod float_lyrics;
 pub mod full;
 pub mod home;
 pub mod lists;
+pub mod mini;
 pub mod overlays;
 pub mod settings;
 pub mod shell;

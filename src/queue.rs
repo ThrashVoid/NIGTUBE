@@ -20,6 +20,8 @@ fn random(n: usize) -> usize {
  #[cfg(not(feature = "desktop"))] { n - 1 }
 }
 impl Queue {
+ /// Changes whenever the queue does, to know when to save it.
+ pub fn fingerprint(&self) -> u64 { fingerprint(&self.tracks) ^ (self.cursor.map_or(0, |c| c as u64 + 1) << 3 | (self.shuffle as u64) << 2 | self.repeat as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) }
  pub fn current(&self) -> Option<&Track> { self.cursor.and_then(|i| self.tracks.get(i)) }
  /// Points the queue at `selected`, picked from `list`. The list becomes the queue, unless the
  /// queue already came from it. A song from outside the list (Recently played) is found in the
