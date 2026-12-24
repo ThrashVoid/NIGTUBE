@@ -145,5 +145,6 @@ Section "Uninstall"
   Delete "$INSTDIR\Uninstall NIGTUBE.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINST_KEY}"
+  DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "NIGTUBE"
   ; Settings, history and downloads in your user folders are kept.
 SectionEnd

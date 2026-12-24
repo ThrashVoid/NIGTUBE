@@ -41,6 +41,8 @@ mod ui;
 #[cfg(all(windows,feature="desktop"))]
 mod desktop;
 #[cfg(all(windows,feature="desktop"))]
+mod tray;
+#[cfg(all(windows,feature="desktop"))]
 mod embedded;
 #[cfg(feature="desktop")]
 mod signin;
@@ -60,20 +62,27 @@ const HISTORY: usize = 200;
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     crash::install();
-    native::init();
     let preview=std::env::args().any(|a|a=="--render-preview");
+    // Windows starts NIGTUBE this way when someone signs in: playing is a click away, but no window.
+    let hidden=cfg!(windows)&&trace::flag("--hidden");
+    #[cfg(all(windows,feature="desktop"))]
+    if !["--render-preview","--online-check","--bridge-check","--integration-report"].iter().any(|a|trace::flag(a)) && !tray::only_copy(hidden) { return Ok(()); }
+    native::init();
     let size=std::env::args().position(|a|a=="--preview-size").and_then(|i|std::env::args().nth(i+1)).and_then(|v|v.split_once('x').and_then(|(w,h)|Some([w.parse::<f32>().ok()?,h.parse::<f32>().ok()?]))).unwrap_or([1460.,960.]);
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+    let mut viewport = egui::ViewportBuilder::default()
             .with_title("NIGTUBE")
             .with_icon(brand::icon())
-            .with_maximized(!preview)
+            .with_maximized(!preview && !hidden)
             .with_visible(!preview)
             .with_inner_size(size)
             // Fits a 1366×768 laptop at 125% and a 1080p one at 150%, taskbar and title bar included.
             .with_min_inner_size(if std::env::args().any(|a| a == "--preview-mini") { ui::mini::MINI } else { MIN_WINDOW })
             // Opaque: the glass frosts the app's own backdrop, never the desktop behind it.
-            .with_transparent(false),
+            .with_transparent(false);
+    // eframe always shows the window for its first frame, so that happens off the screen.
+    if hidden { viewport = viewport.with_position([-20000., -20000.]).with_active(false); }
+    let options = eframe::NativeOptions {
+        viewport,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
@@ -129,6 +138,9 @@ enum Message {
     Kept(u64, Keep, String),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
+    /// From the icon by the clock.
+    #[cfg(all(windows,feature="desktop"))]
+    Tray(tray::Event),
     /// The download folder chosen in the system picker (`None`: cancelled).
     Folder(Option<std::path::PathBuf>),
     /// The update installer is running: close so it can replace NIGTUBE.
@@ -203,6 +215,19 @@ struct Nigtube {
     full_card: Option<Rect>,
     #[cfg(all(windows,feature="desktop"))]
     desktop: Option<desktop::Integration>,
+    #[cfg(all(windows,feature="desktop"))]
+    tray: Option<tray::Tray>,
+    /// Started without a window, which goes away once eframe has shown it (see `main`).
+    #[cfg_attr(not(all(windows,feature="desktop")),allow(dead_code))]
+    hide_first: bool,
+    /// Closing the window keeps NIGTUBE by the clock, playing.
+    background: bool,
+    /// Where the window goes was explained once.
+    background_told: bool,
+    /// NIGTUBE starts when the person signs in to Windows.
+    with_windows: bool,
+    /// Really close this time.
+    quitting: bool,
     suggestions: suggestions::Suggestions,
     #[cfg(all(windows,feature="desktop"))]
     online: Option<embedded::Player>,
@@ -341,6 +366,13 @@ impl Nigtube {
                 Ok(value)=>Some(value),Err(error)=>{let args:Vec<_>=std::env::args().collect();if let Some(path)=args.iter().position(|a|a=="--integration-report").and_then(|i|args.get(i+1)){let _=std::fs::write(path,serde_json::json!({"error":error}).to_string());}None}
             }
         };
+        let hide_first=cfg!(windows)&&trace::flag("--hidden");
+        #[cfg(all(windows,feature="desktop"))]
+        let tray = if std::env::args().any(|a|a=="--render-preview") {None} else {
+            let tx=tx.clone();
+            tray::refresh_start();
+            tray::Tray::new(cc,hide_first,move |event|{let _=tx.send(Message::Tray(event));}).map_err(|e|eprintln!("No icon by the clock: {e}")).ok()
+        };
         #[cfg(all(windows,feature="desktop"))]
         // The online player (a WebView2 page) costs well over 100 MB, so it is only opened when a
         // song needs it; `--online-check` opens it at once to test it.
@@ -396,6 +428,16 @@ impl Nigtube {
             full_card: None,
             #[cfg(all(windows,feature="desktop"))]
             desktop,
+            #[cfg(all(windows,feature="desktop"))]
+            tray,
+            hide_first,
+            background: preferences["background"].as_bool().unwrap_or(true),
+            background_told: preferences["backgroundTold"].as_bool().unwrap_or(false),
+            #[cfg(all(windows,feature="desktop"))]
+            with_windows: tray::starts_with_windows(),
+            #[cfg(not(all(windows,feature="desktop")))]
+            with_windows: false,
+            quitting: false,
             suggestions: suggestions::Suggestions::default(),
             #[cfg(all(windows,feature="desktop"))]
             online,
@@ -900,7 +942,11 @@ impl Nigtube {
             match message {
                 Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
                 #[cfg(all(windows,feature="desktop"))]
-                Message::Media(event) => match event {
+                Message::Tray(tray::Event::Opened) => {}
+                #[cfg(all(windows,feature="desktop"))]
+                Message::Tray(tray::Event::Quit) => self.quit(ctx),
+                #[cfg(all(windows,feature="desktop"))]
+                Message::Media(event) | Message::Tray(tray::Event::Media(event)) => match event {
                     desktop::Action::Next=>self.skip(1),desktop::Action::Previous=>self.skip(-1),
                     desktop::Action::Toggle=>native::toggle(),desktop::Action::Play=>native::set_playing(true),
                     desktop::Action::Pause=>native::set_playing(false),desktop::Action::Stop=>native::stop(),
@@ -1029,8 +1075,7 @@ impl Nigtube {
                     }
                 }
                 Message::UpdateInstalling => {
-                    self.save_preferences();
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    self.quit(ctx);
                 }
                 Message::Folder(folder) => {
                     #[cfg(feature = "desktop")]
@@ -1145,6 +1190,8 @@ impl Nigtube {
             self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
             self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
         }
+        // Nothing below shows, and the icon by the clock keeps the time (see `tray`).
+        if self.hidden() { return; }
         self.update_backdrop(ctx);
         let pace = pace::Pace {
             animations: self.live,
@@ -1233,8 +1280,33 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told}),
         );}
+    }
+    /// Closes for good, whatever closing the window does.
+    pub(crate) fn quit(&mut self, ctx: &egui::Context) {
+        self.quitting = true;
+        self.save_preferences();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+    }
+    /// The window is closed, and NIGTUBE goes on by the clock.
+    fn hidden(&self) -> bool {
+        #[cfg(all(windows, feature = "desktop"))] { self.tray.as_ref().is_some_and(|t| t.hidden()) }
+        #[cfg(not(all(windows, feature = "desktop")))] { false }
+    }
+    /// Turns closing the window into hiding it, if that is wanted and there is a way back.
+    #[cfg(all(windows, feature = "desktop"))]
+    fn window_closing(&mut self, ctx: &egui::Context) {
+        let Some(tray) = &self.tray else { return };
+        tray.show_icon(self.background || self.hide_first);
+        tray.update(&self.snapshot);
+        // The window eframe insists on showing first is gone again before anyone sees it.
+        if self.hide_first && ctx.cumulative_pass_nr() > 0 { self.hide_first = false; tray.hide(); }
+        if !ctx.input(|i| i.viewport().close_requested()) || self.quitting || !self.background || !tray.there() { return; }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        tray.hide();
+        if !std::mem::replace(&mut self.background_told, true) { tray.explain(); self.save_preferences(); }
+        self.save_session(true);
     }
     /// A queued song could not be played: say so and go on to the next one. A song the person
     /// picked themselves stays put with its error, and three failures in a row stop the queue
@@ -1326,6 +1398,33 @@ impl Nigtube {
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
         }
     }
+    /// Opens, places and closes the online player. Called after every overlay is laid out: the
+    /// native player window would paint over any menu, dialog or panel that overlaps it, so it is
+    /// parked while one does.
+    #[cfg(all(windows,feature="desktop"))]
+    fn online_player(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let hidden=self.hidden();
+        if embedded::active() {
+            self.online_idle=None;
+            if self.online.is_none() && embedded::available() && self.preview_path.is_none() {
+                match embedded::Player::new(&*frame,ctx){Ok(player)=>self.online=Some(player),Err(e)=>embedded::unavailable(&e)}
+            }
+        } else if self.online.is_some() {
+            // Close the page (and its WebView2 processes) once it has been unused for a while.
+            let since=*self.online_idle.get_or_insert_with(std::time::Instant::now);
+            if since.elapsed()>std::time::Duration::from_secs(30) { self.online=None; self.online_idle=None; }
+            else { ctx.request_repaint_after(std::time::Duration::from_secs(5)); }
+        }
+        if let Some(player)=&mut self.online {
+            // With the window hidden it goes on wherever it was, or out of view if it never was anywhere.
+            let bounds=self.online_bounds.or(hidden.then(||Rect::from_min_size(Pos2::ZERO,Vec2::new(320.,180.))));
+            let parked=hidden||bounds.is_some_and(|bounds|ui::overlays::overlay_covers(ctx,bounds));
+            player.frame(bounds,parked,ctx.pixels_per_point());
+            if parked!=self.online_parked { self.online_parked=parked; ctx.request_repaint(); }
+        }
+    }
+    #[cfg(not(all(windows,feature="desktop")))]
+    fn online_player(&mut self, _: &egui::Context, _: &mut eframe::Frame) {}
     /// Whether a web page (the online player or the sign-in page) is open; its place is updated
     /// while drawing.
     fn needs_native_views(&self) -> bool {
@@ -1439,6 +1538,8 @@ impl eframe::App for Nigtube {
             if let Some(query)=fixture["suggestion_query"].as_str(){if self.query!=query{self.query=query.into();let local=serde_json::from_value(fixture["suggestion_items"].clone()).unwrap_or_default();self.suggestions.edit(query,local,std::time::Instant::now());self.suggestions.step(false);}}
         }
         self.update_state(ctx);
+        #[cfg(all(windows, feature = "desktop"))]
+        self.window_closing(ctx);
         // Release cover textures that have not been on screen for a while.
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1449,6 +1550,10 @@ impl eframe::App for Nigtube {
                 ctx.data_mut(|d| d.insert_temp(key, now));
                 cover_loader::release_unused(ctx, std::time::Duration::from_secs(40));
             }
+        }
+        if self.hidden() {
+            self.online_player(ctx, frame);
+            return;
         }
         // Minimized, only the state above is kept up to date; there is nothing to draw.
         if minimized(ctx) && !self.needs_native_views() { return; }
@@ -1518,26 +1623,7 @@ impl eframe::App for Nigtube {
             let at = self.intro_freeze.unwrap_or_else(|| start.elapsed().as_secs_f32());
             self.intro_finished = !brand::intro(ctx, &self.logo, at, self.live);
         }
-        // Positioned after every overlay is laid out: the native player window would paint over
-        // any menu, dialog or panel that overlaps it, so it is parked while one does.
-        #[cfg(all(windows,feature="desktop"))]
-        if embedded::active() {
-            self.online_idle=None;
-            if self.online.is_none() && embedded::available() && self.preview_path.is_none() {
-                match embedded::Player::new(&*frame,ctx){Ok(player)=>self.online=Some(player),Err(e)=>embedded::unavailable(&e)}
-            }
-        } else if self.online.is_some() {
-            // Close the page (and its WebView2 processes) once it has been unused for a while.
-            let since=*self.online_idle.get_or_insert_with(std::time::Instant::now);
-            if since.elapsed()>std::time::Duration::from_secs(30) { self.online=None; self.online_idle=None; }
-            else { ctx.request_repaint_after(std::time::Duration::from_secs(5)); }
-        }
-        #[cfg(all(windows,feature="desktop"))]
-        if let Some(player)=&mut self.online {
-            let parked=self.online_bounds.is_some_and(|bounds|ui::overlays::overlay_covers(ctx,bounds));
-            player.frame(self.online_bounds,parked,ctx.pixels_per_point());
-            if parked!=self.online_parked { self.online_parked=parked; ctx.request_repaint(); }
-        }
+        self.online_player(ctx, frame);
     }
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
         // Previews render without the real pointer; a fixture may place one to show hover states.
@@ -1558,6 +1644,8 @@ impl eframe::App for Nigtube {
         #[cfg(feature = "desktop")]
         self.save_preferences();
         self.save_session(true);
+        #[cfg(all(windows,feature="desktop"))]
+        if let Some(tray)=&self.tray{tray.remove();}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.hold().destroy(gl);
         }

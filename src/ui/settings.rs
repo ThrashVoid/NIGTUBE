@@ -77,6 +77,26 @@ impl Nigtube {
         });
         note(ui, "Songs are saved as M4A (AAC audio), which NIGTUBE and most music players open. Songs already saved stay where they are.");
 
+        if cfg!(windows) || self.preview_path.is_some() {
+            section(ui, "Windows");
+            let before = self.background;
+            buttons::switch(ui, &mut self.background, "Keep playing when the window is closed");
+            if before != self.background { self.save_preferences(); }
+            note(ui, "Closing the window then leaves NIGTUBE as an icon by the clock. Click the icon to open it again, or right-click it to pause, skip or quit.");
+            ui.add_space(space::M);
+            let mut start = self.with_windows;
+            if buttons::switch(ui, &mut start, "Start with Windows").changed() {
+                #[cfg(all(windows, feature = "desktop"))]
+                match crate::tray::start_with_windows(start) {
+                    Ok(()) => self.with_windows = start,
+                    Err(e) => self.error = format!("Couldn't change what starts with Windows: {e}"),
+                }
+            }
+            note(ui, "When you sign in, NIGTUBE waits by the clock without opening its window.");
+            ui.add_space(space::M);
+            if buttons::pill(ui, None, "Quit NIGTUBE", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.quit(ui.ctx()); }
+        }
+
         section(ui, "Keyboard shortcuts");
         super::keys::list(ui);
 

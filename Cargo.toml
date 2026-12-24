@@ -44,7 +44,7 @@ symphonia = { version = "0.5.5", default-features = false, features = ["aac", "i
 wry = { version = "0.57.2", optional = true }
 souvlaki = { version = "0.8.3", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
-windows = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+windows = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Registry", "Win32_System_Threading"] }
 
 
 [profile.release]

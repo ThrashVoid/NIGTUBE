@@ -80,19 +80,25 @@ fn trim(cache: &mut HashMap<String, Entry>) {
     }
 }
 
+/// Fetches a picture. All covers share their connections, and trust the certificates this computer
+/// trusts: some networks and virus scanners look into traffic with one of their own.
+fn get(uri: &str) -> Result<(u16, Option<String>, Vec<u8>), String> {
+    static CLIENT: std::sync::OnceLock<Option<reqwest::blocking::Client>> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder().connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(30)).build().ok());
+    let response = client.as_ref().ok_or("no network client")?.get(uri).send().map_err(|e| e.without_url().to_string())?;
+    let mime = response.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_owned);
+    Ok((response.status().as_u16(), mime, response.bytes().map_err(|e| e.without_url().to_string())?.into()))
+}
 /// One cover, with up to `ATTEMPTS` tries on network errors, 429 and 5xx.
 fn fetch(uri: &str) -> Result<(Arc<[u8]>, Option<String>), String> {
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
         if attempt > 0 { std::thread::sleep(Duration::from_millis(400 * 3u64.pow(attempt - 1))); }
-        match ehttp::fetch_blocking(&ehttp::Request::get(uri)) {
-            Ok(response) if response.ok => {
-                let mime = response.content_type().map(str::to_owned);
-                return Ok((response.bytes.into(), mime));
-            }
-            Ok(response) => {
-                last = format!("{} {}", response.status, response.status_text);
-                if response.status != 429 && response.status < 500 { break; }
+        match get(uri) {
+            Ok((200..=299, mime, bytes)) => return Ok((bytes.into(), mime)),
+            Ok((status, ..)) => {
+                last = status.to_string();
+                if status != 429 && status < 500 { break; }
             }
             Err(error) => last = error,
         }
