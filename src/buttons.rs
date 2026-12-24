@@ -557,12 +557,10 @@ pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclu
     if enabled { response.on_hover_cursor(egui::CursorIcon::ResizeVertical) } else { response }
 }
 
-/// A small key-cap hint ("Ctrl K", "Esc").
+/// A key named in a hint ("Ctrl K", "Esc"): bolder text, with no box around it.
 pub fn keycap(ui: &mut egui::Ui, label: &str) -> egui::Response {
-    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Caption), color::TEXT_3);
-    let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x + 12., 20.), egui::Sense::hover());
-    ui.painter().rect_filled(r, radius::XS + 1., color::SURFACE);
-    ui.painter().rect_stroke(r, radius::XS + 1., Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Overline), color::TEXT_2);
+    let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x, 20.), egui::Sense::hover());
     ui.painter().galley(r.center() - galley.size() * 0.5, galley, color::TEXT_3);
     response
 }
