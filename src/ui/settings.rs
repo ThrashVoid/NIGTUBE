@@ -53,6 +53,10 @@ impl Nigtube {
             #[cfg(feature = "desktop")] crate::native::crossfade(fade);
         }
         note(ui, "How long one song fades into the next. At 0 they play one after the other.");
+        ui.add_space(space::M);
+        let mut even = self.snapshot.audio.shape.even;
+        if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
+        note(ui, "Turns loud songs down, and quiet ones up a little, so you needn't reach for the volume at every song. Off, each song plays as loud as it was released.");
 
         section(ui, "Downloads");
         ui.label(text("Save downloads to", Type::BodyStrong));

@@ -50,7 +50,15 @@ fn send(v: Value) {
 }
 pub fn load(id: &str) {
     ACTIVE.store(true, Ordering::Relaxed);
-    send(json!({"kind":"load","id":id}));
+    send(json!({"kind":"load","id":id,"value":speed_now()}));
+}
+/// The speed songs play at, as bits; 0 until it is set.
+static SPEED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+fn speed_now() -> f64 { match SPEED.load(Ordering::Relaxed) { 0 => 1., bits => (f32::from_bits(bits) as f64 * 100.).round() / 100. } }
+/// Plays at another speed, now and from now on. YouTube's player always keeps the pitch.
+pub fn speed(speed: f32) {
+    SPEED.store(speed.to_bits(), Ordering::Relaxed);
+    if active() { control("speed", speed_now()); }
 }
 pub fn leave() {
     send(json!({"kind":"stop"}));

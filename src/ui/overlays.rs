@@ -290,6 +290,15 @@ impl Nigtube {
         });
     }
 
+    /// How fast songs play, in steps of 0.05.
+    fn speed_slider(&mut self, ui: &mut egui::Ui, width: f32) {
+        let mut speed = self.snapshot.audio.shape.speed;
+        if buttons::value_slider_from(ui, "Speed", &mut speed, audio::SPEEDS, "×", width, Some(1.)) {
+            let speed = (speed * 20.).round() / 20.;
+            if speed != self.snapshot.audio.shape.speed { self.reshape(|s| s.speed = speed); }
+        }
+    }
+
     pub(crate) fn audio_panel(&mut self, ctx: &egui::Context) {
         #[cfg(all(windows, feature = "desktop"))]
         if embedded::active() {
@@ -301,6 +310,8 @@ impl Nigtube {
                 ui.label("Streaming uses your browser player and its Windows sound output.");
                 ui.add_space(space::S);
                 ui.label(text("NIGTUBE's equalizer and device selector remain available for downloaded songs.", Type::Label));
+                ui.add_space(space::M);
+                self.speed_slider(ui, 320.);
                 ui.add_space(space::L);
                 if buttons::pill(ui, None, "Windows sound settings ↗", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
             });
@@ -343,6 +354,13 @@ impl Nigtube {
             if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
             if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
             ui.add_space(space::XL);
+            ui.horizontal(|ui| {
+                self.speed_slider(ui, 340.);
+                ui.add_space(space::L);
+                let mut keep = self.snapshot.audio.shape.keep_pitch;
+                if buttons::switch(ui, &mut keep, "Keep the pitch").on_hover_text("Off, voices and instruments get higher when faster and lower when slower, like on a record player.").changed() { self.reshape(|s| s.keep_pitch = keep); }
+            });
+            ui.add_space(space::L);
             ui.horizontal(|ui| {
                 ui.label(text("Effects", Type::Subhead));
                 ui.add_space(space::M);

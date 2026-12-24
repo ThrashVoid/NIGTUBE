@@ -96,6 +96,8 @@ pub struct Snapshot {
     pub volume: f32,
     pub error: String,
     pub preparing: bool,
+    /// The song plays, but its sound isn't there yet, as after a jump.
+    pub waiting: bool,
     pub pending: Option<Track>,
     pub ended: u64,
     /// Counts songs that could not be played.

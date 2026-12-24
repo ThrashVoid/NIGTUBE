@@ -263,8 +263,7 @@ impl Nigtube {
 
         if let Some(time) = seek {
             self.lyrics_manual_until = 0.;
-            #[cfg(feature = "desktop")] crate::native::seek((time - self.lyrics_offset).max(0.));
-            let _ = time;
+            self.seek(time - self.lyrics_offset);
         }
         if animate && (moving || typing_lit > 0.01) { ctx.request_repaint(); }
         else { self.wake_for_next_line(&ctx, &lines, active, position); }

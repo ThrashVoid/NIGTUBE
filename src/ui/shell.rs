@@ -315,6 +315,7 @@ impl Nigtube {
             let (p_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
             let mut centre = centred(ui, "side-play", p_row.center(), size::PLAY + 4.);
             if transport(&mut centre, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+            if self.loading() { loading_ring(ui, p_row.center()); }
             return;
         }
         if self.player_idle() { return; }
@@ -324,15 +325,15 @@ impl Nigtube {
         let (seek_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
         let seek_cols = side_columns(seek_row);
         let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
-        ui.painter().text(seek_cols[0].center(), egui::Align2::CENTER_CENTER, if has_track { crate::fmt(self.snapshot.position) } else { "–:––".into() }, font(Type::Caption), time_c);
+        ui.painter().text(seek_cols[0].center(), egui::Align2::CENTER_CENTER, if has_track { crate::fmt(self.seeking.unwrap_or(self.position())) } else { "–:––".into() }, font(Type::Caption), time_c);
         ui.painter().text(seek_cols[4].center(), egui::Align2::CENTER_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
+        let speed = self.snapshot.audio.shape.speed;
+        if speed != 1. && has_track {
+            ui.painter().text(seek_cols[4].center() + Vec2::new(0., 13.), egui::Align2::CENTER_CENTER, crate::audio::Shape::speed_label(speed), font(Type::Caption), theme::accent(ui.ctx()));
+        }
         let seek = Rect::from_min_max(Pos2::new(seek_cols[0].right() - space::XS, seek_row.top()), Pos2::new(seek_cols[4].left() + space::XS, seek_row.bottom()));
         let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
-        let mut pos = if has_track { self.snapshot.position as f32 } else { 0. };
-        let seek_resp = seek_ui.add_enabled_ui(has_track && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("side-seek-bar"), &mut pos, 0.0..=self.snapshot.duration.max(1.) as f32, seek.width(), "Seek")).inner;
-        if seek_resp.changed() {
-            #[cfg(feature = "desktop")] native::seek(pos as f64);
-        }
+        self.seek_bar(&mut seek_ui, seek.width());
         // Transport: one control centred in each column.
         let (t_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
         self.transport_controls(ui, side_columns(t_row), has_queue);
@@ -401,6 +402,18 @@ impl Nigtube {
             }
             if buttons::menu_item(ui, Some(Icon::Mini), "Mini player (Ctrl+M)").clicked() { ui.close(); self.toggle_mini(ctx); }
             buttons::menu_separator(ui);
+            buttons::menu_heading(ui, "Speed");
+            let now = self.snapshot.audio.shape.speed;
+            ui.horizontal(|ui| {
+                ui.add_space(space::S);
+                ui.spacing_mut().item_spacing.x = space::XS;
+                for speed in [0.75, 1., 1.25, 1.5] {
+                    if buttons::chip(ui, &crate::audio::Shape::speed_label(speed), now == speed).clicked() { self.reshape(|s| s.speed = speed); }
+                }
+                ui.add_space(space::S);
+            });
+            ui.add_space(space::XS);
+            buttons::menu_separator(ui);
             buttons::menu_heading(ui, left.as_deref().unwrap_or("Sleep timer"));
             ui.horizontal(|ui| {
                 ui.add_space(space::S);
@@ -440,12 +453,23 @@ impl Nigtube {
         if transport(&mut previous, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
         let mut play = centred(ui, "side-play-pause", cols[2].center(), size::PLAY);
         if transport(&mut play, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        if self.loading() { loading_ring(ui, cols[2].center()); }
         let mut next = centred(ui, "side-next", cols[3].center(), size::HIT_L);
         if transport(&mut next, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
         let mut repeat = centred(ui, "side-repeat", cols[4].center(), size::HIT);
         if repeat.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
             self.next_repeat();
         }
+    }
+
+    /// The bar that shows the place in the song, and moves it. While its handle is dragged only
+    /// that and the time follow; the song goes there when it is let go.
+    pub(crate) fn seek_bar(&mut self, ui: &mut egui::Ui, width: f32) {
+        let duration = if self.snapshot.current.is_some() { self.snapshot.duration } else { 0. };
+        let mut place = if duration > 0. { self.seeking.unwrap_or(self.position()) as f32 } else { 0. };
+        let bar = ui.add_enabled_ui(duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut place, 0.0..=duration.max(1.) as f32, width, "Seek")).inner;
+        if bar.changed() { self.seeking = Some(place as f64); }
+        if !bar.dragged() { if let Some(to) = self.seeking.take() { self.seek(to); } }
     }
 
     /// Account avatar at the end of the toolbar; opens the account menu.
@@ -664,6 +688,15 @@ pub(crate) fn empty_note(ui: &mut egui::Ui, icon: Icon, title: &str, body: &str)
         ui.add_space(space::XXS);
         ui.add(egui::Label::new(text(body, Type::Label)).wrap());
     });
+}
+
+/// Runs around the Play button while the song's sound is on its way.
+pub(crate) fn loading_ring(ui: &egui::Ui, centre: Pos2) {
+    let turn = ui.input(|i| i.time) * 1.1 % 1. * std::f64::consts::TAU;
+    let radius = size::PLAY * 0.5 + 4.;
+    let points = (0..=24).map(|i| centre + Vec2::angled((turn + i as f64 / 24. * 1.6) as f32) * radius).collect();
+    ui.painter().add(egui::Shape::line(points, egui::Stroke::new(2_f32, theme::accent(ui.ctx()))));
+    ui.ctx().request_repaint();
 }
 
 /// Previous / play-pause / next transport buttons.

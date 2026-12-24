@@ -43,8 +43,9 @@ struct ResolvedStream {
     available_at: Option<f64>,
     /// How long the signed URL stays usable (from its `expire` parameter).
     ttl: Duration,
-    /// Resolved by the direct player lookup rather than yt-dlp.
+    /// Resolved by the direct player lookup rather than yt-dlp, with this visitor ID.
     direct: bool,
+    visitor: String,
     /// The YouTube video id, so a URL the audio server refuses mid-song can be replaced.
     video: String,
 }
@@ -74,7 +75,6 @@ enum Media { File(PathBuf), Stream(ResolvedStream) }
 struct Resolution { result: Mutex<Option<Result<ResolvedStream>>>, ready: std::sync::Condvar }
 #[cfg_attr(not(windows), allow(dead_code, reason = "sent only by the embedded player, on Windows"))]
 enum Audio {
-    Preparing(u64),
     Suspend,
     Play(Media, Track, u64, PreparedAudio),
     Toggle,
@@ -85,6 +85,7 @@ enum Audio {
     Output(String),
     Effects(crate::audio::Effects),
     Crossfade(f32),
+    Shape(crate::audio::Shape),
     Refresh,
 }
 pub(crate) fn data_dir() -> PathBuf {
@@ -459,6 +460,7 @@ pub fn init() {
                 selected: audio_config.output,
                 effects: audio_config.effects,
                 crossfade: audio_config.crossfade,
+                shape: audio_config.shape,
                 ..Default::default()
             },
             ..Default::default()
@@ -697,8 +699,8 @@ fn save_stream(stream: &ResolvedStream, path: &Path, progress: &dyn Fn(f32), can
             let r = client.get(&stream.url).header(reqwest::header::RANGE, format!("bytes={offset}-{}", offset + CHUNK - 1)).send();
             match r {
                 Ok(r) if r.status().is_success() => break r,
-                // A just-signed URL can refuse its first request for a moment.
-                Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && offset == 0 && tries == 0 => { tries += 1; std::thread::sleep(Duration::from_secs(2)); }
+                // An address from yt-dlp can refuse its first request for a moment.
+                Ok(r) if r.status() == reqwest::StatusCode::FORBIDDEN && offset == 0 && tries == 0 && !stream.direct => { tries += 1; std::thread::sleep(Duration::from_secs(2)); }
                 Ok(r) if r.status().is_server_error() && tries < 2 => { tries += 1; std::thread::sleep(Duration::from_secs(1)); }
                 Ok(r) => return Err(format!("Audio server returned {}", r.status())),
                 Err(_) if tries < 2 => { tries += 1; std::thread::sleep(Duration::from_secs(1)); }
@@ -782,9 +784,9 @@ fn recycle(file: &Path) -> Result<()> {
 fn recycle(file: &Path) -> Result<()> { fs::remove_file(file).map_err(|e| e.to_string()) }
 #[cfg(test)]
 pub(crate) fn check_decodes(file: &Path, at_least: f64) {
-    let mut audio = prepare_audio(&Media::File(file.into())).expect("decode");
+    let audio = prepare_audio(&Media::File(file.into())).expect("decode");
     assert!(audio.duration >= at_least, "duration {}", audio.duration);
-    assert!(audio.source.by_ref().take(48000).any(|s| s.abs() > 0.01), "silent");
+    assert!(audio.first(48000).iter().any(|s| s.abs() > 0.01), "silent");
 }
 fn process_download(state: Arc<State>, key: String) {
     let job = state.data.hold().jobs.iter().find(|j| j.key == key).cloned();
@@ -802,7 +804,8 @@ fn process_download(state: Arc<State>, key: String) {
         let mut stream = get_stream(&state, &job.track.id, None)?;
         let mut fetched = save_stream(&stream, &part, &|p| set_job(&state, &key, |j| if j.status == "downloading" { j.progress = p.min(99.); }), &cancelled);
         if matches!(&fetched, Err(e) if e.contains("403")) && !cancelled() {
-            stream = get_stream_via(&state, &job.track.id, None, Some(&stream))?;
+            if stream.direct { crate::player_api::refused(&stream.visitor); }
+            stream = get_stream_via(&state, &job.track.id, None, Some(&stream), !stream.direct)?;
             fetched = save_stream(&stream, &part, &|p| set_job(&state, &key, |j| if j.status == "downloading" { j.progress = p.min(99.); }), &cancelled);
         }
         fetched?;
@@ -884,7 +887,6 @@ fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
         data.preparing = true;
         data.error.clear();
     }
-    let _ = state.audio.send(Audio::Preparing(generation));
     state.native_race.store(0,std::sync::atomic::Ordering::SeqCst);
     prepare_selection(state,track,file,generation);
 }
@@ -982,7 +984,8 @@ pub fn wake_with(ctx: eframe::egui::Context) { let _ = WINDOW.set(ctx); }
 fn fingerprint(d: &Snapshot) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    (d.playing, d.preparing, d.finished, d.connected, d.ended, d.failed, &d.error, &d.audio.error, &d.audio.active, &d.audio.loaded_track, d.audio.devices.len(), d.duration as u64).hash(&mut h);
+    (d.playing, d.preparing, d.waiting, d.finished, d.connected, d.ended, d.failed).hash(&mut h);
+    (&d.error, &d.audio.error, &d.audio.active, &d.audio.loaded_track, d.audio.devices.len(), d.duration as u64).hash(&mut h);
     d.current.as_ref().map(|t| &t.id).hash(&mut h);
     d.pending.as_ref().map(|t| &t.id).hash(&mut h);
     for j in &d.jobs { (&j.status, j.progress as u32, j.missing).hash(&mut h); }
@@ -994,6 +997,10 @@ fn uptime() -> u64 { static START: OnceLock<std::time::Instant> = OnceLock::new(
 pub fn devices_shown() { DEVICES_SHOWN.store(uptime(), std::sync::atomic::Ordering::Relaxed); }
 pub fn clear_error() { app().data.hold().error.clear(); }
 struct WarmGuard { state:Arc<State>, id:String }
+impl WarmGuard {
+    /// `None` if the song is being warmed up already.
+    fn new(state: &Arc<State>, id: &str) -> Option<Self> { state.warming.hold().insert(id.to_owned()).then(|| Self { state: state.clone(), id: id.to_owned() }) }
+}
 impl Drop for WarmGuard {fn drop(&mut self){self.state.warming.hold().remove(&self.id);self.state.warm_ready.notify_all();}}
 fn still_wanted(state:&State,id:&str,epoch:u64)->bool{
     epoch==state.warm_epoch.load(std::sync::atomic::Ordering::SeqCst)||state.data.hold().pending.as_ref().is_some_and(|t|t.id==id)
@@ -1014,7 +1021,7 @@ pub fn hint(id: &str) {
     std::thread::spawn(move || {
         let _slot = Slot;
         crate::trace::log("hint", format_args!("resolving {id} on hover"));
-        let _ = get_stream(&state, &id, None);
+        let _ = get_stream_quickly(&state, &id);
     });
 }
 pub fn warm(tracks: Vec<Track>) {
@@ -1031,18 +1038,31 @@ pub fn warm(tracks: Vec<Track>) {
         std::thread::spawn(move||{for track in extra{
             if !still_wanted(&state,&track.id,epoch){break;}
             let local=state.data.hold().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
-            if !local{let _=get_stream(&state,&track.id,None);}
+            if !local{let _=get_stream_quickly(&state,&track.id);}
         }});
     }
     for track in tracks.into_iter().take(2){
         let local=state.data.hold().jobs.iter().any(|j|j.track.id==track.id&&j.playable());
         if local||state.ready.hold().contains_key(&track.id){continue;}
-        if !state.warming.hold().insert(track.id.clone()){continue;}
+        let Some(mut guard)=WarmGuard::new(&state,&track.id) else {continue};
         let state=state.clone();
         std::thread::spawn(move||{
-            let _guard=WarmGuard{state:state.clone(),id:track.id.clone()};
             if !still_wanted(&state,&track.id,epoch){return;}
-            if let Ok(remote)=get_stream(&state,&track.id,None){
+            let mut found=get_stream_quickly(&state,&track.id);
+            if found.is_err(){
+                // yt-dlp keeps the computer busy for seconds, so these take turns, and whoever
+                // clicks the song meanwhile doesn't wait for its turn.
+                static TURN:Mutex<()>=Mutex::new(());
+                drop(guard);
+                let _turn=TURN.hold();
+                if !still_wanted(&state,&track.id,epoch){return;}
+                found=get_stream_via(&state,&track.id,None,None,true);
+                if state.ready.hold().contains_key(&track.id){return;}
+                let Some(again)=WarmGuard::new(&state,&track.id) else {return};
+                guard=again;
+            }
+            let _guard=guard;
+            if let Ok(remote)=found{
                 if !still_wanted(&state,&track.id,epoch){return;}
                 if let Ok((media,prepared))=prepare_or_fallback(&state,&track.id,Media::Stream(remote),None){
                     if still_wanted(&state,&track.id,epoch){
@@ -1056,137 +1076,159 @@ pub fn warm(tracks: Vec<Track>) {
         });
     }
 }
-/// Open and decode the start of `media`. If the audio server refuses a URL
-/// that came from the direct lookup, or one reused from the cache (it may be
-/// bound to an earlier network address), resolve it again once: direct URLs
-/// fall back to yt-dlp, cached URLs get a fresh lookup.
-fn prepare_or_fallback(state: &State, id: &str, media: Media, generation: Option<u64>) -> Result<(Media, PreparedAudio)> {
-    let opened = { let _t = crate::trace::span("play.open_and_decode", id); prepare_audio(&media) };
-    let error = match (opened, &media) {
-        (Ok(prepared), Media::Stream(s)) => { if s.direct { crate::player_api::note_success(); } return Ok((media, prepared)); }
-        (Ok(prepared), _) => return Ok((media, prepared)),
-        (Err(error), _) => error,
-    };
-    let Media::Stream(previous) = &media else { return Err(error) };
-    let reused = previous.resolved.elapsed() > Duration::from_secs(60);
-    let refused = error.contains("403");
-    if !previous.direct && !reused && !refused { return Err(error); }
-    crate::trace::log("stream.retry", format_args!("{id}: {error}; resolving again"));
-    if previous.direct { crate::player_api::note_failure(); }
-    // Drop the refused URL, unless a concurrent retry already replaced it.
-    { let mut cache = state.streams.hold(); if cache.get(id).is_some_and(|s| s.resolved <= previous.resolved) { cache.remove(id); } }
-    if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
-    // Through the shared in-flight resolver, so a warm-up and playback that
-    // both hit the refused URL resolve it once.
-    let stream = get_stream_via(state, id, generation, Some(previous))?;
-    let media = Media::Stream(stream);
-    let retried = { let _t = crate::trace::span("play.open_and_decode", format_args!("{id}, retry")); prepare_audio(&media) };
-    match retried {
-        Ok(prepared) => Ok((media, prepared)),
-        // Still refused: one last lookup with yt-dlp's default clients and, when signed in,
-        // the Google session, which YouTube trusts more than an anonymous request.
-        Err(e) if e.contains("403") => {
-            if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
-            crate::trace::log("stream.retry", format_args!("{id}: still refused; resolving with the full yt-dlp lookup"));
-            let cookies = SessionCookies::write();
-            let stream = resolve_stream_profile(state, id, generation, false, cookies.as_ref().map(|c| c.0.as_path()))
-                .map_err(|_| "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.".to_string())?;
-            state.streams.hold().insert(id.to_owned(), stream.clone());
-            let media = Media::Stream(stream);
-            prepare_audio(&media).map(|prepared| (media, prepared))
-                .map_err(|e| if e.contains("403") { "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.".to_string() } else { e })
-        }
-        Err(e) => Err(e),
+/// Opens `media` and decodes its start. An address the audio server refuses, or one kept from
+/// earlier that no longer works (it may be bound to another network), is looked up again.
+fn prepare_or_fallback(state: &State, id: &str, mut media: Media, generation: Option<u64>) -> Result<(Media, PreparedAudio)> {
+    const REFUSED: &str = "YouTube refused this song's audio (403). Try again in a moment, or sign in with Google.";
+    let mut tries = 0;
+    loop {
+        let opened = { let _t = crate::trace::span("play.open_and_decode", id); prepare_audio(&media) };
+        let error = match opened {
+            Ok(prepared) => {
+                if matches!(&media, Media::Stream(s) if s.direct) { crate::player_api::note_success(); }
+                return Ok((media, prepared));
+            }
+            Err(error) => error,
+        };
+        let Media::Stream(previous) = &media else { return Err(error) };
+        if cancelled(state, generation) { return Err(CANCELLED.into()); }
+        let refused = error.contains("403");
+        let kept = previous.resolved.elapsed() > Duration::from_secs(60);
+        crate::trace::log("stream.retry", format_args!("{id}: {error}"));
+        { let mut cache = state.streams.hold(); if cache.get(id).is_some_and(|s| s.resolved <= previous.resolved) { cache.remove(id); } }
+        tries += 1;
+        let next = match (previous.direct, refused) {
+            // The visitor ID is a bad one. Another is quick to get; three in a row mean that
+            // the quick lookup itself doesn't work any more.
+            (true, true) => {
+                crate::player_api::refused(&previous.visitor);
+                if tries == 3 { crate::player_api::note_failure(); }
+                get_stream_via(state, id, generation, Some(previous), tries >= 3)?
+            }
+            (false, true) if tries <= 4 => match SessionCookies::write() {
+                // YouTube trusts the Google session more than an anonymous request.
+                Some(cookies) if !kept => {
+                    let stream = resolve_stream_profile(state, id, generation, Some(&cookies.0)).map_err(|e| if e == CANCELLED { e } else { REFUSED.into() })?;
+                    state.streams.hold().insert(id.to_owned(), stream.clone());
+                    stream
+                }
+                _ => get_stream_via(state, id, generation, Some(previous), true)?,
+            },
+            (_, true) => return Err(REFUSED.into()),
+            // The connection failed: once more, with a new address.
+            (direct, false) if tries == 1 && (direct || kept) => get_stream_via(state, id, generation, Some(previous), false)?,
+            _ => return Err(error),
+        };
+        media = Media::Stream(next);
     }
 }
+const CANCELLED: &str = "Preparation cancelled";
+/// Another song was chosen since the click with this number.
+fn cancelled(state: &State, generation: Option<u64>) -> bool { generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) }
+/// The address kept for a song, if there is one newer than the one just `refused`.
+fn kept_stream(state: &State, id: &str, refused: Option<&ResolvedStream>) -> Option<ResolvedStream> {
+    let stream = state.streams.hold().get(id).filter(|s| s.fresh() && refused.is_none_or(|r| s.resolved > r.resolved)).cloned()?;
+    crate::trace::log("stream.cache_hit", id);
+    Some(stream)
+}
+/// Finds a song's audio, whatever it takes. `generation` is the click that waits for it, if any.
 fn get_stream(state: &State, id: &str, generation: Option<u64>) -> Result<ResolvedStream> {
-    get_stream_via(state, id, generation, None)
+    get_stream_via(state, id, generation, None, false)
 }
-/// In-flight slot for a lookup: replacing a refused direct URL goes through
-/// yt-dlp in its own slot, so it never joins a direct lookup.
-fn resolution_slot(id: &str, refused: Option<&ResolvedStream>) -> (String, bool) {
-    let ytdlp_only = refused.is_some_and(|r| r.direct);
-    (if ytdlp_only { format!("{id}#yt-dlp") } else { id.to_owned() }, ytdlp_only)
+/// For songs that may never be played: only the quick lookup. yt-dlp would keep the computer
+/// busy for seconds, just when a song that is wanted now may need it.
+fn get_stream_quickly(state: &State, id: &str) -> Result<ResolvedStream> {
+    if let Some(stream) = kept_stream(state, id, None) { return Ok(stream); }
+    if !crate::player_api::enabled() { return Err("The quick lookup is paused".into()); }
+    look_up(state, id, id, None, &|| resolve_direct(id))
 }
-/// Resolve `id` once for all concurrent callers. `refused` is a stream the
-/// audio server just rejected: only a newer cached stream is accepted.
-fn get_stream_via(state: &State, id: &str, generation: Option<u64>, refused: Option<&ResolvedStream>) -> Result<ResolvedStream> {
-    let newer = |s: &ResolvedStream| refused.is_none_or(|r| s.resolved > r.resolved);
-    if let Some(stream) = state.streams.hold().get(id).filter(|s| s.fresh() && newer(s)).cloned() { crate::trace::log("stream.cache_hit", id); return Ok(stream); }
-    let (slot, ytdlp_only) = resolution_slot(id, refused);
-    let (flight, owner) = {
-        let mut active = state.resolving.hold();
-        if let Some(flight) = active.get(&slot) { (flight.clone(), false) }
-        else {
-            let flight = Arc::new(Resolution { result: Mutex::new(None), ready: std::sync::Condvar::new() });
-            active.insert(slot.clone(), flight.clone()); (flight, true)
+/// `refused` is an address the audio server just rejected: only a newer one will do.
+/// `thorough` skips the quick lookup.
+fn get_stream_via(state: &State, id: &str, generation: Option<u64>, refused: Option<&ResolvedStream>, thorough: bool) -> Result<ResolvedStream> {
+    if let Some(stream) = kept_stream(state, id, refused) { return Ok(stream); }
+    if !thorough && crate::player_api::enabled() {
+        let found = look_up(state, id, id, generation, &|| resolve_direct(id));
+        if found.is_ok() || cancelled(state, generation) { return found; }
+    }
+    look_up(state, id, &format!("{id}#yt-dlp"), generation, &|| resolve_stream_ytdlp(state, id, generation))
+}
+/// Runs a lookup once for everyone who wants its result.
+fn look_up(state: &State, id: &str, slot: &str, generation: Option<u64>, run: &dyn Fn() -> Result<ResolvedStream>) -> Result<ResolvedStream> {
+    loop {
+        let (flight, owner) = {
+            let mut active = state.resolving.hold();
+            match active.get(slot) {
+                Some(flight) => (flight.clone(), false),
+                None => {
+                    let flight = Arc::new(Resolution { result: Mutex::new(None), ready: std::sync::Condvar::new() });
+                    active.insert(slot.to_owned(), flight.clone());
+                    (flight, true)
+                }
+            }
+        };
+        if owner {
+            let result = run();
+            if let Ok(stream) = &result {
+                let mut cache = state.streams.hold();
+                cache.retain(|_, s| s.fresh());
+                cache.insert(id.to_owned(), stream.clone());
+            }
+            *flight.result.hold() = Some(result.clone());
+            flight.ready.notify_all();
+            state.resolving.hold().remove(slot);
+            return result;
         }
-    };
-    if owner {
-        let result = if ytdlp_only { resolve_stream_ytdlp(state, id, generation) } else { resolve_stream(state, id, generation) };
-        if let Ok(stream) = &result {
-            let mut cache = state.streams.hold();
-            cache.retain(|_, s| s.fresh());
-            cache.insert(id.to_owned(), stream.clone());
-        }
-        *flight.result.hold() = Some(result.clone());
-        flight.ready.notify_all();
-        state.resolving.hold().remove(&slot);
-        result
-    } else {
         let mut result = flight.result.hold();
-        loop {
-            if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
-            if let Some(result) = &*result { return result.clone(); }
+        let shared = loop {
+            if cancelled(state, generation) { return Err(CANCELLED.into()); }
+            if let Some(result) = &*result { break result.clone(); }
             result = flight.ready.wait_timeout(result, Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
+        };
+        // Whoever looked it up went on to another song. This one is still wanted here.
+        if !matches!(&shared, Err(e) if e == CANCELLED) { return shared; }
+    }
+}
+fn resolve_direct(id: &str) -> Result<ResolvedStream> {
+    let _t = crate::trace::span("stream.resolve_direct", id);
+    match crate::player_api::resolve(id) {
+        Ok(found) => {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(reqwest::header::USER_AGENT, reqwest::header::HeaderValue::from_static(crate::player_api::USER_AGENT));
+            let ttl = stream_ttl(&found.url, now());
+            if let Some(loudness) = found.loudness.and_then(crate::levels::Loudness::from_youtube) { crate::levels::learn(id, loudness); }
+            Ok(ResolvedStream { url: found.url, headers, duration: found.duration, resolved: std::time::Instant::now(), available_at: None, ttl, direct: true, visitor: found.visitor, video: id.to_owned() })
+        }
+        Err(error) => {
+            crate::trace::log("stream.direct", format_args!("unavailable ({id}): {error}"));
+            crate::player_api::note_lookup_failure(&error);
+            Err(error.message)
         }
     }
 }
-fn resolve_stream(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedStream>{
-    if crate::player_api::enabled() {
-        let lookup = crate::trace::span("stream.resolve_direct", id);
-        match crate::player_api::resolve(id) {
-            Ok(found) => {
-                let mut headers = reqwest::header::HeaderMap::new();
-                headers.insert(reqwest::header::USER_AGENT, reqwest::header::HeaderValue::from_static(found.user_agent));
-                let ttl = stream_ttl(&found.url, now());
-                return Ok(ResolvedStream { url: found.url, headers, duration: found.duration, resolved: std::time::Instant::now(), available_at: None, ttl, direct: true, video: id.to_owned() });
-            }
-            Err(error) => {
-                drop(lookup);
-                crate::trace::log("stream.direct", format_args!("unavailable ({id}): {error}; using yt-dlp"));
-                crate::player_api::note_lookup_failure(&error);
-            }
-        }
-    }
-    if generation.is_some_and(|g| g != state.play_generation.load(std::sync::atomic::Ordering::SeqCst)) { return Err("Preparation cancelled".into()); }
-    resolve_stream_ytdlp(state, id, generation)
-}
-fn resolve_stream_ytdlp(state:&State,id:&str,generation:Option<u64>)->Result<ResolvedStream>{
+fn resolve_stream_ytdlp(state: &State, id: &str, generation: Option<u64>) -> Result<ResolvedStream> {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     let _t = crate::trace::span("stream.resolve_ytdlp", id);
-    let result = match resolve_stream_profile(state,id,generation,true,None){
-        Err(e) if e.contains("Requested format is not available")||e.contains("No direct audio stream is available")=>resolve_stream_profile(state,id,generation,false,None),
-        result=>result,
-    };
-    match result {
-        // YouTube refuses some anonymous lookups; the signed-in session gets through.
-        Err(e) if is_bot_check(&e) => match SessionCookies::write() {
-            Some(cookies) => {
-                crate::trace::log("stream.ytdlp", format_args!("bot check ({id}); retrying signed in"));
-                resolve_stream_profile(state, id, generation, false, Some(&cookies.0)).map_err(|e| {
-                    if is_bot_check(&e) { "YouTube is still asking to confirm you're not a bot. Sign out and sign in with Google again, then retry.".into() } else { e }
-                })
-            }
-            None => Err("YouTube asked to confirm you're not a bot. Sign in with Google, then play the song again.".into()),
-        },
+    // Where YouTube refuses anonymous lookups, it does so for every song: for a while the
+    // signed-in session is used at once.
+    static BOT_CHECKED: AtomicU64 = AtomicU64::new(0);
+    let signed_in = |cookies: SessionCookies| resolve_stream_profile(state, id, generation, Some(&cookies.0)).map_err(|e| {
+        if is_bot_check(&e) { "YouTube is still asking to confirm you're not a bot. Sign out and sign in with Google again, then retry.".into() } else { e }
+    });
+    if BOT_CHECKED.load(Relaxed) + 1800 > now() { if let Some(cookies) = SessionCookies::write() { return signed_in(cookies); } }
+    match resolve_stream_profile(state, id, generation, None) {
+        Err(e) if is_bot_check(&e) => {
+            BOT_CHECKED.store(now(), Relaxed);
+            let Some(cookies) = SessionCookies::write() else { return Err("YouTube asked to confirm you're not a bot. Sign in with Google, then play the song again.".into()) };
+            crate::trace::log("stream.ytdlp", format_args!("bot check ({id}); retrying signed in"));
+            signed_in(cookies)
+        }
         result => result,
     }
 }
-fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast:bool, cookies:Option<&Path>) -> Result<ResolvedStream> {
+fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, cookies: Option<&Path>) -> Result<ResolvedStream> {
     let mut c = command("yt-dlp.exe");
     c.args(["--ignore-config", "--force-ipv4", "--no-playlist", "--no-warnings", "--skip-download", "--dump-single-json", "--socket-timeout", "8", "--retries", "0", "--extractor-retries", "0", "--js-runtimes"])
         .arg(format!("node:{}", executable("node.exe").display()));
-    if fast{c.args(["--extractor-args","youtube:player_client=visionos;player_skip=initial_data"]);}
     if let Some(path) = cookies { c.arg("--cookies").arg(path); }
     c.args(["-f", "bestaudio[ext=m4a][protocol=https]/bestaudio[ext=mp4][protocol=https]", "--"])
         .arg(format!("https://www.youtube.com/watch?v={id}"))
@@ -1197,10 +1239,11 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
     let stderr = std::thread::spawn(move || { let mut b = Vec::new(); let _ = err.read_to_end(&mut b); b });
     let start = std::time::Instant::now();
     let status = loop {
-        if generation.is_some_and(|g| state.play_generation.load(std::sync::atomic::Ordering::SeqCst) != g) || start.elapsed() > Duration::from_secs(25) {
+        let unwanted = cancelled(state, generation);
+        if unwanted || start.elapsed() > Duration::from_secs(25) {
             let _ = child.kill(); let _ = child.wait();
             let _ = stdout.join(); let _ = stderr.join();
-            return Err("Audio preparation cancelled or timed out. Try again.".into());
+            return Err(if unwanted { CANCELLED } else { "Finding this song took too long. Try again." }.into());
         }
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? { break status; }
         std::thread::sleep(Duration::from_millis(30));
@@ -1222,7 +1265,7 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, fast
         }
     }
     let ttl = stream_ttl(&url, now());
-    Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64(), ttl, direct: false, video: id.to_owned() })
+    Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64(), ttl, direct: false, visitor: String::new(), video: id.to_owned() })
 }
 #[cfg(windows)]
 pub fn embedded_event(v:Value){
@@ -1288,6 +1331,12 @@ fn waiting() -> Option<Track> {
 }
 /// Seconds each song fades into the next.
 pub fn crossfade(seconds: f32) { let _ = app().audio.send(Audio::Crossfade(seconds)); }
+/// The speed songs play at, and whether they are brought to the same volume.
+pub fn shape(mut shape: crate::audio::Shape) {
+    shape.sanitize();
+    #[cfg(windows)] crate::embedded::speed(shape.speed);
+    let _ = app().audio.send(Audio::Shape(shape));
+}
 pub fn set_playing(value:bool){if let Some(t)=waiting(){if value{play(t,None);}return;}#[cfg(windows)]if crate::embedded::active(){crate::embedded::control(if value{"play"}else{"pause"},0.);return;}if value{let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}}let _=app().audio.send(Audio::Playing(value));}
 #[cfg(any(windows, test))]
 pub fn stop(){#[cfg(windows)]if crate::embedded::active(){crate::embedded::leave();}let _=app().audio.send(Audio::Stop);}
@@ -1330,6 +1379,7 @@ pub fn audio_preferences() -> crate::audio::Settings {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
     c.effects.sanitize();
+    c.shape.sanitize();
     c.crossfade = if c.crossfade.is_finite() { c.crossfade.clamp(0., crate::audio::MAX_CROSSFADE) } else { 0. };
     c.volume = if c.volume.is_finite() {
         c.volume.clamp(0., 1.)
@@ -1417,55 +1467,35 @@ fn fade_gains(t: f32) -> (f32, f32) {
 fn fade_ahead(crossfade: f32, length: f64) -> Option<f64> {
     (crossfade >= 0.5 && length > crossfade as f64 * 3. + 10.).then_some(crossfade as f64 + 1.)
 }
+/// The output songs sound from.
 struct AudioRoute {
     sink: rodio::Sink,
     _stream: rodio::OutputStream,
     device: rodio::cpal::Device,
     failed: Arc<std::sync::atomic::AtomicBool>,
 }
-trait MediaReader: Read + Seek + Send + Sync {}
-impl<T: Read + Seek + Send + Sync> MediaReader for T {}
-/// Range requests for one song's audio. Signed audio URLs can stop working part-way
-/// through a song (they expire, or the server starts refusing them); on a 403 the song's
-/// URL is looked up again and the same range retried, as long as the new URL serves the
-/// same file (same format and size), so playback continues where it was.
-struct RangeClient { client: reqwest::Client, refresh: Option<Arc<Mutex<ResolvedStream>>> }
-/// Two audio URLs serve the same bytes when they name the same format (`itag`) and
-/// length (`clen`).
-fn same_media(a: &str, b: &str) -> bool {
-    let key = |u: &str| url::Url::parse(u).ok().map(|u| {
-        let get = |k: &str| u.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
-        (get("itag"), get("clen"))
-    });
-    matches!((key(a), key(b)), (Some((Some(i1), c1)), Some((Some(i2), c2))) if i1 == i2 && c1 == c2)
+/// The song that is loaded: where its sound comes from, and where in it the listener is.
+struct Song { id: String, feed: crate::feed::Feed, clock: Arc<crate::tempo::Clock>, duration: f64 }
+impl Song {
+    fn new(id: &str, prepared: PreparedAudio) -> Self { Self { id: id.to_owned(), feed: prepared.feed, clock: Default::default(), duration: prepared.duration } }
+    /// Seconds into the song. After a jump that is the new place at once.
+    fn position(&self) -> f64 {
+        let (moves, place) = self.feed.moved();
+        if self.clock.moves() == moves { self.clock.position() } else { place }
+    }
+    fn jump(&self, to: f64) { self.feed.jump(if self.duration > 0. { to.min(self.duration) } else { to }); }
+    /// Its sound is still on the way.
+    fn waiting(&self) -> bool { self.clock.waiting() || self.clock.moves() != self.feed.moved().0 }
+    /// Notes how loud the song turned out, for the next time it plays.
+    fn remember_loudness(&self) { if let Some(loudness) = self.clock.heard() { crate::levels::learn(&self.id, loudness); } }
 }
+/// What every song passes through on its way to the output.
+struct Chain { fx: Arc<Mutex<crate::audio::Effects>>, control: Arc<crate::tempo::Control> }
+/// Range requests for one song's audio.
+struct RangeClient { client: reqwest::Client, headers: reqwest::header::HeaderMap }
 impl RangeClient {
     async fn request(&self, url: &reqwest::Url, range: String) -> std::result::Result<reqwest::Response, reqwest::Error> {
-        let current = self.refresh.as_ref().map(|r| r.hold().clone());
-        let (target, headers) = match &current {
-            Some(stream) => (stream.url.parse().unwrap_or_else(|_| url.clone()), stream.headers.clone()),
-            None => (url.clone(), Default::default()),
-        };
-        let mut response = self.client.get(target).headers(headers).header(reqwest::header::RANGE, range.clone()).send().await?;
-        if response.status() == reqwest::StatusCode::FORBIDDEN {
-            if let (Some(shared), Some(previous)) = (self.refresh.clone(), current) {
-                let replaced = tokio::task::spawn_blocking(move || {
-                    // A just-resolved URL refused at once is handled by the caller's own retry.
-                    if previous.video.is_empty() || previous.resolved.elapsed() < Duration::from_secs(20) { return None; }
-                    crate::trace::log("stream.refresh", format_args!("{}: audio URL refused mid-song; looking it up again", previous.video));
-                    let state = app();
-                    state.streams.hold().remove(&previous.video);
-                    let fresh = get_stream_via(state, &previous.video, None, Some(&previous)).ok()?;
-                    same_media(&previous.url, &fresh.url).then_some(fresh)
-                }).await.ok().flatten();
-                if let Some(fresh) = replaced {
-                    let target: reqwest::Url = fresh.url.parse().unwrap_or_else(|_| url.clone());
-                    let headers = fresh.headers.clone();
-                    *shared.hold() = fresh;
-                    response = self.client.get(target).headers(headers).header(reqwest::header::RANGE, range).send().await?;
-                }
-            }
-        }
+        let mut response = self.client.get(url.clone()).headers(self.headers.clone()).header(reqwest::header::RANGE, range).send().await?;
         // Googlevideo supports byte ranges but may omit Accept-Ranges. Advertise
         // support to the spool only after the server proves it with a valid 206.
         if response.status() == reqwest::StatusCode::PARTIAL_CONTENT && response.headers().contains_key(reqwest::header::CONTENT_RANGE) {
@@ -1479,7 +1509,7 @@ impl stream_download::http::Client for RangeClient {
     type Headers = reqwest::header::HeaderMap;
     type Response = reqwest::Response;
     type Error = reqwest::Error;
-    fn create() -> Self { Self { client: reqwest::Client::builder().no_gzip().build().unwrap_or_default(), refresh: None } }
+    fn create() -> Self { Self { client: audio_client().unwrap_or_default(), headers: Default::default() } }
     async fn get(&self, url: &Self::Url) -> std::result::Result<Self::Response, Self::Error> {
         self.request(url, "bytes=0-".into()).await
     }
@@ -1487,14 +1517,16 @@ impl stream_download::http::Client for RangeClient {
         self.request(url, format!("bytes={start}-{}", end.map(|n| n.to_string()).unwrap_or_default())).await
     }
 }
-#[cfg(test)] mod same_media_tests {
-    #[test] fn only_the_same_format_and_length_match() {
-        let a = "https://rr1.googlevideo.com/videoplayback?expire=1&itag=140&clen=100&sig=a";
-        assert!(super::same_media(a, "https://rr5.googlevideo.com/videoplayback?itag=140&clen=100&sig=b"));
-        assert!(!super::same_media(a, "https://rr5.googlevideo.com/videoplayback?itag=251&clen=100"));
-        assert!(!super::same_media(a, "https://rr5.googlevideo.com/videoplayback?itag=140&clen=99"));
-        assert!(!super::same_media("https://x/?clen=1", "https://x/?clen=1"));
-    }
+/// The connection pool songs are fetched with. Setting one up reads the system's certificates,
+/// which takes a moment, so it is done once.
+fn audio_client() -> Result<reqwest::Client> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() { return Ok(client.clone()); }
+    // Media byte ranges must never be transparently decompressed. Plain HTTP only for tests.
+    let client = reqwest::Client::builder().https_only(!cfg!(test)).no_gzip()
+        .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+        .connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 fn stream_runtime() -> &'static tokio::runtime::Runtime {
     static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
@@ -1509,39 +1541,42 @@ fn stream_retry_delay(available_at:Option<f64>,now:f64,age:Duration)->Option<Dur
 #[cfg(test)]mod retry_delay_tests{use super::*;
  #[test]fn follows_reported_availability_without_an_extra_five_seconds(){assert_eq!(stream_retry_delay(Some(102.),100.,Duration::ZERO),Some(Duration::from_millis(2100)));assert_eq!(stream_retry_delay(Some(99.),100.,Duration::ZERO),Some(Duration::from_millis(250)));assert_eq!(stream_retry_delay(Some(99.),100.,Duration::from_secs(10)),None);}
 }
-fn media_reader(media: &Media) -> Result<(Box<dyn MediaReader>, Option<u64>)> {
+/// A song's file, its size, and what breaks off waiting for more of it.
+type Opened = (Box<dyn crate::stream_audio::File>, Option<u64>, Option<crate::feed::Breaker>);
+fn media_reader(media: &Media) -> Result<Opened> {
     match media {
         Media::File(path) => {
             let file = fs::File::open(path).map_err(|e| e.to_string())?;
             let size = file.metadata().ok().map(|m| m.len());
-            Ok((Box::new(file), size))
+            Ok((Box::new(file), size, None))
         }
         Media::Stream(remote) => {
             // Try immediately. Some fresh URLs need a short server warm-up; retry
             // that specific early response once, rather than delaying every song.
             use stream_download::{http::HttpStream, storage::temp::TempStorageProvider, Settings, StreamDownload};
+            let client = audio_client()?;
             let reader = stream_runtime().block_on(async {
-                // Media byte ranges must never be transparently decompressed.
-                let client = reqwest::Client::builder().default_headers(remote.headers.clone()).https_only(true).no_gzip()
-                    .local_address(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
-                    .connect_timeout(Duration::from_secs(5)).read_timeout(Duration::from_secs(10)).build().map_err(|e| e.to_string())?;
-                let url:reqwest::Url=remote.url.parse().map_err(|_|"Invalid stream URL")?;
-                let shared=Arc::new(Mutex::new(remote.clone()));
-                let mut attempt=HttpStream::new(RangeClient{client:client.clone(),refresh:Some(shared.clone())},url.clone()).await;
-                let forbidden=matches!(&attempt,Err(stream_download::http::HttpStreamError::ResponseFailure(e)) if e.response().status()==reqwest::StatusCode::FORBIDDEN);
-                if forbidden{if let Some(delay)=stream_retry_delay(remote.available_at,SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(),remote.resolved.elapsed()){
-                    tokio::time::sleep(delay).await;attempt=HttpStream::new(RangeClient{client,refresh:Some(shared)},url).await;
-                }}
-                let stream=attempt.map_err(|e| match e {
-                        stream_download::http::HttpStreamError::FetchFailure(e) => format!("Audio connection: {}", e.without_url()),
-                        stream_download::http::HttpStreamError::ResponseFailure(e) => format!("Audio server returned {}. Try playing it again.", e.response().status()),
-                    })?;
+                let url: reqwest::Url = remote.url.parse().map_err(|_| "Invalid stream URL")?;
+                let request = || HttpStream::new(RangeClient { client: client.clone(), headers: remote.headers.clone() }, url.clone());
+                let mut attempt = request().await;
+                let forbidden = matches!(&attempt, Err(stream_download::http::HttpStreamError::ResponseFailure(e)) if e.response().status() == reqwest::StatusCode::FORBIDDEN);
+                // Addresses from the quick lookup work at once or never.
+                if forbidden && !remote.direct {
+                    if let Some(delay) = stream_retry_delay(remote.available_at, SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64(), remote.resolved.elapsed()) {
+                        tokio::time::sleep(delay).await;
+                        attempt = request().await;
+                    }
+                }
+                let stream = attempt.map_err(|e| match e {
+                    stream_download::http::HttpStreamError::FetchFailure(e) => format!("Audio connection: {}", e.without_url()),
+                    stream_download::http::HttpStreamError::ResponseFailure(e) => format!("Audio server returned {}. Try playing it again.", e.response().status()),
+                })?;
                 StreamDownload::from_stream(stream, TempStorageProvider::default(),
-                    Settings::default().prefetch_bytes(32 * 1024).retry_timeout(Duration::from_secs(3))).await
+                    Settings::default().prefetch_bytes(32 * 1024).retry_timeout(Duration::from_millis(if cfg!(test) { 300 } else { 3000 }))).await
                     .map_err(|_| "Could not buffer this audio stream. Try again.".to_string())
             })?;
-            let size = reader.content_length();
-            Ok((Box::new(reader), size))
+            let (size, download) = (reader.content_length(), reader.cancellation_token());
+            Ok((Box::new(reader), size, Some(Arc::new(move || download.cancel()))))
         }
     }
 }
@@ -1593,27 +1628,77 @@ fn m4a_duration(path: &Path) -> Option<f64> {
     let total: u64 = (0..count).map(|n| be32(&sidx, refs_at + 2 + n * 12 + 4)).sum::<Option<u64>>()?;
     (scale > 0 && total > 0).then(|| total as f64 / scale as f64)
 }
-struct PreparedAudio { source: Box<dyn rodio::Source<Item=f32>+Send>, duration: f64 }
-fn prepare_audio(file: &Media) -> Result<PreparedAudio> {
-    use rodio::Source;
-    if let Media::Stream(remote)=file{
-        let (reader,size)=media_reader(file)?;
-        if let Ok(source)=crate::stream_audio::Decoder::new(reader,size,remote.duration){
-            let duration=source.total_duration().map(|d|d.as_secs_f64()).unwrap_or(remote.duration);
-            return Ok(PreparedAudio{source:Box::new(source),duration});
-        }
-        // Non-progressive MP4 files keep the existing fully seekable fallback.
+/// A song that can sound at once: its start is decoded already.
+struct PreparedAudio { feed: crate::feed::Feed, duration: f64 }
+#[cfg(test)]
+impl PreparedAudio {
+    /// The next samples, however long they take to come.
+    fn first(&self, samples: usize) -> Vec<f32> {
+        use crate::feed::{Got, Supply};
+        let (mut out, mut listener) = (Vec::new(), self.feed.listen());
+        while out.len() < samples { match listener.read(&mut out) { Got::End => break, Got::Waiting => std::thread::sleep(Duration::from_millis(1)), _ => {} } }
+        assert_eq!(self.feed.error(), None);
+        out
     }
-    let (reader, size) = media_reader(file)?;
+}
+fn prepare_audio(media: &Media) -> Result<PreparedAudio> {
+    prepare_with(media, |stream| get_stream_via(app(), &stream.video, None, Some(stream), !stream.direct))
+}
+/// `renew` finds another address for a song when its own doesn't work any more.
+fn prepare_with(media: &Media, renew: impl Fn(&ResolvedStream) -> Result<ResolvedStream> + Send + 'static) -> Result<PreparedAudio> {
+    let (decoder, duration) = open_song(media)?;
+    let reopen = match media {
+        // Songs get cut off: the network goes away for a moment, or the address runs out during
+        // a long pause. Then the same address is tried first, and after that a new one.
+        Media::Stream(stream) => {
+            let stream = Mutex::new(stream.clone());
+            Some(Box::new(move || {
+                let mut stream = stream.hold();
+                open_song(&Media::Stream(stream.clone())).or_else(|e| {
+                    if stream.video.is_empty() { return Err(e); }
+                    *stream = renew(&stream)?;
+                    open_song(&Media::Stream(stream.clone()))
+                }).map(|(decoder, _)| decoder)
+            }) as crate::feed::Reopen)
+        }
+        Media::File(_) => None,
+    };
+    Ok(PreparedAudio { feed: crate::feed::Feed::new(decoder, reopen), duration })
+}
+/// Opens a song and decodes its first moment. Also returns its length in seconds, 0 if unknown.
+fn open_song(media: &Media) -> Result<(Box<dyn crate::feed::Decode>, f64)> {
+    use rodio::Source;
+    if let Media::Stream(remote) = media {
+        let (reader, size, breaker) = media_reader(media)?;
+        match crate::stream_audio::Decoder::new(reader, size, remote.duration, breaker) {
+            Ok(decoder) => { let duration = decoder.duration(); return Ok((Box::new(decoder), duration)); }
+            // Some files have to be read from the end first.
+            Err(e) => crate::trace::log("play.open_and_decode", format_args!("not playable from its start: {e}")),
+        }
+    }
+    let (reader, size, breaker) = media_reader(media)?;
     let mut builder = rodio::Decoder::builder().with_data(BufReader::new(reader)).with_seekable(size.is_some());
     if let Some(size) = size { builder = builder.with_byte_len(size); }
-    let m4a = match file { Media::Stream(_) => true, Media::File(p) => p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")) };
+    let m4a = match media { Media::Stream(_) => true, Media::File(p) => p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")) };
     if m4a { builder = builder.with_hint("m4a"); }
     let source = builder.build().map_err(|e| e.to_string())?;
     // Fragmented M4A reports a length of zero: treat that as unknown.
     let duration = source.total_duration().map(|d| d.as_secs_f64()).filter(|d| *d > 0.)
-        .unwrap_or_else(|| match file { Media::Stream(r) => r.duration, Media::File(p) => if m4a { m4a_duration(p).unwrap_or(0.) } else { 0. } });
-    Ok(PreparedAudio { source:Box::new(source), duration })
+        .unwrap_or_else(|| match media { Media::Stream(r) => r.duration, Media::File(p) => if m4a { m4a_duration(p).unwrap_or(0.) } else { 0. } });
+    Ok((Box::new(FileDecoder { source, breaker }), duration))
+}
+/// Any file rodio can play.
+struct FileDecoder<R: Read + Seek> { source: rodio::Decoder<R>, breaker: Option<crate::feed::Breaker> }
+impl<R: Read + Seek + Send> crate::feed::Decode for FileDecoder<R> {
+    fn channels(&self) -> usize { rodio::Source::channels(&self.source) as usize }
+    fn rate(&self) -> u32 { rodio::Source::sample_rate(&self.source) }
+    fn read(&mut self, out: &mut Vec<f32>) -> Result<bool> {
+        let (before, samples) = (out.len(), 2048 * self.channels());
+        out.extend(self.source.by_ref().take(samples));
+        Ok(out.len() > before)
+    }
+    fn seek(&mut self, to: f64) -> Result<()> { rodio::Source::try_seek(&mut self.source, Duration::from_secs_f64(to.max(0.))).map_err(|e| e.to_string()) }
+    fn breaker(&self) -> Option<crate::feed::Breaker> { self.breaker.clone() }
 }
 impl AudioRoute {
     fn open(device: rodio::cpal::Device, volume: f32) -> Result<Self> {
@@ -1637,47 +1722,36 @@ impl AudioRoute {
             failed,
         })
     }
-    fn load(
-        &self,
-        file: &Media,
-        pos: f64,
-        playing: bool,
-        fx: Arc<Mutex<crate::audio::Effects>>,
-    ) -> Result<f64> {
-        self.load_prepared(prepare_audio(file)?, pos, playing, fx)
+    /// Lets `song` sound here from where it is, in place of the one before, whose output is
+    /// returned: it goes quiet when that is dropped.
+    fn play(&mut self, song: &mut Song, playing: bool, volume: f32, chain: &Chain) -> rodio::Sink {
+        let sink = rodio::Sink::connect_new(self._stream.mixer());
+        sink.set_volume(volume);
+        if !playing { sink.pause(); }
+        song.clock = Default::default();
+        let source = crate::tempo::SongSource::new(song.feed.listen(), self._stream.config().sample_rate(), chain.control.clone(), song.clock.clone(), crate::levels::known(&song.id));
+        sink.append(crate::audio::FxSource::new(source, chain.fx.clone()));
+        std::mem::replace(&mut self.sink, sink)
     }
-    fn load_prepared(&self, prepared: PreparedAudio, pos: f64, playing: bool, fx: Arc<Mutex<crate::audio::Effects>>) -> Result<f64> {
-        let PreparedAudio { source, duration } = prepared;
-        self.sink.pause();
-        self.sink.stop();
-        self.sink.append(crate::audio::FxSource::new(source, fx));
-        if pos > 0. {
-            self.sink
-                .try_seek(Duration::from_secs_f64(pos))
-                .map_err(|e| e.to_string())?;
-        }
-        if playing {
-            self.sink.play();
-        } else {
-            self.sink.pause();
-        }
-        Ok(duration)
+    /// Goes on with a song that had ended or was cut off, or that sounded from another output.
+    fn resume(&mut self, song: &mut Song, playing: bool, volume: f32, chain: &Chain) -> rodio::Sink {
+        song.jump(song.position());
+        self.play(song, playing, volume, chain)
     }
 }
+/// Everything that has to do with sound, in one place. Nothing here waits for a song: those
+/// come ready to play, and decode themselves (see `Feed`).
 fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
     use std::sync::atomic::Ordering;
     let mut config = audio_preferences();
-    let fx = Arc::new(Mutex::new(config.effects.clone()));
+    let chain = Chain { fx: Arc::new(Mutex::new(config.effects.clone())), control: Arc::new(crate::tempo::Control::new(config.shape)) };
+    #[cfg(windows)] crate::embedded::speed(config.shape.speed);
     let mut route: Option<AudioRoute> = None;
-    let mut file: Option<Media> = None;
-    let mut pos = 0.;
+    let mut song: Option<Song> = None;
     let mut wanted = false;
-    let mut pending_track = String::new();
-    let mut pending_ready: Option<PreparedAudio> = None;
     let mut checked = std::time::Instant::now() - Duration::from_secs(2);
     let mut dirty: Option<std::time::Instant> = None;
     let mut shown = 0;
-    let mut length = 0.;
     // Whether this song has already asked for the next one, ahead of its end.
     let mut asked = false;
     let mut fade: Option<Fade> = None;
@@ -1693,78 +1767,56 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             if let Some(r) = &route { r.sink.set_volume(loud(config.volume)); }
         }
         match command {
-            Ok(Audio::Suspend)=>{if let Some(r)=&route{r.sink.stop();}file=None;wanted=false;pending_ready=None;pos=0.;}
-            Ok(Audio::Preparing(generation)) => {
-                if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
-                // Keep the existing sink alive until the replacement decoder is ready.
-                pending_ready = None;
+            Ok(Audio::Suspend) => {
+                if let Some(song) = song.take() { song.remember_loudness(); }
+                if let Some(r) = &route { r.sink.stop(); }
+                wanted = false;
             }
-            Ok(Audio::Play(path, track, generation, prepared)) => {
+            Ok(Audio::Play(media, track, generation, prepared)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
-                pending_track = track.id.clone();
-                *state.last_local.hold()=match &path{Media::File(p)=>Some((track.id.clone(),p.clone())),_=>None};
-                file = Some(path);
-                pos = state.resume.hold().take().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| at);
-                // The song before asked for this one ahead of its end: fade between them.
-                let ending = route.as_mut().filter(|r| asked && wanted && !r.sink.empty()).map(|r| {
-                    let new = rodio::Sink::connect_new(r._stream.mixer());
-                    new.set_volume(0.);
-                    (std::mem::replace(&mut r.sink, new), (length - r.sink.get_pos().as_secs_f64()) as f32)
-                });
-                asked = false;
-                wanted = true;
-                if let Some(r) = &route {
-                    let result = r.load_prepared(prepared, 0., pos == 0., fx.clone());
-                    // Where it was left off; from the beginning if that part can't be reached.
-                    if result.is_ok() && pos > 0. {
-                        if r.sink.try_seek(Duration::from_secs_f64(pos)).is_err() { pos = 0.; }
-                        r.sink.play();
-                    }
-                    if let Some((sink, left)) = ending { fade = result.is_ok().then(|| Fade { sink, started: std::time::Instant::now(), seconds: config.crossfade.min(left).max(0.2) }); }
-                    if fade.is_none() { r.sink.set_volume(loud(config.volume)); }
-                    match result {
-                        Ok(duration) => {
-                            length = duration;
-                            if generation != state.play_generation.load(Ordering::SeqCst) { r.sink.stop(); continue; }
-                            crate::trace::play_audible(&track.id, if matches!(file, Some(Media::File(_))) {"local file"} else {"native stream"});
-                            let mut d = state.data.hold();
-                            d.duration = duration;
-                            d.current = Some(track);
-                            d.finished = false;
-                            d.pending = None;
-                            d.audio.loaded_track = pending_track.clone();
-                            d.audio.error.clear();
-                            d.preparing = false;
-                        }
-                        Err(e) => {
-                            wanted = false;
-                            let mut d = state.data.hold();
-                            d.error = format!("Playback: {e}");
-                            d.preparing = false;
-                            d.pending = None;
-                            d.failed = d.failed.wrapping_add(1);
-                            if matches!(file, Some(Media::Stream(_))) { state.streams.hold().remove(&track.id); }
-                        }
-                    }
-                } else {
-                    { let mut d=state.data.hold();d.current=Some(track);d.finished=false;d.pending=None; }
-                    pending_ready = Some(prepared);
-                    force = true;
+                let local = matches!(&media, Media::File(_));
+                *state.last_local.hold() = match media { Media::File(p) => Some((track.id.clone(), p)), Media::Stream(_) => None };
+                let mut next = Song::new(&track.id, prepared);
+                // The restored song goes on where it was left.
+                if let Some((_, at)) = state.resume.hold().take().filter(|(id, at)| *id == track.id && *at > 0.) { next.jump(at); }
+                let before = song.take();
+                if let Some(song) = &before { song.remember_loudness(); }
+                {
+                    let mut d = state.data.hold();
+                    d.duration = next.duration;
+                    d.current = Some(track);
+                    (d.finished, d.pending) = (false, None);
+                    d.audio.loaded_track = next.id.clone();
+                    d.audio.error.clear();
                 }
+                if let Some(r) = &mut route {
+                    // The song before asked for this one ahead of its end: fade between them.
+                    let left = before.filter(|_| asked && wanted && !r.sink.empty()).map(|s| ((s.duration - s.position()) / config.shape.speed as f64) as f32);
+                    let old = r.play(&mut next, true, if left.is_some() { 0. } else { loud(config.volume) }, &chain);
+                    fade = left.map(|left| Fade { sink: old, started: std::time::Instant::now(), seconds: config.crossfade.min(left).max(0.2) });
+                    crate::trace::play_audible(&next.id, if local { "local file" } else { "native stream" });
+                    state.data.hold().preparing = false;
+                } else { force = true; }
+                (song, wanted, asked) = (Some(next), true, false);
             }
             Ok(Audio::Stop) => {
-                state.play_generation.fetch_add(1,Ordering::SeqCst);
-                if let Some(r)=&route{r.sink.stop();}wanted=false;file=None;pending_ready=None;pos=0.;*state.resume.hold()=None;
-                let mut d=state.data.hold();d.position=0.;d.pending=None;d.preparing=false;d.current=None;d.finished=false;d.duration=0.;d.audio.loaded_track.clear();
+                state.play_generation.fetch_add(1, Ordering::SeqCst);
+                if let Some(song) = song.take() { song.remember_loudness(); }
+                if let Some(r) = &route { r.sink.stop(); }
+                wanted = false;
+                *state.resume.hold() = None;
+                let mut d = state.data.hold();
+                (d.position, d.duration, d.pending, d.current, d.preparing, d.finished) = (0., 0., None, None, false, false);
+                d.audio.loaded_track.clear();
             }
-            Ok(Audio::Playing(value)) => {wanted=value;if let Some(r)=&route{if wanted{r.sink.play();}else{r.sink.pause();}}}
-            Ok(Audio::Toggle) => {
-                wanted = !wanted;
-                if let Some(r) = &route {
-                    if wanted {
-                        r.sink.play();
-                    } else {
-                        r.sink.pause();
+            Ok(command @ (Audio::Playing(_) | Audio::Toggle)) => {
+                wanted = match command { Audio::Playing(value) => value, _ => !wanted };
+                if let Some(r) = &mut route {
+                    match &mut song {
+                        // It ended here, or was cut off: go on from where it is.
+                        Some(song) if wanted && r.sink.empty() => { state.data.hold().error.clear(); drop(r.resume(song, true, loud(config.volume), &chain)); }
+                        _ if wanted => r.sink.play(),
+                        _ => r.sink.pause(),
                     }
                 }
             }
@@ -1775,23 +1827,21 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 if let Some(r) = &route { if fade.is_none() { r.sink.set_volume(loud(v)); } }
                 dirty = Some(std::time::Instant::now());
             }
-            Ok(Audio::Seek(v)) => {
-                if let Some(r) = &route {
-                    match r.sink.try_seek(Duration::from_secs_f64(v)) {
-                        Ok(()) => { pos = v; asked = false; }
-                        Err(e) => state.data.hold().audio.error = format!("Seek: {e}"),
-                    }
-                } else {
-                    pos = v;
+            Ok(Audio::Seek(v)) => if let Some(song) = &mut song {
+                song.jump(v);
+                asked = false;
+                if let Some(r) = route.as_mut().filter(|r| r.sink.empty()) {
+                    drop(r.resume(song, wanted, loud(config.volume), &chain));
+                    state.data.hold().finished = false;
                 }
-            }
+            },
             Ok(Audio::Output(id)) => {
                 config.output = id;
                 force = true;
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Effects(e)) => {
-                *fx.hold() = e.clone();
+                *chain.fx.hold() = e.clone();
                 config.effects = e.clone();
                 state.data.hold().audio.effects = e;
                 dirty = Some(std::time::Instant::now());
@@ -1799,6 +1849,12 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             Ok(Audio::Crossfade(seconds)) => {
                 config.crossfade = seconds.clamp(0., crate::audio::MAX_CROSSFADE);
                 state.data.hold().audio.crossfade = config.crossfade;
+                dirty = Some(std::time::Instant::now());
+            }
+            Ok(Audio::Shape(shape)) => {
+                config.shape = shape;
+                chain.control.set(shape);
+                state.data.hold().audio.shape = shape;
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Refresh) => force = true,
@@ -1835,61 +1891,29 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             };
             if force || failed || changed || route.is_none() {
                 fade = None;
-                if let Some(r) = &route {
-                    pos = r.sink.get_pos().as_secs_f64();
-                    r.sink.pause();
-                }
+                if let Some(r) = &route { r.sink.pause(); }
                 let opened=target.ok_or_else(||if config.output.is_empty(){"Windows has no available default output.".to_string()}else{"The selected output is disconnected. Select another device or System default.".to_string()})
                     .and_then(|(info,dev)|AudioRoute::open(dev.clone(),config.volume).map(|r|(info.name.clone(),r)));
+                let mut d = state.data.hold();
                 match opened {
-                    Ok((name, new)) => {
-                        let mut duration = None;
-                        let result = if let Some(path) = file.as_ref() {
-                            match pending_ready.take() {
-                                Some(prepared) => new.load_prepared(prepared, pos, wanted, fx.clone()),
-                                None => new.load(path, pos, wanted, fx.clone()),
-                            }
-                                .map(|d| duration = Some(d))
-                        } else {
-                            Ok(())
-                        };
-                        match result {
-                            Ok(()) => {
-                                let format = format!(
-                                    "{} Hz · {} channels",
-                                    new._stream.config().sample_rate(),
-                                    new._stream.config().channel_count()
-                                );
-                                route = Some(new);
-                                let mut d = state.data.hold();
-                                d.audio.active = name;
-                                if file.is_some() {
-                                    crate::trace::play_audible(&pending_track, "native");
-                                    d.audio.loaded_track = pending_track.clone();
-                                    d.preparing = false;
-                                }
-                                d.audio.format = format;
-                                d.audio.error.clear();
-                                if let Some(duration) = duration {
-                                    length = duration;
-                                    d.duration = duration;
-                                }
-                            }
-                            Err(e) => {
-                                route = None;
-                                state.data.hold().audio.error =
-                                    format!("Could not resume audio: {e}");
-                                state.data.hold().preparing = false;
-                            }
+                    Ok((name, mut new)) => {
+                        // The song goes on where the old output left it; it needn't be opened again.
+                        if let Some(song) = &mut song {
+                            // One that has ended stays ended.
+                            if !d.finished { drop(new.resume(song, wanted, loud(config.volume), &chain)); }
+                            if d.preparing && d.pending.is_none() { crate::trace::play_audible(&song.id, "native"); d.preparing = false; }
                         }
+                        d.audio.active = name;
+                        d.audio.format = format!("{} Hz · {} channels", new._stream.config().sample_rate(), new._stream.config().channel_count());
+                        d.audio.error.clear();
+                        route = Some(new);
                     }
                     Err(e) => {
                         route = None;
-                        let mut d = state.data.hold();
                         d.audio.active.clear();
                         d.audio.format.clear();
                         d.audio.error = e;
-                        d.preparing = false;
+                        if song.is_some() && d.pending.is_none() { d.preparing = false; }
                     }
                 }
             }
@@ -1905,27 +1929,35 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             let mut d = state.data.hold();
             #[cfg(windows)] let online=crate::embedded::active();
             #[cfg(not(windows))] let online=false;
-            // With nothing loaded there may still be a song on show from the last session.
-            if file.is_none() && !online { d.playing = false; if let Some(r) = &route { d.audio.applied_volume = r.sink.volume(); } }
-            else if !online {
-            if let Some(r) = &route {
-                d.audio.applied_volume=r.sink.volume();
-                pos = r.sink.get_pos().as_secs_f64();
-                if !asked && wanted && !d.preparing && fade.is_none() && fade_ahead(config.crossfade, length).is_some_and(|ahead| length - pos <= ahead) {
-                    asked = true;
-                    d.ended = d.ended.wrapping_add(1);
+            if let Some(r) = &route { d.audio.applied_volume = r.sink.volume(); }
+            match &song {
+                _ if online => d.waiting = false,
+                // With nothing loaded there may still be a song on show from the last session.
+                None => (d.playing, d.waiting) = (false, false),
+                Some(song) => {
+                    let pos = song.position();
+                    if let Some(r) = &route {
+                        if !asked && wanted && !d.preparing && fade.is_none() && fade_ahead(config.crossfade, song.duration).is_some_and(|ahead| song.duration - pos <= ahead * config.shape.speed as f64) {
+                            asked = true;
+                            d.ended = d.ended.wrapping_add(1);
+                        }
+                        if r.sink.empty() && wanted {
+                            song.remember_loudness();
+                            (wanted, asked) = (false, false);
+                            match song.feed.error() {
+                                // Cut off, and out of reach for a while. It stays where it is.
+                                Some(_) => d.error = "The connection to this song was lost. Press Play to go on.".into(),
+                                None => {
+                                    d.finished = true;
+                                    if !d.preparing { d.ended = d.ended.wrapping_add(1); }
+                                }
+                            }
+                        }
+                    }
+                    d.playing = wanted && route.as_ref().is_some_and(|r| !r.sink.is_paused() && !r.sink.empty());
+                    d.waiting = d.playing && song.waiting();
+                    d.position = pos;
                 }
-                if r.sink.empty() && wanted && file.is_some() {
-                    wanted = false;
-                    asked = false;
-                    d.finished=true;
-                    if !d.preparing { d.ended=d.ended.wrapping_add(1); }
-                }
-                d.playing = wanted && !r.sink.is_paused() && !r.sink.empty();
-            } else {
-                d.playing = false;
-            }
-            d.position = pos;
             }
             let now = fingerprint(&d);
             if now != shown {
@@ -2004,8 +2036,9 @@ mod tests {
         volume(original);wait_for(|s|(s.audio.applied_volume-original).abs()<0.00001);
         let before=snapshot().position;let generation=app().play_generation.fetch_add(1,std::sync::atomic::Ordering::SeqCst)+1;
         {let mut s=app().data.hold();s.preparing=true;s.pending=Some(tracks[1].clone());}
-        app().audio.send(Audio::Preparing(generation)).unwrap();std::thread::sleep(Duration::from_millis(350));let during=snapshot();assert!(during.playing);assert_eq!(during.current.unwrap().id,tracks[0].id);assert!(during.position>before+0.15);
-        play(tracks[2].clone(),Some(base.with_extension("missing.wav").to_string_lossy().into()));wait_for(|s|!s.preparing&&!s.error.is_empty());let failed=snapshot();assert!(failed.playing);assert_eq!(failed.current.unwrap().id,tracks[0].id);assert!(failed.pending.is_none());
+        assert_eq!(app().play_generation.load(std::sync::atomic::Ordering::SeqCst),generation);wait_for(|s|{assert!(s.playing&&s.current.as_ref().is_some_and(|t|t.id==tracks[0].id),"{s:?}");s.position>before+0.15});
+        // A song that was only ever a file, which is gone.
+        play(Track{id:"gone".into(),..tracks[2].clone()},Some(base.with_extension("missing.wav").to_string_lossy().into()));wait_for(|s|!s.preparing&&!s.error.is_empty());let failed=snapshot();assert!(failed.playing);assert_eq!(failed.current.unwrap().id,tracks[0].id);assert!(failed.pending.is_none());
         play(tracks[1].clone(),Some(second.to_string_lossy().into()));wait_for(|s|s.playing&&!s.preparing&&s.current.as_ref().is_some_and(|t|t.id==tracks[1].id));
         let ended=snapshot().ended;seek(15.8);wait_for(|s|s.ended>ended);std::thread::sleep(Duration::from_millis(150));assert_eq!(snapshot().ended,ended+1);assert!(snapshot().finished);
         toggle();wait_for(|s|s.playing&&!s.finished);
@@ -2064,10 +2097,9 @@ mod tests {
     #[test]
     #[ignore = "downloads a real song as M4A and decodes the saved file"]
     fn online_download_saves_a_playable_m4a() {
-        use rodio::Source;
         init();
         let state = app();
-        let stream = resolve_stream(state, "JGwWNGJdvx8", None).expect("resolve public audio");
+        let stream = get_stream(state, "JGwWNGJdvx8", None).expect("resolve public audio");
         let path = std::env::temp_dir().join(format!("nigtube-download-{}.m4a", std::process::id()));
         let last = std::sync::Mutex::new(0f32);
         let started = std::time::Instant::now();
@@ -2075,56 +2107,108 @@ mod tests {
         let size = fs::metadata(&path).unwrap().len();
         assert!(size > 1_000_000, "a whole song, got {size} bytes");
         assert!(*last.hold() > 99.);
-        let mut audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
+        let audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
         assert!(audio.duration > 200., "duration {}", audio.duration);
-        assert!(audio.source.next().is_some());
-        audio.source.try_seek(Duration::from_secs(120)).expect("seek in saved file");
-        assert!(audio.source.next().is_some());
+        for place in [0., 120.] { audio.feed.jump(place); assert!(audio.first(48000).iter().any(|s| s.abs() > 0.01), "silent at {place}"); }
         println!("saved {size} bytes in {:?}; duration {:.0}s", started.elapsed(), audio.duration);
         let _ = fs::remove_file(&path);
     }
-    /// Serves `bytes` over HTTP with byte ranges, like the audio servers do.
-    fn range_server(bytes: Vec<u8>) -> String {
+    /// How the server below treats a request: it answers, but breaks off (at once, or a moment
+    /// later) or falls silent after so many bytes, or it refuses.
+    enum Act { Whole, Cut(usize), CutLater(usize), Hang(usize), Refuse }
+    /// Serves `bytes` over HTTP with byte ranges, like the audio servers do. `act` decides what
+    /// happens to each request, by its number.
+    fn range_server(bytes: Vec<u8>, act: impl Fn(usize) -> Act + Send + Sync + 'static) -> String {
         use std::io::{BufRead, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        std::thread::spawn(move || for stream in listener.incoming().flatten() {
-            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-            let mut range = None;
-            loop {
-                let mut line = String::new();
-                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
-                if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
-                    let (a, b) = v.trim().split_once('-').unwrap();
-                    range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().ok()));
+        let (bytes, act) = (Arc::new(bytes), Arc::new(act));
+        std::thread::spawn(move || for (number, stream) in listener.incoming().flatten().enumerate() {
+            let (bytes, act) = (bytes.clone(), act.clone());
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let mut range = None;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" { break; }
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("range: bytes=") {
+                        let (a, b) = v.trim().split_once('-').unwrap();
+                        range = Some((a.parse::<usize>().unwrap(), b.parse::<usize>().ok()));
+                    }
                 }
-            }
-            let mut out = stream;
-            let total = bytes.len();
-            let (a, b) = range.map(|(a, b)| (a, b.unwrap_or(total - 1).min(total - 1))).unwrap_or((0, total - 1));
-            let body = &bytes[a..=b];
-            let _ = write!(out, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{total}\r\nConnection: close\r\n\r\n", body.len());
-            let _ = out.write_all(body);
+                let mut out = stream;
+                let total = bytes.len();
+                let (a, b) = range.map(|(a, b)| (a, b.unwrap_or(total - 1).min(total - 1))).unwrap_or((0, total - 1));
+                let body = &bytes[a..=b];
+                let act = act(number);
+                if matches!(act, Act::Refuse) { let _ = write!(out, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
+                let _ = write!(out, "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {a}-{b}/{total}\r\nConnection: close\r\n\r\n", body.len());
+                match act {
+                    Act::Cut(after) => { let _ = out.write_all(&body[..after.min(body.len())]); }
+                    Act::CutLater(after) => {
+                        for piece in body[..after.min(body.len())].chunks(1400) { let _ = out.write_all(piece); std::thread::sleep(Duration::from_millis(2)); }
+                        std::thread::sleep(Duration::from_millis(900));
+                    }
+                    Act::Hang(after) => { let _ = out.write_all(&body[..after.min(body.len())]); std::thread::sleep(Duration::from_secs(20)); }
+                    _ => { let _ = out.write_all(body); }
+                }
+            });
         });
         format!("http://{addr}/audio")
+    }
+    fn test_stream(url: String) -> ResolvedStream {
+        ResolvedStream { url, headers: Default::default(), duration: 0., resolved: std::time::Instant::now(), available_at: None, ttl: Duration::from_secs(60), direct: true, visitor: String::new(), video: String::new() }
+    }
+    const PIECES: &[u8] = include_bytes!("../tests/fixtures/pieces.m4a");
+    /// The song in `PIECES` as it sounds when nothing goes wrong.
+    fn whole_song() -> Vec<f32> {
+        use crate::feed::Decode;
+        let mut decoder = crate::stream_audio::Decoder::new(Box::new(std::io::Cursor::new(PIECES)), Some(PIECES.len() as u64), 0., None).unwrap();
+        let mut sound = Vec::new();
+        while decoder.read(&mut sound).unwrap() {}
+        sound
+    }
+    #[test]
+    fn a_song_survives_a_bad_connection() {
+        // Every answer breaks off, and one falls silent.
+        let url = range_server(PIECES.to_vec(), |n| if n == 1 { Act::Hang(9_000) } else { Act::Cut(34_000) });
+        let audio = prepare_audio(&Media::Stream(test_stream(url))).expect("open");
+        let sound = audio.first(usize::MAX);
+        let whole = whole_song();
+        assert_eq!(sound.len(), whole.len());
+        // To within the noise the decoder makes up itself (it starts over where a song is reopened).
+        assert!(sound.iter().zip(&whole).all(|(a, b)| (a - b).abs() < 1e-2), "something else came out");
+    }
+    #[test]
+    fn a_refused_song_goes_on_from_a_new_address_or_says_so() {
+        let whole = whole_song();
+        // The address stops working part-way. A newer one is at hand.
+        let refusing = || range_server(PIECES.to_vec(), |n| if n == 0 { Act::CutLater(40_000) } else { Act::Refuse });
+        let old = ResolvedStream { video: "a-test-song".into(), ..test_stream(refusing()) };
+        let new = test_stream(range_server(PIECES.to_vec(), |_| Act::Whole));
+        let sound = prepare_with(&Media::Stream(old), move |_| Ok(new.clone())).expect("open").first(usize::MAX);
+        assert!(sound.len() == whole.len() && sound.iter().zip(&whole).all(|(a, b)| (a - b).abs() < 1e-2), "{} of {} samples", sound.len(), whole.len());
+        // No other address: what arrived plays, and then it is an error rather than the end.
+        let audio = prepare_audio(&Media::Stream(test_stream(refusing()))).expect("open");
+        let (mut heard, mut listener) = (Vec::new(), audio.feed.listen());
+        loop { match crate::feed::Supply::read(&mut listener, &mut heard) { crate::feed::Got::End => break, crate::feed::Got::Waiting => std::thread::sleep(Duration::from_millis(1)), _ => {} } }
+        assert!(heard.len() > whole.len() / 4 && heard.len() < whole.len() * 3 / 4, "{} of {} samples", heard.len(), whole.len());
+        assert!(audio.feed.error().is_some_and(|e| e.contains("403")), "{:?}", audio.feed.error());
     }
     #[test]
     #[ignore = "needs NIGTUBE_TEST_M4A, a DASH-style M4A (ffmpeg -movflags +dash+global_sidx)"]
     fn download_saves_ranges_into_a_playable_m4a() {
-        use rodio::Source;
         let bytes = fs::read(std::env::var("NIGTUBE_TEST_M4A").expect("NIGTUBE_TEST_M4A")).expect("read NIGTUBE_TEST_M4A");
-        let stream = ResolvedStream { url: range_server(bytes.clone()), headers: Default::default(), duration: 0., resolved: std::time::Instant::now(), available_at: None, ttl: Duration::from_secs(60), direct: true, video: String::new() };
+        let stream = test_stream(range_server(bytes.clone(), |_| Act::Whole));
         let path = std::env::temp_dir().join(format!("nigtube-range-{}.m4a", std::process::id()));
         let seen = Mutex::new(Vec::new());
         save_stream(&stream, &path, &|p| seen.hold().push(p), &|| false).expect("save");
         assert_eq!(fs::read(&path).unwrap(), bytes, "saved file matches byte for byte");
         let seen = seen.into_inner().unwrap();
         assert!(seen.windows(2).all(|w| w[0] <= w[1]) && *seen.last().unwrap() >= 99.9);
-        let mut audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
+        let audio = prepare_audio(&Media::File(path.clone())).expect("decode saved M4A");
         assert!((audio.duration - 240.).abs() < 2., "duration {}", audio.duration);
-        assert!(audio.source.next().is_some());
-        audio.source.try_seek(Duration::from_secs(200)).expect("seek in saved file");
-        assert!(audio.source.next().is_some());
+        for place in [0., 200.] { audio.feed.jump(place); assert_eq!(audio.first(48000).len(), 48000 / 2048 * 2048 + 2048, "at {place}"); }
         // Cancelling stops the download.
         let cancelled = save_stream(&stream, &path, &|_| {}, &|| true);
         assert_eq!(cancelled, Err("Cancelled".into()));
@@ -2138,36 +2222,26 @@ mod tests {
         assert_eq!(download_name(&blank), "Song [abcdefghijk].m4a");
     }
     #[test]
-    #[ignore = "resolves and buffers a real online audio stream without opening a sink"]
-    fn online_stream_decodes_and_seeks_without_mp3_conversion() {
-        use rodio::Source;
+    #[ignore = "plays real songs from YouTube, without an output"]
+    fn online_songs_start_and_jump() {
         init();
-        let state = app();
-        let generation = state.play_generation.load(std::sync::atomic::Ordering::SeqCst);
-        let started = std::time::Instant::now();
-        let remote = resolve_stream(state, "JGwWNGJdvx8", Some(generation)).expect("resolve public audio");
-        let resolved = started.elapsed();
-        let media = Media::Stream(remote);
-        let (reader, size) = media_reader(&media).expect("stream connection");
-        let connected = started.elapsed();
-        let mut decoder=crate::stream_audio::Decoder::new(reader,size,264.).expect("progressive streaming decoder");
-        assert!(decoder.next().is_some(), "first decoded sample");
-        let first = started.elapsed();
-        decoder.try_seek(Duration::from_secs(30)).expect("seek online stream");
-        assert!(decoder.next().is_some(), "decoded sample after seek");
-        decoder.try_seek(Duration::from_secs(1)).expect("seek backwards");assert!(decoder.next().is_some());
-        drop(decoder);
-        let warm_start = std::time::Instant::now();
-        let (reader, size) = media_reader(&media).expect("warm stream connection");
-        let mut warm=crate::stream_audio::Decoder::new(reader,size,264.).expect("warm progressive decoder");
-        assert!(warm.next().is_some());
-        println!("resolver={resolved:?}; connected={connected:?}; first sample={first:?}; warm={:?}; seek verified; bytes={size:?}", warm_start.elapsed());
-    }
-    #[test]
-    #[ignore="measures cold lookup and decoding for two public songs without opening a sink"]
-    fn fast_lookup_starts_two_other_songs(){
-        init();
-        for id in ["4NRXx6U8ABQ","fLexgOxsZu0"]{let started=std::time::Instant::now();let remote=resolve_stream(app(),id,None).expect("resolve audio");let resolved=started.elapsed();let source=prepare_audio(&Media::Stream(remote)).expect("prepare audio");assert!(source.duration>0.);assert!(source.source.take(16).count()>0);println!("track={id}; resolve={resolved:?}; first_samples={:?}",started.elapsed());}
+        for id in ["JGwWNGJdvx8", "4NRXx6U8ABQ", "fLexgOxsZu0"] {
+            let started = std::time::Instant::now();
+            let stream = get_stream(app(), id, None).expect("resolve public audio");
+            let found = started.elapsed();
+            let (_, audio) = prepare_or_fallback(app(), id, Media::Stream(stream), None).expect("open audio");
+            assert!(audio.duration > 100. && !audio.first(4096).is_empty());
+            let first = started.elapsed();
+            // Forwards past what has arrived, further back, and forwards again.
+            for place in [audio.duration * 0.8, 30., 90.] {
+                let asked = std::time::Instant::now();
+                audio.feed.jump(place);
+                assert!(asked.elapsed() < Duration::from_millis(20), "a jump waited");
+                assert!(audio.first(48000).iter().any(|s| s.abs() > 0.001), "silent at {place}");
+                println!("  to {place:.0} s: {:?}", asked.elapsed());
+            }
+            println!("{id}: found after {found:?}, first sound after {first:?}");
+        }
     }
     #[test]
     #[ignore = "opens real Windows outputs with silent audio"]
@@ -2208,25 +2282,18 @@ mod tests {
         wav.extend_from_slice(&bytes.to_le_bytes());
         wav.resize(44 + bytes as usize, 0);
         fs::write(&path, wav).unwrap();
-        let fx = Arc::new(Mutex::new(crate::audio::Effects::default()));
-        let first =
-            AudioRoute::open(devices[default].1.clone(), 0.).expect("open exact Windows default");
-        first
-            .load(&Media::File(path.clone()), 2., false, fx.clone())
-            .expect("paused seek on default");
-        assert!(first.sink.is_paused());
-        assert!(first.sink.get_pos().as_secs_f64() >= 1.99);
-        let next = AudioRoute::open(devices[second].1.clone(), 0.).expect("open selected output");
-        next.load(&Media::File(path.clone()), first.sink.get_pos().as_secs_f64(), false, fx)
-            .expect("preserve position on selected output");
-        assert!(next.sink.is_paused());
-        assert!(next.sink.get_pos().as_secs_f64() >= 1.99);
+        let chain = Chain { fx: Default::default(), control: Arc::new(crate::tempo::Control::new(Default::default())) };
+        let mut song = Song::new("", prepare_audio(&Media::File(path.clone())).unwrap());
+        song.jump(2.);
+        let mut first = AudioRoute::open(devices[default].1.clone(), 0.).expect("open exact Windows default");
+        drop(first.play(&mut song, false, 0., &chain));
+        assert!(first.sink.is_paused() && song.position() == 2.);
+        let mut next = AudioRoute::open(devices[second].1.clone(), 0.).expect("open selected output");
+        drop(next.resume(&mut song, false, 0., &chain));
+        assert!(next.sink.is_paused() && song.position() == 2.);
         next.sink.play();
-        std::thread::sleep(Duration::from_millis(350));
-        assert!(
-            next.sink.get_pos().as_secs_f64() > 2.1,
-            "audio clock advances"
-        );
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(song.position() > 2.1, "audio clock advances: {}", song.position());
         println!("Verified exact-device routing and preserved seek/pause: {} → {} ({} available outputs)",devices[default].0.name,devices[second].0.name,devices.len());
         drop(next);
         drop(first);

@@ -309,12 +309,6 @@ pub fn bar_slider_from(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: 
         ui.painter().circle_filled(c, 7. * hover, Color32::WHITE);
     }
     if enabled && response.has_focus() {
-        let step = span / 20.;
-        let delta = ui.input(|i| (i.key_pressed(egui::Key::ArrowRight) as i32 - i.key_pressed(egui::Key::ArrowLeft) as i32) as f32);
-        if delta != 0. {
-            *value = (*value + delta * step).clamp(lo, hi);
-            response.mark_changed();
-        }
         let ring = Rect::from_center_size(r.center(), Vec2::new(r.width(), 20.));
         ui.painter().rect_stroke(ring.expand(FOCUS_GAP), ring.height() * 0.5 + FOCUS_GAP, Stroke::new(FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
     }

@@ -30,6 +30,12 @@ mod queue;
 mod suggestions;
 #[cfg(feature = "desktop")]
 mod tags;
+#[cfg(feature = "desktop")]
+mod feed;
+#[cfg(feature = "desktop")]
+mod levels;
+#[cfg(feature = "desktop")]
+mod tempo;
 mod theme;
 mod ui;
 #[cfg(all(windows,feature="desktop"))]
@@ -280,6 +286,10 @@ struct Nigtube {
     last_poll: std::time::Instant,
     /// When `snapshot.position` was last read, so the position can advance smoothly between reads.
     position_at: std::time::Instant,
+    /// Where the seek bar's handle is while it is being dragged.
+    seeking: Option<f64>,
+    /// Since when the song's sound is on its way.
+    loading_since: Option<std::time::Instant>,
     audio_settings: bool,
     audio_form: audio::Effects,
     last_current: String,
@@ -463,6 +473,8 @@ impl Nigtube {
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
             position_at: std::time::Instant::now(),
+            seeking: None,
+            loading_since: None,
             audio_settings: launch_args.iter().any(|a|a=="--preview-audio"),
             audio_form: audio::Effects::default(),
             last_current: String::new(),
@@ -883,6 +895,7 @@ impl Nigtube {
             }
             self.last_poll = std::time::Instant::now();
         }
+        if self.snapshot.preparing || self.snapshot.waiting { self.loading_since.get_or_insert_with(std::time::Instant::now); } else { self.loading_since = None; }
         while let Ok(message) = self.rx.try_recv() {
             match message {
                 Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
@@ -891,8 +904,8 @@ impl Nigtube {
                     desktop::Action::Next=>self.skip(1),desktop::Action::Previous=>self.skip(-1),
                     desktop::Action::Toggle=>native::toggle(),desktop::Action::Play=>native::set_playing(true),
                     desktop::Action::Pause=>native::set_playing(false),desktop::Action::Stop=>native::stop(),
-                    desktop::Action::Seek(position)=>native::seek(position),
-                    desktop::Action::SeekBy(delta)=>native::seek((self.snapshot.position+delta).max(0.)),
+                    desktop::Action::Seek(position)=>self.seek(position),
+                    desktop::Action::SeekBy(delta)=>self.seek(self.position()+delta),
                 },
                 Message::Home(epoch, result, done) => {
                     // Messages from a superseded load (older epoch) are ignored.
@@ -1075,6 +1088,7 @@ impl Nigtube {
             .unwrap_or_default();
         if id != self.last_current {
             self.last_current = id.clone();
+            self.seeking = None;
             self.lyrics = None;
             self.lyrics_error.clear();
             self.lyrics_offset = 0.;
@@ -1137,7 +1151,7 @@ impl Nigtube {
             playing: self.snapshot.playing,
             focused: ctx.input(|i| i.focused),
             minimized: minimized(ctx),
-            busy: easing || self.busy || self.nav.view.loading || self.home_loading || self.snapshot.preparing || self.preview_path.is_some(),
+            busy: easing || self.busy || self.nav.view.loading || self.home_loading || self.loading_since.is_some() || self.preview_path.is_some(),
         };
         if pace.drifts() { self.drift += ctx.input(|i| i.stable_dt).min(0.1); }
         ctx.request_repaint_after(pace.interval());
@@ -1197,9 +1211,24 @@ impl Nigtube {
     /// since that read while playing (at most one read interval, so a stall can't run ahead).
     pub(crate) fn position(&self) -> f64 {
         let p = self.snapshot.position;
-        if !self.snapshot.playing || self.preview_fixture.is_some() { return p; }
-        let ahead = p + self.position_at.elapsed().as_secs_f64().min(0.25);
+        if !self.snapshot.playing || self.snapshot.waiting || self.preview_fixture.is_some() { return p; }
+        let ahead = p + self.position_at.elapsed().as_secs_f64().min(0.25) * self.snapshot.audio.shape.speed as f64;
         if self.snapshot.duration > 0. { ahead.min(self.snapshot.duration) } else { ahead }
+    }
+    /// Moves the song. The player shows the new place at once; the sound follows.
+    pub(crate) fn seek(&mut self, to: f64) {
+        let to = if self.snapshot.duration > 0. { to.min(self.snapshot.duration) } else { to }.max(0.);
+        (self.snapshot.position, self.position_at) = (to, std::time::Instant::now());
+        #[cfg(feature = "desktop")] native::seek(to);
+    }
+    /// Changes the speed songs play at, or whether they are brought to the same volume.
+    pub(crate) fn reshape(&mut self, change: impl FnOnce(&mut audio::Shape)) {
+        change(&mut self.snapshot.audio.shape);
+        #[cfg(feature = "desktop")] native::shape(self.snapshot.audio.shape);
+    }
+    /// The song's sound has been on its way for a noticeable time.
+    pub(crate) fn loading(&self) -> bool {
+        self.loading_since.is_some_and(|t| t.elapsed().as_millis() > 350 || self.preview_fixture.is_some())
     }
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
@@ -1356,7 +1385,7 @@ impl Nigtube {
             .fit_to_exact_size(size)
     }
     fn skip(&mut self, delta: i32) {
-        if delta<0 && self.snapshot.position>3. {#[cfg(feature="desktop")]native::seek(0.);return;}
+        if delta<0 && self.snapshot.position>3. {self.seek(0.);return;}
         if let Some(track)=self.queue.advance(delta<0,false){self.auto_started=true;self.failures=0;self.start(track);}
     }
     fn queue_add(&mut self,track:Track,next:bool){

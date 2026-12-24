@@ -51,8 +51,7 @@ impl Nigtube {
         for (arrow, by) in [(Key::ArrowRight, 5.), (Key::ArrowLeft, -5.)] {
             if playing && self.snapshot.duration > 0. && key(Modifiers::NONE, arrow) {
                 let to = (self.position() + by).clamp(0., (self.snapshot.duration - 1.).max(0.));
-                self.snapshot.position = to;
-                #[cfg(feature = "desktop")] crate::native::seek(to);
+                self.seek(to);
             }
         }
         if key(Modifiers::NONE, Key::Space) { self.play_pause(); }

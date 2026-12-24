@@ -146,6 +146,7 @@ pub struct Device {
     pub is_default: bool,
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Status {
     pub devices: Vec<Device>,
     pub selected: String,
@@ -156,6 +157,27 @@ pub struct Status {
     pub error: String,
     pub effects: Effects,
     pub crossfade: f32,
+    pub shape: Shape,
+}
+/// How songs are played.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shape {
+    pub speed: f32,
+    /// Another speed leaves the pitch as it is; off, it moves with the speed, like a record's.
+    pub keep_pitch: bool,
+    /// Loud and quiet songs are brought to the same volume.
+    pub even: bool,
+}
+impl Default for Shape {
+    fn default() -> Self { Self { speed: 1., keep_pitch: true, even: true } }
+}
+/// The slowest and fastest speed offered.
+pub const SPEEDS: std::ops::RangeInclusive<f32> = 0.5..=2.;
+impl Shape {
+    /// The speed as people write it: 1×, 1.25×.
+    pub fn speed_label(speed: f32) -> String { format!("{}×", (speed * 100.).round() / 100.) }
+    pub fn sanitize(&mut self) { self.speed = if self.speed.is_finite() { self.speed.clamp(*SPEEDS.start(), *SPEEDS.end()) } else { 1. }; }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -165,6 +187,7 @@ pub struct Settings {
     pub effects: Effects,
     /// Seconds one song takes to fade into the next; 0 plays them one after the other.
     pub crossfade: f32,
+    pub shape: Shape,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -173,6 +196,7 @@ impl Default for Settings {
             volume: 0.8,
             effects: Effects::default(),
             crossfade: 0.,
+            shape: Shape::default(),
         }
     }
 }

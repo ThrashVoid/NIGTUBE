@@ -197,8 +197,7 @@ impl Nigtube {
         }
         if let Some(time) = seek {
             self.lyrics_manual_until = 0.;
-            #[cfg(feature = "desktop")] crate::native::seek((time - self.lyrics_offset).max(0.));
-            let _ = time;
+            self.seek(time - self.lyrics_offset);
         }
         if animate && moving { ctx.request_repaint(); } else { self.wake_for_next_line(&ctx, &lines, active, position); }
     }
@@ -207,7 +206,7 @@ impl Nigtube {
     pub(crate) fn wake_for_next_line(&self, ctx: &egui::Context, lines: &[lyrics::Line], active: Option<usize>, position: f64) {
         if !self.snapshot.playing { return; }
         if let Some(next) = lines.get(active.map_or(0, |i| i + 1)) {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64((next.time - position).clamp(0.005, 5.)));
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(((next.time - position) / self.snapshot.audio.shape.speed as f64).clamp(0.005, 5.)));
         }
     }
 }

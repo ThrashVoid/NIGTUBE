@@ -1,7 +1,6 @@
 //! The mini player: the window itself, shrunk to the song and its controls and kept above
 //! other windows. Drag it anywhere; double-click it, or press Esc or Ctrl+M, to go back.
-use super::shell::transport;
-use crate::buttons;
+use super::shell::{loading_ring, transport};
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, Type};
 use crate::{lyrics, presentation, Nigtube, MIN_WINDOW};
@@ -73,17 +72,15 @@ impl Nigtube {
             let back = transport(&mut at(Pos2::new(middle - 48., y - 4.), size::HIT_L, "mini-back"), -1, loaded, self.snapshot.playing).clicked();
             let play = transport(&mut at(Pos2::new(middle, y - 4.), size::PLAY, "mini-play"), 0, loaded || self.featured().is_some(), self.snapshot.playing).clicked();
             let next = transport(&mut at(Pos2::new(middle + 48., y - 4.), size::HIT_L, "mini-next"), 1, loaded, self.snapshot.playing).clicked();
+            if self.loading() { loading_ring(ui, Pos2::new(middle, y - 4.)); }
             let times = font(Type::Caption);
             if loaded {
-                ui.painter().text(Pos2::new(left, y - 4.), egui::Align2::LEFT_CENTER, crate::fmt(self.position()), times.clone(), color::TEXT_3);
+                ui.painter().text(Pos2::new(left, y - 4.), egui::Align2::LEFT_CENTER, crate::fmt(self.seeking.unwrap_or(self.position())), times.clone(), color::TEXT_3);
                 if self.snapshot.duration > 0. { ui.painter().text(Pos2::new(inner.right(), y - 4.), egui::Align2::RIGHT_CENTER, crate::fmt(self.snapshot.duration), times, color::TEXT_3); }
             }
             let bar = Rect::from_min_max(Pos2::new(left, inner.bottom() - 4. - size::HIT * 0.5), Pos2::new(inner.right(), inner.bottom() - 4. + size::HIT * 0.5));
             let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("mini-seek").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
-            let mut position = if loaded { self.position() as f32 } else { 0. };
-            if seek.add_enabled_ui(loaded && self.snapshot.duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("mini-seek-bar"), &mut position, 0.0..=self.snapshot.duration.max(1.) as f32, bar.width(), "Seek")).inner.changed() {
-                #[cfg(feature = "desktop")] crate::native::seek(position as f64);
-            }
+            self.seek_bar(&mut seek, bar.width());
             if leave { self.toggle_mini(ctx); }
             if back { self.skip(-1); }
             if play { self.play_pause(); }

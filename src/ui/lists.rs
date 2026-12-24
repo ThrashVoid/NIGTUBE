@@ -499,6 +499,7 @@ impl Nigtube {
                 ui.add_space(space::XL);
             }
             let size = if immersive { if ui.available_width() > 650. { 38. } else { 30. } } else { 26. };
+            let mut to = None;
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let focused = active == Some(index);
                 let past = active.is_some_and(|a| index < a);
@@ -509,11 +510,10 @@ impl Nigtube {
                 let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(line_color).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
-                if response.clicked() {
-                    #[cfg(feature = "desktop")] native::seek((line.time - self.lyrics_offset).max(0.));
-                }
+                if response.clicked() { to = Some(line.time - self.lyrics_offset); }
                 ui.add_space(if immersive { 18. } else { 12. });
             }
+            if let Some(to) = to { self.seek(to); }
         } else if !lyrics.plain.is_empty() {
             ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);
