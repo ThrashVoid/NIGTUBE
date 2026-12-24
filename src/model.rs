@@ -9,6 +9,9 @@ pub struct Track {
     pub album: String,
     /// Length in seconds, or 0 when the source doesn't say.
     pub seconds: u32,
+    /// Its place in one of the account's playlists, to take it out again.
+    #[serde(skip)]
+    pub entry: String,
 }
 impl Track {
     /// An album, playlist or artist to open, rather than a song to play.
@@ -33,6 +36,21 @@ pub struct Page {
     pub more: Option<String>,
     /// An artist's complete song list, when the page only shows the top few.
     pub all_songs: Option<String>,
+    /// The browse id the page came from, when it was found by looking a song up.
+    pub id: String,
+    /// One of the account's own playlists, which it can change.
+    pub own: bool,
+    pub keep: Option<Keep>,
+}
+/// An artist to follow, or an album or playlist to save to the library.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Keep {
+    /// A channel ("UC…") or a playlist.
+    pub id: String,
+    pub on: bool,
+}
+impl Keep {
+    pub fn artist(&self) -> bool { self.id.starts_with("UC") }
 }
 /// What a search looks for.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

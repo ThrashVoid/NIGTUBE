@@ -348,7 +348,7 @@ fn switch_track(ui: &egui::Ui, response: &egui::Response, tr: Rect, on: bool, en
     let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
     let accent = crate::theme::accent(ui.ctx());
     let dim = if enabled { 1. } else { 0.7 };
-    let off_fill = icons::lerp(color::FIELD, state::HOVER, hover);
+    let off_fill = color::WELL.gamma_multiply(1. + hover);
     // Disabled but on: the accent at reduced strength, clearly "on, unavailable".
     let fill = icons::lerp(off_fill, if enabled { accent } else { accent.gamma_multiply(0.45) }, t);
     ui.painter().rect_filled(tr, track.y * 0.5, fill);
@@ -447,7 +447,7 @@ pub fn select(ui: &mut egui::Ui, width: f32, selected: &str, label: &str, add_op
     let popup_id = egui::Popup::default_response_id(&response);
     let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     let (enabled, hover, _) = states(ui, &response);
-    ui.painter().rect_filled(r, radius::M, icons::lerp(color::FIELD, state::HOVER, hover));
+    ui.painter().rect_filled(r, radius::M, color::WELL.gamma_multiply(1. + hover));
     let stroke = if open { color::TEXT_2 } else { icons::lerp(color::CONTROL, color::TEXT_2, hover) };
     ui.painter().rect_stroke(r, radius::M, Stroke::new(1_f32, stroke), egui::StrokeKind::Inside);
     let fg = if enabled { color::TEXT } else { color::TEXT_DISABLED };

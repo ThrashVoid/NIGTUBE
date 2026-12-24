@@ -1,13 +1,13 @@
 //! What the content pane shows, and the Back / Forward history. Each history entry keeps its
 //! own songs, title and search words, so going back shows the page exactly as it was left.
-use crate::model::{HomeShelf, Kind, Page, Track};
+use crate::model::{HomeShelf, Keep, Kind, Page, Track};
 
 /// Entries kept in each direction, so a long session doesn't hold every list it opened.
 const DEPTH: usize = 40;
 
 #[derive(Clone, Default, Debug)]
 pub struct View {
-    /// Which page draws this: "home", "search", "library", "collection", "downloads", "settings".
+    /// Which page draws this: "home", "search", "library", "collection", "history", "downloads", "settings".
     pub page: String,
     /// The collection's name.
     pub title: String,
@@ -28,6 +28,10 @@ pub struct View {
     pub loading_more: bool,
     /// An artist's full song list, to open.
     pub all_songs: Option<String>,
+    /// One of the account's own playlists.
+    pub own: bool,
+    /// Follows the artist, or saves the album or playlist.
+    pub keep: Option<Keep>,
     /// Its songs are still being fetched.
     pub loading: bool,
     /// Set by `Nav` when the view is opened.
@@ -45,10 +49,13 @@ impl View {
     pub fn fill(&mut self, page: Page) {
         if self.title.is_empty() { self.title = page.title; }
         self.subtitle = page.subtitle;
+        if self.focus.is_none() && !page.id.is_empty() { self.focus = Some(Track { id: format!("browse:{}", page.id), title: self.title.clone(), ..Default::default() }); }
         if let Some(focus) = self.focus.as_mut().filter(|f| f.image.is_empty()) { focus.image = page.image; }
         self.shelves = page.shelves;
         self.more = page.more;
         self.all_songs = page.all_songs;
+        self.own = page.own;
+        self.keep = page.keep;
         self.set_tracks(page.tracks);
     }
     /// Adds the next part of the list, leaving out what is already there.

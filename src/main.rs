@@ -117,6 +117,10 @@ enum Message {
     OwnPlaylists(Result<Vec<Track>, String>),
     /// Songs were added to a playlist: what to say, or what went wrong.
     AddedToPlaylist(Result<String, String>),
+    /// A change to the playlist shown by the view with this id.
+    Edited(u64, Result<ui::library::Edited, String>),
+    /// Following or saving failed: how it still is, in the view with this id, and why.
+    Kept(u64, Keep, String),
     #[cfg(all(windows,feature="desktop"))]
     Media(desktop::Action),
     /// The download folder chosen in the system picker (`None`: cancelled).
@@ -163,6 +167,7 @@ struct Nigtube {
     library: bool,
     liked: std::collections::HashMap<String, bool>,
     picker: Option<PlaylistPicker>,
+    ask: Option<ui::library::Ask>,
     /// Goes on with similar songs when the queue runs out.
     autoplay: bool,
     /// The song whose similar songs were last asked for.
@@ -360,6 +365,7 @@ impl Nigtube {
             library: false,
             liked: Default::default(),
             picker: None,
+            ask: None,
             autoplay: preferences["autoplay"].as_bool().unwrap_or(true),
             radio_for: String::new(),
             queue: restored,
@@ -587,11 +593,12 @@ impl Nigtube {
             std::thread::spawn(move || { let _ = tx.send(Message::More(id, music::more(&token, true))); });
         }
     }
-    pub(crate) fn open_library(&mut self) {
+    /// Shows the account's playlists, saved albums or followed artists.
+    pub(crate) fn open_library(&mut self, kind: Kind) {
         let again = self.nav.view.page == "library";
-        self.load_view(nav::View::page("library"), again, || {
-            #[cfg(feature = "desktop")] { native::playlists() }
-            #[cfg(not(feature = "desktop"))] { Err(String::new()) }
+        self.load_view(nav::View { kind, ..nav::View::page("library") }, again, move || {
+            #[cfg(feature = "desktop")] { if kind == Kind::Playlists { native::playlists() } else { music::library(kind) } }
+            #[cfg(not(feature = "desktop"))] { let _ = kind; Err(String::new()) }
         });
     }
     /// Opens an album, playlist or artist (a track whose id starts "browse:").
@@ -969,7 +976,13 @@ impl Nigtube {
                 Message::AddedToPlaylist(Ok(done)) => {
                     self.picker = None;
                     self.show_notice(&done, None);
-                    if self.nav.view.page == "library" { self.open_library(); }
+                    if self.nav.view.page == "library" { self.open_library(Kind::Playlists); }
+                }
+                Message::Edited(view, done) => self.edited(view, done),
+                Message::Kept(view, keep, error) => {
+                    self.notice.clear();
+                    self.error = error;
+                    if let Some(page) = self.nav.find(view) { page.keep = Some(keep); }
                 }
                 Message::AddedToPlaylist(Err(e)) => match &mut self.picker {
                     Some(picker) => { picker.busy = false; picker.error = e; }
@@ -1388,6 +1401,9 @@ impl eframe::App for Nigtube {
             }
             self.lyrics=serde_json::from_value(fixture["lyrics"].clone()).ok();
             self.library=fixture["library"].as_bool().unwrap_or(false);
+            if fixture["own"].as_bool()==Some(true){self.nav.view.own=true;for (i,t) in self.nav.view.tracks.iter_mut().enumerate(){t.entry=i.to_string();}}
+            if let Some(on)=fixture["keep"].as_bool(){self.nav.view.keep=Some(Keep{id:self.nav.view.focus.as_ref().map(|f|f.id.trim_start_matches("browse:").to_owned()).unwrap_or_default(),on});}
+            if fixture["ask"].as_str()==Some("rename")&&self.ask.is_none(){self.ask=Some(ui::library::Ask::Rename{id:String::new(),name:self.nav.view.title.clone()});}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
@@ -1458,6 +1474,7 @@ impl eframe::App for Nigtube {
             self.notice_toast(ctx);
             self.connect_dialog(ctx);
             self.playlist_dialog(ctx);
+            self.ask_dialog(ctx);
         }
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);

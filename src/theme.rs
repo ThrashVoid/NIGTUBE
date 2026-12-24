@@ -70,8 +70,11 @@ pub mod color {
     pub const CHROME: Color32 = Color32::from_rgb(25, 25, 28);
     /// Popovers, dialogs, menus, toasts and cards that sit above the canvas.
     pub const RAISED: Color32 = Color32::from_rgb(35, 35, 38);
-    /// Text fields and other inputs (a recessed well).
+    /// Near-black that the full-screen stage and other deep tones are mixed from.
     pub const FIELD: Color32 = Color32::from_rgb(14, 14, 16);
+    /// Text fields, dropdowns and switches that are off: a faint light film, so they show the
+    /// surface they sit on instead of cutting a dark hole in it.
+    pub const WELL: Color32 = Color32::from_rgba_premultiplied(14, 14, 15, 14);
     pub const TEXT: Color32 = Color32::from_rgb(241, 243, 246);
     pub const TEXT_2: Color32 = Color32::from_rgb(189, 189, 196);
     pub const TEXT_3: Color32 = Color32::from_rgb(160, 160, 168);
@@ -326,6 +329,7 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(100) };
     v.menu_corner_radius = egui::CornerRadius::same(radius::L as u8);
     v.extreme_bg_color = color::FIELD;
+    v.text_edit_bg_color = Some(color::WELL);
     v.faint_bg_color = color::SURFACE;
     v.code_bg_color = color::SURFACE;
     v.hyperlink_color = color::FOCUS;
@@ -420,6 +424,13 @@ mod tests {
         let card = over(color::GLASS_CARD, pane);
         assert!(contrast(color::TEXT_3, card) >= 4.5, "tertiary text on a glass card: {}", contrast(color::TEXT_3, card));
         assert!(contrast(color::TEXT_2, card) >= 4.5);
+    }
+    #[test]
+    fn typed_text_and_hints_are_readable_in_every_field() {
+        for (under, hint) in [(Color32::from_rgb(52, 52, 56), color::TEXT_2), (color::RAISED, color::TEXT_3), (color::CANVAS, color::TEXT_2)] {
+            let field = over(color::WELL, under);
+            assert!(contrast(color::TEXT, field) >= 7. && contrast(hint, field) >= 4.5, "{field:?}: {} and {}", contrast(color::TEXT, field), contrast(hint, field));
+        }
     }
     #[test]
     fn surfaces_are_opaque() {

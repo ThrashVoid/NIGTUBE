@@ -19,6 +19,11 @@ pub(crate) enum CardAction {
     Open,
     PlayNext,
     AddToQueue,
+    GoToArtist,
+    GoToAlbum,
+    CopyLink,
+    /// Takes it out of the playlist or history shown.
+    Remove,
     Download,
     Radio,
     Like,

@@ -175,8 +175,9 @@ fn style_card(ui: &mut egui::Ui, width: f32, title: &str, words: &str, selected:
     let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
     let accent = theme::accent(ui.ctx());
     let p = ui.painter();
-    p.rect_filled(r, radius::L, theme::mix(color::FIELD, color::SURFACE_STRONG, 0.4 + 0.3 * hover));
-    p.rect_stroke(r, radius::L, egui::Stroke::new(if selected { 2_f32 } else { 1_f32 }, if selected { accent } else { color::STROKE }), egui::StrokeKind::Inside);
+    p.rect_filled(r, radius::L, theme::card().0);
+    p.rect_filled(r, radius::L, color::WELL.gamma_multiply(hover));
+    p.rect_stroke(r, radius::L, egui::Stroke::new(if selected { 2_f32 } else { 1_f32 }, if selected { accent } else { theme::card().1 }), egui::StrokeKind::Inside);
     // Swatch: a pane over a coloured blur, frosted (milky) or liquid (clear, bright rim).
     let swatch = Rect::from_min_size(r.min + Vec2::new(16., 16.), Vec2::new(80., 80.));
     p.rect_filled(swatch, radius::M, accent.gamma_multiply(0.55));

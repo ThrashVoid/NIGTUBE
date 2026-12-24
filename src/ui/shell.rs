@@ -58,7 +58,7 @@ pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
 }
 
 /// Sidebar destinations, in order: id, label.
-pub const SIDEBAR_ITEMS: [(&str, &str); 7] = [("home", "Home"), ("search", "Search"), ("library", "Playlists"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
+pub const SIDEBAR_ITEMS: [(&str, &str); 7] = [("home", "Home"), ("search", "Search"), ("library", "Library"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
 
 /// Height of one sidebar row, and of the player block at its foot (open and folded).
 const SIDE_ROW: f32 = 40.;
@@ -136,15 +136,15 @@ impl Nigtube {
                 let focused = ctx.memory(|m| m.has_focus(search_id));
                 let hover = ui.ctx().animate_bool_with_time(field_response.id.with("hover"), field_response.hovered() || focused, ui.style().animation_time);
                 let round = field.height() * 0.5;
-                ui.painter().rect_filled(field, round, color::FIELD);
-                ui.painter().rect_stroke(field, round, egui::Stroke::new(1_f32, icons::lerp(color::STROKE_STRONG, color::TEXT_2, hover)), egui::StrokeKind::Inside);
+                // The same clear glass as the buttons, so the toolbar shows through it.
+                buttons::liquid(ui.painter(), field, round, &buttons::Liquid { tint: egui::Color32::WHITE, body: 0.07 + 0.04 * hover, hover: 0., down: 0., pointer: None });
                 if focused {
                     ui.painter().rect_stroke(field.expand(theme::FOCUS_GAP), round + theme::FOCUS_GAP, egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
                 }
                 icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 22., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
                 let show_hint = !focused && self.query.is_empty();
                 let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
-                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new("Search songs, artists, albums").color(color::TEXT_3)));
+                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new("Search songs, artists, albums").color(color::TEXT_2)));
                 if show_hint {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 64., field.top()), Pos2::new(field.right() - 12., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
                     buttons::keycap(&mut child, "Ctrl K");
@@ -506,7 +506,7 @@ impl Nigtube {
         if id == "audio" { self.open_audio(); return; }
         if id == "lyrics" { self.open_lyrics(ctx); return; }
         if self.full_player { self.close_full_player(ctx); }
-        if id == "library" { self.open_library(); return; }
+        if id == "library" { self.open_library(crate::model::Kind::Playlists); return; }
         self.show_page(id);
         if id == "home" && self.home.is_empty() && !self.home_loading { self.refresh_home(); }
         if id == "search" { self.search_focus = true; }

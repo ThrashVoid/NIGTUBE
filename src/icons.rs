@@ -7,6 +7,7 @@ pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
     Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut, Sidebar,
     Heart, HeartFilled, Radio, Plus, Trash, Timer, Mini,
+    Person, Disc, Link, Edit,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -212,6 +213,23 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
             for i in 0..n {
                 p.add(egui::Shape::convex_polygon(vec![at(0.5, 0.5), pts[i], pts[i + 1]], color, Stroke::NONE));
             }
+        }
+        Icon::Person => {
+            p.circle_stroke(at(0.5, 0.32), r.width() * 0.17, stroke);
+            arc(0.5, 0.92, 0.34, std::f32::consts::PI * 1.06, std::f32::consts::PI * 1.94);
+        }
+        Icon::Disc => {
+            p.circle_stroke(at(0.5, 0.5), r.width() * 0.37, stroke);
+            p.circle_stroke(at(0.5, 0.5), r.width() * 0.1, stroke);
+        }
+        Icon::Link => {
+            // Two links of a chain, meeting in the middle.
+            poly(&[(0.44, 0.3), (0.56, 0.18), (0.68, 0.14), (0.8, 0.2), (0.86, 0.32), (0.82, 0.44), (0.64, 0.62), (0.54, 0.64)]);
+            poly(&[(0.56, 0.7), (0.44, 0.82), (0.32, 0.86), (0.2, 0.8), (0.14, 0.68), (0.18, 0.56), (0.36, 0.38), (0.46, 0.36)]);
+        }
+        Icon::Edit => {
+            poly(&[(0.16, 0.84), (0.2, 0.64), (0.68, 0.16), (0.84, 0.32), (0.36, 0.8), (0.16, 0.84)]);
+            line((0.57, 0.27), (0.73, 0.43));
         }
         Icon::More => {
             for x in [0.2, 0.5, 0.8] {

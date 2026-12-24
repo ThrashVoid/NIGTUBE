@@ -1,7 +1,7 @@
 //! Read-only YouTube Music browse integration. This is an unofficial endpoint,
 //! separate from the YouTube Data API; see ytmusicapi's get_home implementation.
 use crate::hold::Hold;
-use crate::model::{HomeFeed, HomeShelf, Kind, Page, Track};
+use crate::model::{HomeFeed, HomeShelf, Keep, Kind, Page, Track};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -91,6 +91,7 @@ fn track(v: &Value) -> Option<Track> {
         image,
         album: info.album,
         seconds: info.seconds,
+        entry: v["playlistItemData"]["playlistSetVideoId"].as_str().unwrap_or("").to_owned(),
     })
 }
 #[derive(Default, Debug, PartialEq)]
@@ -149,6 +150,42 @@ fn more_of(list: &Value) -> Option<String> {
         .or_else(|| list["continuations"].as_array()?.iter().find_map(|c| c.pointer("/nextContinuationData/continuation").and_then(Value::as_str)))
         .map(str::to_owned)
 }
+/// What a page's header offers to keep, and whether the account does.
+fn keep_of(id: &str, header: &Value) -> Option<Keep> {
+    if let Some(button) = find(header, "subscribeButtonRenderer") {
+        return Some(Keep { id: button["channelId"].as_str()?.to_owned(), on: button["subscribed"].as_bool() == Some(true) });
+    }
+    // An album is saved as the playlist of its songs, which its Play button names.
+    let list = id.strip_prefix("VL").or_else(|| header["buttons"].as_array()?.iter().find_map(|b| find(b, "watchPlaylistEndpoint")?["playlistId"].as_str()).filter(|_| id.starts_with("MPRE")))?;
+    let toggle = header["buttons"].as_array()?.iter().find_map(|b| b.get("toggleButtonRenderer"))?;
+    Some(Keep { id: list.to_owned(), on: toggle["isToggled"].as_bool() == Some(true) })
+}
+/// The pages of a song's first artist and of its album, from what plays next after it.
+pub fn parse_credits(next: &Value) -> (Option<String>, Option<String>) {
+    let mut rows = Vec::new();
+    renderers(next, &["playlistPanelVideoRenderer"], &mut rows);
+    let runs = rows.first().and_then(|r| r["longBylineText"]["runs"].as_array()).map(Vec::as_slice).unwrap_or(&[]);
+    let link = |kinds: &[&str]| runs.iter().find_map(|run| {
+        let kind = find(&run["navigationEndpoint"], "pageType").and_then(Value::as_str)?;
+        kinds.contains(&kind).then(|| run["navigationEndpoint"]["browseEndpoint"]["browseId"].as_str().map(str::to_owned))?
+    });
+    (link(&["MUSIC_PAGE_TYPE_ARTIST", "MUSIC_PAGE_TYPE_USER_CHANNEL"]), link(&["MUSIC_PAGE_TYPE_ALBUM"]))
+}
+/// The album of the song called `title` by `artist` (their page), in what a song search found.
+fn album_in_search(found: &Value, title: &str, artist: Option<&str>) -> Option<String> {
+    let mut rows = Vec::new();
+    renderers(found, &["musicResponsiveListItemRenderer"], &mut rows);
+    let title = title.to_lowercase();
+    rows.iter().find_map(|row| {
+        let name = track(row)?.title.to_lowercase();
+        if !(name.starts_with(&title) || title.starts_with(&name)) { return None; }
+        let mut links = Vec::new();
+        renderers(row, &["browseEndpoint"], &mut links);
+        let ids: Vec<_> = links.iter().filter_map(|l| l["browseId"].as_str()).collect();
+        if artist.is_some_and(|a| !ids.contains(&a)) { return None; }
+        ids.iter().find(|id| id.starts_with("MPRE")).map(|id| id.to_string())
+    })
+}
 /// An album, playlist or artist page.
 pub fn parse_page(id: &str, v: &Value) -> Page {
     let header = ["musicResponsiveHeaderRenderer", "musicImmersiveHeaderRenderer", "musicVisualHeaderRenderer", "musicDetailHeaderRenderer"].iter().find_map(|k| find(v, k)).unwrap_or(&Value::Null);
@@ -162,8 +199,10 @@ pub fn parse_page(id: &str, v: &Value) -> Page {
         title: text(&header["title"]),
         subtitle: line.iter().flat_map(|l| l.split(" • ")).map(str::trim).filter(|p| !p.is_empty() && *p != "Album").collect::<Vec<_>>().join(" · "),
         image,
+        own: find(v, "musicEditablePlaylistDetailHeaderRenderer").is_some(),
         ..Default::default()
     };
+    page.keep = if page.own { None } else { keep_of(id, header) };
     if let Some(list) = find(v, "musicPlaylistShelfRenderer") {
         page.tracks = parse_tracks(&list["contents"]);
         page.more = more_of(list);
@@ -207,6 +246,7 @@ pub fn parse_radio(v: &Value) -> Vec<Track> {
             seconds: seconds_of(&text(&r["lengthText"])).unwrap_or(0),
             artist: info.artist,
             album: info.album,
+            ..Default::default()
         })
     }).filter(|t| !t.title.is_empty() && seen.insert(t.id.clone())).collect()
 }
@@ -902,9 +942,63 @@ pub fn create_playlist(title: &str, songs: &[String]) -> Result<String, String> 
 #[cfg(feature = "desktop")]
 pub fn add_to_playlist(playlist: &str, songs: &[String]) -> Result<(), String> {
     let actions: Vec<_> = songs.iter().map(|id| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": id, "dedupeOption": "DEDUPE_OPTION_SKIP"})).collect();
-    let id = playlist.trim_start_matches("browse:").trim_start_matches("VL");
-    let done = request_with("browse/edit_playlist", json!({"playlistId": id, "actions": actions}), None)?;
+    let done = request_with("browse/edit_playlist", json!({"playlistId": playlist_id(playlist), "actions": actions}), None)?;
     if done["status"].as_str() == Some("STATUS_SUCCEEDED") { Ok(()) } else { Err("YouTube Music did not add it. You can only add to playlists you made.".into()) }
+}
+/// The first artist of a song, or the album it is on, as a page.
+#[cfg(feature = "desktop")]
+pub fn credits_page(song: &Track, album: bool) -> Result<Page, String> {
+    let next = open_request("next", json!({"videoId": song.id, "isAudioOnly": true}))?;
+    let (artist, mut record) = parse_credits(&next);
+    if album && record.is_none() {
+        // A music video belongs to no album, but the same song on its own does.
+        let (title, _) = crate::lyrics::clean(song);
+        let found = open_request("search", json!({"query": format!("{title} {}", crate::presentation::artist(song)), "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"}))?;
+        record = album_in_search(&found, &title, artist.as_deref());
+    }
+    let id = if album { record.ok_or("YouTube Music doesn't list an album for this song.")? } else { artist.ok_or("YouTube Music has no page for this artist.")? };
+    browse(&id).map(|page| Page { id, ..page })
+}
+/// The albums an account saved, or the artists it follows.
+#[cfg(feature = "desktop")]
+pub fn library(kind: Kind) -> Result<Page, String> {
+    if !has_browser_session() { return Err("Sign in to YouTube Music to see this.".into()); }
+    let mut page = parse_page("", &request(if kind == Kind::Artists { "FEmusic_library_corpus_artists" } else { "FEmusic_liked_albums" })?);
+    page.tracks.retain(Track::is_collection);
+    Ok(page)
+}
+/// Follows an artist or saves an album or playlist, or stops doing so.
+#[cfg(feature = "desktop")]
+pub fn keep(what: &Keep) -> Result<(), String> {
+    let (route, body) = if what.artist() {
+        (if what.on { "subscription/subscribe" } else { "subscription/unsubscribe" }, json!({"channelIds": [what.id]}))
+    } else {
+        (if what.on { "like/like" } else { "like/removelike" }, json!({"target": {"playlistId": what.id}}))
+    };
+    request_with(route, body, None).map(|_| ())
+}
+/// Changes one of the account's own playlists.
+#[cfg(feature = "desktop")]
+fn edit_playlist(id: &str, action: Value) -> Result<(), String> {
+    let done = request_with("browse/edit_playlist", json!({"playlistId": playlist_id(id), "actions": [action]}), None)?;
+    if done["status"].as_str() == Some("STATUS_SUCCEEDED") { Ok(()) } else { Err("YouTube Music did not change the playlist. Try again shortly.".into()) }
+}
+#[cfg(feature = "desktop")]
+pub fn rename_playlist(id: &str, name: &str) -> Result<(), String> { edit_playlist(id, json!({"action": "ACTION_SET_PLAYLIST_NAME", "playlistName": name})) }
+#[cfg(feature = "desktop")]
+pub fn remove_from_playlist(id: &str, song: &Track) -> Result<(), String> { edit_playlist(id, json!({"action": "ACTION_REMOVE_VIDEO", "removedVideoId": song.id, "setVideoId": song.entry})) }
+#[cfg(feature = "desktop")]
+pub fn delete_playlist(id: &str) -> Result<(), String> { request_with("playlist/delete", json!({"playlistId": playlist_id(id)}), None).map(|_| ()) }
+/// A playlist's own id, from the id of its page.
+fn playlist_id(id: &str) -> &str { let id = id.trim_start_matches("browse:"); id.strip_prefix("VL").unwrap_or(id) }
+/// Where a song, album, playlist or artist is on the web.
+pub fn link(id: &str) -> String {
+    match id.strip_prefix("browse:") {
+        None => format!("https://music.youtube.com/watch?v={id}"),
+        Some(page) if page.starts_with("VL") => format!("https://music.youtube.com/playlist?list={}", &page[2..]),
+        Some(page) if page.starts_with("UC") => format!("https://music.youtube.com/channel/{page}"),
+        Some(page) => format!("https://music.youtube.com/browse/{page}"),
+    }
 }
 #[cfg(feature="desktop")]
 fn profile_with(browser:Option<&session::Browser>)->Result<String,String>{
@@ -1171,7 +1265,7 @@ mod page_tests {
                 {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Other versions"}]}}},"contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Remixes"}]},"navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_2"}}}}]}}]});
         let page = parse_page("MPREb_9", &page);
         assert_eq!((page.title.as_str(), page.subtitle.as_str()), ("Discovery", "Daft Punk · 2001"));
-        assert_eq!(page.tracks, vec![Track { id: "aaaaaaaaaaa".into(), title: "One More Time".into(), artist: "Daft Punk".into(), image: "https://x/a.jpg".into(), album: "Discovery".into(), seconds: 321 }]);
+        assert_eq!(page.tracks, vec![Track { id: "aaaaaaaaaaa".into(), title: "One More Time".into(), artist: "Daft Punk".into(), image: "https://x/a.jpg".into(), album: "Discovery".into(), seconds: 321, ..Default::default() }]);
         assert_eq!(page.shelves.len(), 1);
         assert_eq!(page.shelves[0].title, "Other versions");
     }
@@ -1345,3 +1439,55 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+    fn link_run(name: &str, id: &str, kind: &str) -> Value {
+        json!({"text": name, "navigationEndpoint": {"browseEndpoint": {"browseId": id, "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": kind}}}}})
+    }
+    #[test]
+    fn a_song_leads_to_its_first_artist_and_its_album() {
+        let next = |runs: Vec<Value>| json!({"contents": [{"playlistPanelVideoRenderer": {"longBylineText": {"runs": runs}}}]});
+        let artist = link_run("Daft Punk", "UC1", "MUSIC_PAGE_TYPE_ARTIST");
+        let song = next(vec![artist.clone(), json!({"text": " & "}), link_run("Pharrell", "UC2", "MUSIC_PAGE_TYPE_ARTIST"), json!({"text": " • "}), link_run("RAM", "MPREb_1", "MUSIC_PAGE_TYPE_ALBUM")]);
+        assert_eq!(parse_credits(&song), (Some("UC1".into()), Some("MPREb_1".into())));
+        let video = next(vec![artist, json!({"text": " • "}), json!({"text": "1B views"})]);
+        assert_eq!(parse_credits(&video), (Some("UC1".into()), None));
+        assert_eq!(parse_credits(&json!({})), (None, None));
+    }
+    #[test]
+    fn pages_say_what_can_be_kept_and_changed() {
+        let artist = json!({"header": {"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "A"}]}, "subscriptionButton": {"subscribeButtonRenderer": {"channelId": "UCreal", "subscribed": true}}}}});
+        assert_eq!(parse_page("UCtopic", &artist).keep, Some(Keep { id: "UCreal".into(), on: true }));
+        let buttons = json!([{"toggleButtonRenderer": {"isToggled": false}}, {"musicPlayButtonRenderer": {"playNavigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": "OLAK5uy_x"}}}}]);
+        let header = json!({"musicResponsiveHeaderRenderer": {"title": {"runs": [{"text": "B"}]}, "buttons": buttons}});
+        assert_eq!(parse_page("MPREb_1", &header).keep, Some(Keep { id: "OLAK5uy_x".into(), on: false }), "an album is kept as its playlist");
+        assert_eq!(parse_page("VLPL1", &header).keep, Some(Keep { id: "PL1".into(), on: false }));
+        // One of the account's own: it can be changed, and its songs say where they are in it.
+        let row = json!({"musicResponsiveListItemRenderer": {"playlistItemData": {"videoId": "aaaaaaaaaaa", "playlistSetVideoId": "S1"}, "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song"}]}}}]}});
+        let own = parse_page("VLPL1", &json!({"h": {"musicEditablePlaylistDetailHeaderRenderer": {"header": header}}, "musicPlaylistShelfRenderer": {"contents": [row]}}));
+        assert!(own.own && own.keep.is_none());
+        assert_eq!((own.title.as_str(), own.tracks[0].entry.as_str()), ("B", "S1"));
+    }
+    #[test]
+    fn links_open_the_right_page() {
+        assert_eq!(link("4NRXx6U8ABQ"), "https://music.youtube.com/watch?v=4NRXx6U8ABQ");
+        assert_eq!(link("browse:VLPL1"), "https://music.youtube.com/playlist?list=PL1");
+        assert_eq!(link("browse:UC1"), "https://music.youtube.com/channel/UC1");
+        assert_eq!(link("browse:MPREb_1"), "https://music.youtube.com/browse/MPREb_1");
+        assert_eq!(playlist_id("browse:VLPL1"), "PL1");
+    }
+    #[test]
+    #[ignore = "contacts YouTube Music"]
+    fn live_credits() {
+        for (id, title, artist, album) in [("4NRXx6U8ABQ", "The Weeknd - Blinding Lights (Official Video)", "The Weeknd", "Blinding Lights"), ("5NV6Rdv1a3I", "Get Lucky", "Daft Punk", "Get Lucky")] {
+            let song = Track { id: id.into(), title: title.into(), artist: artist.into(), ..Default::default() };
+            let page = credits_page(&song, false).unwrap();
+            assert_eq!(page.title, artist);
+            assert!(page.keep.is_some_and(|k| k.artist()) && page.id.starts_with("UC"));
+            let page = credits_page(&song, true).unwrap();
+            println!("{} -> {} ({} songs), keep {:?}", album, page.title, page.tracks.len(), page.keep);
+            assert!(page.id.starts_with("MPRE") && !page.tracks.is_empty() && page.keep.is_some());
+        }
+    }
+}

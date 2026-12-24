@@ -34,7 +34,7 @@ pub(crate) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
     panel_frame(ctx).corner_radius(radius::XXL).inner_margin(egui::Margin::same(24))
 }
 
-fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool) {
+pub(crate) fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(text(title, Type::Title));
@@ -179,6 +179,10 @@ impl Nigtube {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = space::XS;
                     if icons::button(ui, Icon::Close, "Close queue").clicked() { self.queue_open = false; }
+                    if self.library && self.queue.tracks.iter().any(crate::downloadable) && icons::button(ui, Icon::Plus, "Save the queue as a playlist").clicked() {
+                        let songs = self.queue.tracks.iter().filter(|t| crate::downloadable(t)).cloned().collect();
+                        self.add_to_playlist(songs);
+                    }
                     if icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off).clicked() {
                         self.queue.repeat = self.queue.repeat.next();
                         #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());

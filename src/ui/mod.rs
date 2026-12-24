@@ -4,6 +4,7 @@ pub mod float_lyrics;
 pub mod full;
 pub mod home;
 pub mod keys;
+pub mod library;
 pub mod lists;
 pub mod mini;
 pub mod overlays;
@@ -75,7 +76,7 @@ impl Nigtube {
                         "settings" => self.settings_page(ui),
                         "home" => self.home_page(ui),
                         "search" => self.search_page(ui),
-                        "library" => self.playlists_page(ui),
+                        "library" => self.library_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });
