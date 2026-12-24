@@ -1,10 +1,18 @@
 //! Drawing code for the desktop UI. State handling stays in `main.rs`; these modules only
 //! lay out and paint, then call the existing `Nigtube` actions (play, search, download …).
+#[cfg(feature = "desktop")]
+pub mod files;
+pub mod float_lyrics;
 pub mod full;
 pub mod home;
+pub mod keys;
+pub mod library;
 pub mod lists;
+pub mod mini;
 pub mod overlays;
+pub mod settings;
 pub mod shell;
+pub mod thread_lyrics;
 
 use crate::buttons;
 use crate::icons::{self, Icon};
@@ -16,10 +24,8 @@ use eframe::egui::{self, Align, Color32, Layout, Rect, Vec2};
 pub(crate) mod margins {
     use eframe::egui::Margin;
     pub const DEFAULT: Margin = Margin::same(24);
-    pub const PLAYER: Margin = Margin::symmetric(14, 8);
     pub const TOOLBAR: Margin = Margin::symmetric(10, 8);
-    pub const SIDEBAR: Margin = Margin { left: 16, right: 16, top: 12, bottom: 8 };
-    pub const NOW: Margin = Margin { left: 20, right: 24, top: 12, bottom: 8 };
+    pub const NOW: Margin = Margin { left: 20, right: 20, top: 12, bottom: 16 };
 }
 
 impl Nigtube {
@@ -51,18 +57,30 @@ impl Nigtube {
             }
             if !self.snapshot.error.is_empty() {
                 let message = self.snapshot.error.clone();
-                banner(ui, &message, false);
+                if banner(ui, &message, true) {
+                    self.snapshot.error.clear();
+                    #[cfg(feature = "desktop")] crate::native::clear_error();
+                }
             }
-            let page = self.page.clone();
-            crate::main_scroll(ui, rect, &page, |ui| {
+            // A sound-device problem comes back every second until it is fixed, so dismissing
+            // it hides that message rather than clearing it.
+            if !self.snapshot.audio.error.is_empty() && self.snapshot.audio.error != self.hidden_audio_error {
+                let message = self.snapshot.audio.error.clone();
+                if banner(ui, &message, true) { self.hidden_audio_error = message; }
+            }
+            let page = self.nav.view.page.clone();
+            // Each history entry keeps its own scroll position.
+            crate::main_scroll(ui, rect, &format!("{page}-{}", self.nav.view.id), |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 32 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     match page.as_str() {
                         "downloads" => self.downloads(ui),
-                        "lyrics" => self.lyrics_view(ui),
+                        "settings" => self.settings_page(ui),
                         "home" => self.home_page(ui),
                         "search" => self.search_page(ui),
-                        "library" => self.playlists_page(ui),
+                        "library" => self.library_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "files" => self.files_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });
@@ -97,15 +115,21 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
         .inner_margin(egui::Margin::symmetric(14, 8))
         .outer_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 8 })
         .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
+            ui.horizontal_top(|ui| {
+                let (r, _) = ui.allocate_exact_size(Vec2::new(18., 22.), egui::Sense::hover());
                 ui.painter().circle_stroke(r.center(), 8., egui::Stroke::new(1.6_f32, color::DANGER));
                 ui.painter().line_segment([r.center() + Vec2::new(0., -4.), r.center() + Vec2::new(0., 1.5)], egui::Stroke::new(1.6_f32, color::DANGER));
                 ui.painter().circle_filled(r.center() + Vec2::new(0., 4.5), 1., color::DANGER);
-                let width = ui.available_width() - if dismissible { 90. } else { 0. };
-                ui.add_sized([width.max(80.), 22.], egui::Label::new(text(message, Type::Label).color(color::TEXT)).truncate().halign(Align::Min));
+                // The whole message, wrapped; only a very long one is cut, with the rest on hover.
+                let width = (ui.available_width() - if dismissible { 90. } else { 0. }).max(80.);
+                let mut job = egui::text::LayoutJob::simple(message.to_owned(), crate::theme::font(Type::Label), color::TEXT, width);
+                job.wrap.max_rows = 5;
+                let galley = ui.painter().layout_job(job);
+                let (at, response) = ui.allocate_exact_size(Vec2::new(width, galley.size().y.max(22.)), egui::Sense::hover());
+                ui.painter().galley(at.min + Vec2::new(0., (at.height() - galley.size().y) * 0.5), galley.clone(), color::TEXT);
+                if galley.elided { response.on_hover_text(message); }
                 if dismissible {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                         if buttons::link(ui, "Dismiss").clicked() { dismissed = true; }
                     });
                 }

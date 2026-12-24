@@ -1,0 +1,229 @@
+//! Settings: the glass style, motion, how Now Playing opens, and where downloads are saved.
+use crate::buttons::{self, Kind};
+use crate::icons::Icon;
+use crate::theme::{self, color, font, radius, size, space, text, Type};
+use crate::Nigtube;
+use eframe::egui::{self, Pos2, Rect, Vec2};
+
+impl Nigtube {
+    pub(crate) fn settings_page(&mut self, ui: &mut egui::Ui) {
+        super::page_header(ui, "Settings", Some("Look, playback and downloads"), false);
+        let before = (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_thread);
+
+        section(ui, "Glass style");
+        if self.shader.is_none() {
+            note(ui, "Glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.");
+        } else {
+            note(ui, "How the floating panels look. While a song plays, its cover, blurred, lights the backdrop behind them.");
+            ui.add_space(space::M);
+            let width = ui.available_width().min(760.);
+            let card_w = ((width - space::L) * 0.5).max(220.);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::L;
+                if style_card(ui, card_w, "Frosted glass", "Milky, softly blurred panels that keep the focus on text.", !self.liquid, false) { self.liquid = false; }
+                if style_card(ui, card_w, "Liquid glass", "Clear panels with lens-like edges that bend and catch the light.", self.liquid, true) { self.liquid = true; }
+            });
+        }
+        ui.add_space(space::XL);
+        buttons::switch(ui, &mut self.live, "Animations");
+        note(ui, "Turn off to stop playing indicators, loading shimmer and transitions from moving.");
+        ui.add_space(space::M);
+        if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
+            self.intro_started = None;
+            self.intro_finished = false;
+        }
+
+        section(ui, "Now Playing");
+        buttons::switch(ui, &mut self.fullscreen_now_playing, "Open Now Playing in full screen");
+        note(ui, "Off, Now Playing opens inside the window. Press F11 or the Full screen button at any time; Esc leaves full screen.");
+        ui.add_space(space::M);
+        buttons::switch(ui, &mut self.lyrics_thread, "Show lyrics as a text thread");
+        note(ui, "Off, lyrics float in large lines that follow the song. Full screen always uses the large lines.");
+
+        section(ui, "Playback");
+        let autoplay = self.autoplay;
+        buttons::switch(ui, &mut self.autoplay, "Keep playing similar songs");
+        note(ui, "When the queue runs out, go on with songs like the last one.");
+        if autoplay != self.autoplay { self.save_preferences(); }
+        ui.add_space(space::M);
+        let mut fade = self.snapshot.audio.crossfade;
+        if buttons::value_slider(ui, "Crossfade", &mut fade, 0.0..=crate::audio::MAX_CROSSFADE, " sec", 360.) {
+            let fade = fade.round();
+            self.snapshot.audio.crossfade = fade;
+            #[cfg(feature = "desktop")] crate::native::crossfade(fade);
+        }
+        note(ui, "How long one song fades into the next. At 0 they play one after the other.");
+        ui.add_space(space::M);
+        let mut even = self.snapshot.audio.shape.even;
+        if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
+        note(ui, "Turns loud songs down, and quiet ones up a little, so you needn't reach for the volume at every song. Off, each song plays as loud as it was released.");
+
+        section(ui, "Downloads");
+        ui.label(text("Save downloads to", Type::BodyStrong));
+        ui.add_space(space::XXS);
+        ui.add(egui::Label::new(text(self.snapshot.folder.clone(), Type::Label)).truncate());
+        ui.add_space(space::M);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            if cfg!(windows) && buttons::pill(ui, Some(Icon::Folder), "Change folder…", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.choose_download_folder(); }
+            if buttons::pill(ui, None, "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
+                #[cfg(feature = "desktop")] crate::native::folder();
+            }
+            #[cfg(feature = "desktop")]
+            if crate::native::custom_download_folder() && buttons::pill(ui, None, "Use Downloads folder", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() {
+                crate::native::set_download_folder(None);
+                self.snapshot = crate::native::snapshot();
+            }
+        });
+        note(ui, "Songs are saved as M4A (AAC audio), which NIGTUBE and most music players open. Songs already saved stay where they are.");
+
+        if cfg!(windows) || self.preview_path.is_some() {
+            section(ui, "Windows");
+            let before = self.background;
+            buttons::switch(ui, &mut self.background, "Keep playing when the window is closed");
+            if before != self.background { self.save_preferences(); }
+            note(ui, "Closing the window then leaves NIGTUBE as an icon by the clock. Click the icon to open it again, or right-click it to pause, skip or quit.");
+            ui.add_space(space::M);
+            let mut start = self.with_windows;
+            if buttons::switch(ui, &mut start, "Start with Windows").changed() {
+                #[cfg(all(windows, feature = "desktop"))]
+                match crate::tray::start_with_windows(start) {
+                    Ok(()) => self.with_windows = start,
+                    Err(e) => self.error = format!("Couldn't change what starts with Windows: {e}"),
+                }
+            }
+            note(ui, "When you sign in, NIGTUBE waits by the clock without opening its window.");
+            ui.add_space(space::M);
+            if buttons::pill(ui, None, "Quit NIGTUBE", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.quit(ui.ctx()); }
+        }
+
+        section(ui, "Keyboard shortcuts");
+        super::keys::list(ui);
+
+        #[cfg(feature = "desktop")]
+        self.updates_section(ui);
+
+        if before != (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_thread) { self.save_preferences(); }
+    }
+
+    #[cfg(feature = "desktop")]
+    fn updates_section(&mut self, ui: &mut egui::Ui) {
+        use crate::update::{self, State};
+        section(ui, "Updates");
+        let build = update::BUILD;
+        ui.label(text(if build == "dev" { "Development build".to_string() } else { format!("NIGTUBE build {build}") }, Type::BodyStrong));
+        ui.add_space(space::XS);
+        let state = update::state();
+        let busy = matches!(state, State::Checking | State::Downloading(..) | State::Installing(_));
+        if busy { ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)); }
+        match &state {
+            State::Idle => note(ui, "NIGTUBE looks for a newer build at start and every few hours."),
+            State::Checking => note(ui, "Checking for updates…"),
+            State::UpToDate => note(ui, "You have the newest build."),
+            State::Available(r) => {
+                ui.label(text(format!("Build {} is available", r.build), Type::Body).color(theme::accent(ui.ctx())));
+                if !r.notes.is_empty() { note(ui, &r.notes); }
+            }
+            State::Downloading(r, p) => {
+                note(ui, &format!("Downloading build {}… {:.0}%", r.build, p * 100.));
+                ui.add_space(space::XS);
+                let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(420.), 6.), egui::Sense::hover());
+                ui.painter().rect_filled(bar, 3., color::SURFACE_STRONG);
+                ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * p, bar.height())), 3., theme::accent(ui.ctx()));
+            }
+            State::Installing(r) => note(ui, &format!("Installing build {}. NIGTUBE closes and opens again in a moment.", r.build)),
+            State::Failed(e) => { ui.add(egui::Label::new(text(e.clone(), Type::Caption).color(color::DANGER)).wrap()); }
+        }
+        ui.add_space(space::M);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            if let State::Available(release) = &state {
+                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).on_hover_text("Downloads the update, then restarts NIGTUBE. Settings, history and downloads are kept.").clicked() {
+                    self.install_update(release.clone());
+                }
+            }
+            let can_check = build != "dev" && !busy;
+            if ui.add_enabled_ui(can_check, |ui| buttons::pill(ui, Some(Icon::Refresh), "Check for updates", Kind::Secondary, Vec2::new(0., size::HIT_L))).inner.clicked() {
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || { update::check(); ctx.request_repaint(); });
+            }
+        });
+        ui.add_space(space::M);
+        let before = self.auto_update;
+        buttons::switch(ui, &mut self.auto_update, "Check for updates automatically");
+        if before != self.auto_update {
+            update::AUTO.store(self.auto_update, std::sync::atomic::Ordering::Relaxed);
+            self.save_preferences();
+        }
+        if crate::crash::log_file().is_file() {
+            ui.add_space(space::S);
+            if buttons::pill(ui, Some(Icon::Folder), "Show crash log", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("What went wrong when NIGTUBE last had a problem. It stays on this computer.").clicked() { crate::native::reveal(crate::crash::log_file().to_string_lossy().into()); }
+        }
+        note(ui, "Updates come from nigtube.vercel.app. Each one is checked against its SHA-256 before it runs, installs into the same folder, and keeps your settings, history and downloads. The song finder, yt-dlp, is kept current from its makers' GitHub page.");
+    }
+
+    /// Downloads and starts an update off the UI thread; NIGTUBE closes once the installer runs.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn install_update(&mut self, release: crate::update::Release) {
+        let tx = self.tx.clone();
+        std::thread::spawn(move || { if crate::update::install(release) { let _ = tx.send(crate::Message::UpdateInstalling); } });
+    }
+
+    /// Opens the system folder picker off the UI thread; the choice arrives as a message.
+    pub(crate) fn choose_download_folder(&mut self) {
+        #[cfg(feature = "desktop")]
+        {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || { let _ = tx.send(crate::Message::Folder(crate::native::pick_download_folder())); });
+        }
+    }
+}
+
+fn section(ui: &mut egui::Ui, title: &str) {
+    ui.add_space(space::XXL);
+    ui.label(text(title, Type::Title));
+    ui.add_space(space::S);
+}
+
+fn note(ui: &mut egui::Ui, words: &str) {
+    ui.add_space(space::XXS);
+    ui.add(egui::Label::new(text(words, Type::Caption)).wrap());
+}
+
+/// One glass style as a selectable card, with a small swatch of the look. Returns true when
+/// clicked.
+fn style_card(ui: &mut egui::Ui, width: f32, title: &str, words: &str, selected: bool, liquid: bool) -> bool {
+    let (r, response) = ui.allocate_exact_size(Vec2::new(width, 112.), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, selected, title));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
+    let accent = theme::accent(ui.ctx());
+    let p = ui.painter();
+    p.rect_filled(r, radius::L, theme::card().0);
+    p.rect_filled(r, radius::L, color::WELL.gamma_multiply(hover));
+    p.rect_stroke(r, radius::L, egui::Stroke::new(if selected { 2_f32 } else { 1_f32 }, if selected { accent } else { theme::card().1 }), egui::StrokeKind::Inside);
+    // Swatch: a pane over a coloured blur, frosted (milky) or liquid (clear, bright rim).
+    let swatch = Rect::from_min_size(r.min + Vec2::new(16., 16.), Vec2::new(80., 80.));
+    p.rect_filled(swatch, radius::M, accent.gamma_multiply(0.55));
+    p.circle_filled(swatch.left_top() + Vec2::new(22., 24.), 20., theme::mix(accent, egui::Color32::WHITE, 0.3).gamma_multiply(0.7));
+    let pane = swatch.shrink(12.);
+    if liquid {
+        p.rect_filled(pane, radius::M, egui::Color32::from_white_alpha(10));
+        p.rect_stroke(pane, radius::M, egui::Stroke::new(2_f32, egui::Color32::from_white_alpha(150)), egui::StrokeKind::Inside);
+        p.line_segment([pane.left_top() + Vec2::new(8., 3.), pane.right_top() + Vec2::new(-8., 3.)], egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(200)));
+    } else {
+        p.rect_filled(pane, radius::M, egui::Color32::from_rgba_unmultiplied(210, 215, 225, 120));
+        p.rect_stroke(pane, radius::M, egui::Stroke::new(1_f32, egui::Color32::from_white_alpha(70)), egui::StrokeKind::Inside);
+    }
+    let x = swatch.right() + 16.;
+    let w = r.right() - x - 16.;
+    theme::paint_line(p, Pos2::new(x, r.top() + 22.), egui::Align2::LEFT_TOP, title, font(Type::BodyStrong), color::TEXT, w - 24.);
+    let galley = p.layout(words.to_owned(), font(Type::Caption), color::TEXT_2, w);
+    p.galley(Pos2::new(x, r.top() + 46.), galley, color::TEXT_2);
+    // Radio mark.
+    let mark = Pos2::new(r.right() - 22., r.top() + 30.);
+    p.circle_stroke(mark, 8., egui::Stroke::new(1.5_f32, if selected { accent } else { color::TEXT_3 }));
+    if selected { p.circle_filled(mark, 4.5, accent); }
+    buttons::focus_ring(ui, &response, r, radius::L);
+    response.clicked()
+}

@@ -22,11 +22,11 @@ python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));d["pointer"]=[700,330
 variant() { # base out json-patch
   python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));d.update(json.loads(sys.argv[3]));json.dump(d,open(sys.argv[2],"w"))' "$TMP/$1" "$TMP/$2" "$3"
 }
-variant preview-home.json preview-menu-account.json '{"click":[116,812],"pointer":[116,812]}'
+variant preview-home.json preview-menu-account.json '{"click":[1094,36],"pointer":[1094,36]}'
 variant preview-home.json preview-menu-card.json '{"click":[570,330],"secondary":true}'
 variant preview-home.json preview-queue-hover.json '{"pointer":[1200,460]}'
 variant preview-home.json preview-audio-select.json '{"click":[600,273]}'
-variant preview-home.json preview-appearance.json '{"click":[1047,38]}' 
+variant preview-home.json preview-appearance.json '{"click":[1054,36]}' 
 sleep 1
 BIN="$ROOT/target/debug/nigtube"
 FX="$TMP"
@@ -40,6 +40,7 @@ render() { # name fixture size [extra flags]
   [ -s "$OUT/$name.png" ] && echo "wrote $OUT/$name.png" || { echo "FAILED $name" >&2; return 1; }
 }
 render home preview-home.json 1460x960
+render home-clear preview-idle.json 1460x960 --preview-clearness 1
 render home-compact preview-home.json 1040x700
 render home-wide preview-home.json 1920x1080
 render home-hover preview-hover.json 1460x960
@@ -47,7 +48,9 @@ render home-loading preview-loading.json 1460x960
 render nothing-playing preview-idle.json 1460x960
 render player preview-home.json 1460x960 --preview-full
 render player-compact preview-home.json 1040x700 --preview-full
-render lyrics preview-home.json 1460x960 --preview-lyrics
+render lyrics preview-thread.json 1460x960 --preview-lyrics
+render lyrics-compact preview-thread.json 1040x700 --preview-lyrics
+render lyrics-floating preview-home.json 1460x960 --preview-lyrics --preview-floating-lyrics
 render queue preview-home.json 1460x960 --preview-queue
 render queue-hover preview-queue-hover.json 1460x960 --preview-queue
 render menu-account preview-menu-account.json 1460x960

@@ -18,6 +18,12 @@ fn embed_oauth_client() {
 }
 fn main() {
     embed_oauth_client();
+    // Release builds set NIGTUBE_BUILD (e.g. 2026.12.21); the in-app updater compares it.
+    println!("cargo:rerun-if-env-changed=NIGTUBE_BUILD");
+    println!("cargo:rustc-env=NIGTUBE_BUILD={}", std::env::var("NIGTUBE_BUILD").ok().filter(|b| !b.trim().is_empty()).unwrap_or_else(|| "dev".into()));
+    // With update-key.pub (scripts/sign-update.sh makes it), only signed updates are installed.
+    println!("cargo:rerun-if-changed=update-key.pub");
+    println!("cargo:rustc-env=NIGTUBE_UPDATE_KEY={}", std::fs::read_to_string("update-key.pub").unwrap_or_default().trim());
     println!("cargo:rerun-if-changed=src/brand_pixels.rs");
     println!("cargo:rerun-if-changed=build.rs");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") { return; }

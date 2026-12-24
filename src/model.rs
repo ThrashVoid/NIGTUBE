@@ -1,18 +1,72 @@
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Track {
     pub id: String,
     pub title: String,
     pub artist: String,
     pub image: String,
+    pub album: String,
+    /// Length in seconds, or 0 when the source doesn't say.
+    pub seconds: u32,
+    /// Its place in one of the account's playlists, to take it out again.
+    #[serde(skip)]
+    pub entry: String,
+}
+impl Track {
+    /// An album, playlist or artist to open, rather than a song to play.
+    pub fn is_collection(&self) -> bool { self.id.starts_with("browse:") }
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct HomeShelf {
     pub title: String,
     pub tracks: Vec<Track>,
 }
+/// What an album, playlist, artist or search shows.
+#[derive(Clone, Default, Debug)]
+pub struct Page {
+    pub title: String,
+    /// "Daft Punk · 2013", "126 songs · 8 hours".
+    pub subtitle: String,
+    pub image: String,
+    pub tracks: Vec<Track>,
+    /// Further rows of albums, videos and so on, on artist and album pages.
+    pub shelves: Vec<HomeShelf>,
+    /// Asks for the next part of a long list.
+    pub more: Option<String>,
+    /// An artist's complete song list, when the page only shows the top few.
+    pub all_songs: Option<String>,
+    /// The browse id the page came from, when it was found by looking a song up.
+    pub id: String,
+    /// One of the account's own playlists, which it can change.
+    pub own: bool,
+    pub keep: Option<Keep>,
+}
+/// An artist to follow, or an album or playlist to save to the library.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct Keep {
+    /// A channel ("UC…") or a playlist.
+    pub id: String,
+    pub on: bool,
+}
+impl Keep {
+    pub fn artist(&self) -> bool { self.id.starts_with("UC") }
+}
+/// What a search looks for.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum Kind { #[default] Songs, Albums, Artists, Playlists }
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Songs, Kind::Albums, Kind::Artists, Kind::Playlists];
+    pub fn label(self) -> &'static str { match self { Kind::Songs => "Songs", Kind::Albums => "Albums", Kind::Artists => "Artists", Kind::Playlists => "Playlists" } }
+}
 #[derive(Clone,Default,Debug,Serialize,Deserialize)]
-pub struct HomeFeed {pub profile:String,pub shelves:Vec<HomeShelf>}
+pub struct HomeFeed {
+    pub profile: String,
+    pub shelves: Vec<HomeShelf>,
+    /// What everyone sees without an account, rather than someone's own Home.
+    #[serde(default)]
+    pub guest: bool,
+}
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Job {
     pub key: String,
@@ -21,6 +75,13 @@ pub struct Job {
     pub progress: f32,
     pub file: String,
     pub error: String,
+    /// The saved file is no longer where it was put; the song streams instead.
+    #[serde(default)]
+    pub missing: bool,
+}
+impl Job {
+    /// Saved, with its file in place.
+    pub fn playable(&self) -> bool { self.status == "completed" && !self.missing }
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -35,8 +96,12 @@ pub struct Snapshot {
     pub volume: f32,
     pub error: String,
     pub preparing: bool,
+    /// The song plays, but its sound isn't there yet, as after a jump.
+    pub waiting: bool,
     pub pending: Option<Track>,
     pub ended: u64,
+    /// Counts songs that could not be played.
+    pub failed: u64,
     pub finished: bool,
     pub audio: crate::audio::Status,
 }
@@ -54,6 +119,7 @@ pub fn favourites() -> Vec<Track> {
         title: title.to_string(),
         artist: artist.to_string(),
         image: format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"),
+        ..Default::default()
     })
     .collect()
 }

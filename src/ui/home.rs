@@ -19,83 +19,112 @@ pub(crate) enum CardAction {
     Open,
     PlayNext,
     AddToQueue,
+    GoToArtist,
+    GoToAlbum,
+    CopyLink,
+    /// Takes it out of the playlist or history shown.
+    Remove,
+    /// Shows its file in the folder it is in.
+    Reveal,
     Download,
+    Radio,
+    Like,
+    AddToPlaylist,
 }
 
 impl Nigtube {
     pub(crate) fn home_page(&mut self, ui: &mut egui::Ui) {
-        let caption = if self.snapshot.connected && !self.home_profile.is_empty() { Some(format!("Made for {}", self.home_profile)) } else { None };
+        let expired = self.snapshot.connected && !self.home_error.is_empty();
+        let guest = !self.snapshot.connected || expired || self.home_guest;
+        let caption = if !guest && !self.home_profile.is_empty() { Some(format!("Made for {}", self.home_profile)) } else { None };
         page_header(ui, "Home", caption.as_deref(), self.home_refreshing());
         if !self.home_notice.is_empty() && !self.home_loading {
             let lead = if self.home.is_empty() { "Home could not be loaded." } else { "Couldn't refresh Home; showing the last loaded version." };
             if super::banner(ui, &format!("{lead} {}", self.home_notice), true) { self.home_notice.clear(); }
         }
-        if !self.snapshot.connected {
-            self.connect_prompt(ui, false);
-            return;
+        if guest {
+            self.connect_card(ui, expired);
+            ui.add_space(space::XL);
         }
-        if !self.home_error.is_empty() {
-            self.connect_prompt(ui, true);
-            return;
+        // An account's own Home already starts with what was played lately.
+        let mut event = None;
+        let recent = crate::model::HomeShelf { title: "Recently played".into(), tracks: if guest { self.recent.iter().take(30).map(|r| r.track.clone()).collect() } else { Vec::new() } };
+        if !recent.tracks.is_empty() {
+            event = self.shelf(ui, (0, RECENT_ROW), &recent).map(|e| ((0, RECENT_ROW), e));
+            ui.add_space(space::SECTION);
         }
         if self.home.is_empty() && self.home_loading {
             skeleton_shelves(ui, self.live, 3);
-            return;
-        }
-        if self.home.is_empty() {
-            if !self.snapshot.jobs.iter().any(|j| j.status == "completed") {
-                ui.add_space(space::XXXL);
-                super::shell::empty_note(ui, Icon::Music, "Your Home is empty for now", "Play a few songs on YouTube Music and refresh to get recommendations here.");
-            } else {
-                let tracks: Vec<_> = self.snapshot.jobs.iter().filter(|j| j.status == "completed").map(|j| j.track.clone()).collect();
+        } else if self.home.is_empty() {
+            let tracks: Vec<_> = self.snapshot.jobs.iter().filter(|j| j.playable()).map(|j| j.track.clone()).collect();
+            if !tracks.is_empty() {
                 shelf_title(ui, "On this device");
                 ui.add_space(space::M);
                 if let Some((action, index)) = self.song_table(ui, &tracks) { self.row_action(action, tracks[index].clone()); }
+            } else if recent.tracks.is_empty() {
+                ui.add_space(space::XXXL);
+                super::shell::empty_note(ui, Icon::Music, "Your Home is empty for now", if guest { "Search for a song to start listening, or refresh to try again." } else { "Play a few songs on YouTube Music and refresh to get recommendations here." });
             }
-            return;
+        } else {
+            event = self.shelf_rows(ui, 0, &self.home).or(event);
         }
-        // Shelves are drawn from a borrow of `self.home`; whatever the user did is applied afterwards.
-        let mut event = None;
-        for (index, shelf) in self.home.iter().enumerate() {
-            if index > 0 { ui.add_space(space::SECTION); }
-            if let Some(e) = self.shelf(ui, index, shelf) { event = Some((index, e)); }
-        }
-        let Some((index, event)) = event else { return };
-        match event {
-            ShelfEvent::Page(page) => { self.shelf_offsets.insert(index, page); }
-            ShelfEvent::ShowAll => {
-                let shelf = &self.home[index];
-                self.tracks = shelf.tracks.clone();
-                self.collection_title = shelf.title.clone();
-                self.page = "collection".into();
-                self.focus = None;
-                self.playlists = false;
-            }
-            ShelfEvent::Card(action, i) => {
-                let track = self.home[index].tracks[i].clone();
-                self.row_action(action, track);
-            }
+        if let Some((key, event)) = event {
+            let shelf = if key.1 == RECENT_ROW { recent } else { self.home[key.1].clone() };
+            self.shelf_event(key, event, shelf);
         }
     }
 
-    /// One Home shelf: heading, paging controls and a row of cards that exactly fills the width.
-    fn shelf(&self, ui: &mut egui::Ui, index: usize, shelf: &crate::model::HomeShelf) -> Option<ShelfEvent> {
+    /// Rows of cards under each other, for Home and artist pages. `scope` tells the pages apart.
+    fn shelf_rows(&self, ui: &mut egui::Ui, scope: u64, shelves: &[crate::model::HomeShelf]) -> Option<((u64, usize), ShelfEvent)> {
+        let mut event = None;
+        for (index, shelf) in shelves.iter().enumerate() {
+            if index > 0 { ui.add_space(space::SECTION); }
+            if let Some(e) = self.shelf(ui, (scope, index), shelf) { event = Some(((scope, index), e)); }
+        }
+        event
+    }
+
+    /// The further rows of an artist or album page.
+    pub(crate) fn view_shelves(&mut self, ui: &mut egui::Ui) {
+        if self.nav.view.shelves.is_empty() { return; }
+        ui.add_space(space::SECTION);
+        let Some((key, event)) = self.shelf_rows(ui, self.nav.view.id, &self.nav.view.shelves) else { return };
+        let shelf = self.nav.view.shelves[key.1].clone();
+        self.shelf_event(key, event, shelf);
+    }
+
+    /// Applies what was done to a row of cards, once everything is drawn.
+    fn shelf_event(&mut self, key: (u64, usize), event: ShelfEvent, shelf: crate::model::HomeShelf) {
+        match event {
+            ShelfEvent::Page(page) => { self.shelf_offsets.insert(key, page); }
+            ShelfEvent::ShowAll if key.1 == RECENT_ROW => self.open_history(),
+            ShelfEvent::ShowAll => {
+                let mut view = crate::nav::View { title: shelf.title, ..crate::nav::View::page("collection") };
+                view.set_tracks(shelf.tracks);
+                self.nav.open(view);
+            }
+            ShelfEvent::Card(action, i) => self.row_action(action, shelf.tracks[i].clone()),
+        }
+    }
+
+    /// One row of cards: heading, paging controls and cards that exactly fill the width.
+    fn shelf(&self, ui: &mut egui::Ui, key: (u64, usize), shelf: &crate::model::HomeShelf) -> Option<ShelfEvent> {
         let tracks = &shelf.tracks;
         let mut event = None;
         let (columns, card) = grid(ui.available_width());
         let pages = tracks.len().div_ceil(columns).max(1);
-        let page = (*self.shelf_offsets.get(&index).unwrap_or(&0)).min(pages - 1);
+        let page = (*self.shelf_offsets.get(&key).unwrap_or(&0)).min(pages - 1);
         ui.horizontal(|ui| {
             ui.set_height(size::HIT);
             ui.label(text(&shelf.title, Type::Title));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = space::XS;
                 if pages > 1 {
-                    if ui.add_enabled_ui(page + 1 < pages, |ui| icons::sized(ui, Icon::Forward, "Next", false, 28., 14.)).inner.clicked() { event = Some(ShelfEvent::Page(page + 1)); }
-                    if ui.add_enabled_ui(page > 0, |ui| icons::sized(ui, Icon::Back, "Previous", false, 28., 14.)).inner.clicked() { event = Some(ShelfEvent::Page(page - 1)); }
+                    if ui.add_enabled_ui(page + 1 < pages, |ui| icons::sized(ui, Icon::Forward, "Next", false, size::HIT, 16.)).inner.clicked() { event = Some(ShelfEvent::Page(page + 1)); }
+                    if ui.add_enabled_ui(page > 0, |ui| icons::sized(ui, Icon::Back, "Previous", false, size::HIT, 16.)).inner.clicked() { event = Some(ShelfEvent::Page(page - 1)); }
                     ui.add_space(space::S);
+                    if buttons::link(ui, "Show all").clicked() { event = Some(ShelfEvent::ShowAll); }
                 }
-                if buttons::link(ui, "Show all").clicked() { event = Some(ShelfEvent::ShowAll); }
             });
         });
         ui.add_space(space::M);
@@ -104,29 +133,31 @@ impl Nigtube {
         for (i, track) in tracks.iter().enumerate().skip(page * columns).take(columns) {
             let slot = i - page * columns;
             let r = Rect::from_min_size(Pos2::new(row.left() + slot as f32 * (card + space::GUTTER), row.top()), Vec2::new(card, card + CARD_TEXT));
-            if let Some(action) = self.track_card(ui, r, track, true) { event = Some(ShelfEvent::Card(action, i)); }
+            if let Some(action) = self.track_card(ui, r, track) { event = Some(ShelfEvent::Card(action, i)); }
         }
         event
     }
 
     /// A cover card: artwork, hover play affordance, overflow menu, title and artist.
-    pub(crate) fn track_card(&self, ui: &mut egui::Ui, r: Rect, track: &Track, downloadable: bool) -> Option<CardAction> {
+    pub(crate) fn track_card(&self, ui: &mut egui::Ui, r: Rect, track: &Track) -> Option<CardAction> {
         let mut action = None;
         let cover = Rect::from_min_size(r.min, Vec2::splat(r.width()));
         let response = ui.interact(r, ui.id().with(("card", &track.id, r.min.x as i32)), egui::Sense::click());
-        let hover = ui.ctx().animate_bool_with_time(response.id.with("lift"), response.hovered() || response.has_focus(), ui.style().animation_time * 1.4);
+        let hover = ui.ctx().animate_bool_with_time(response.id.with("lift"), response.hovered() || response.has_focus(), ui.style().animation_time);
         super::hover_hint(ui, response.hovered(), track);
         let current = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id);
         let collection = track.id.starts_with("browse:");
         let art = cover.translate(Vec2::new(0., -2. * hover));
+        // Artists are round, as people are everywhere else.
+        let corner = if track.id.starts_with("browse:UC") { art.width() * 0.5 } else { radius::M };
         let p = ui.painter();
-        p.rect_filled(art.translate(Vec2::new(0., 6.)).shrink(6.), radius::M, Color32::from_black_alpha((70. * hover) as u8));
-        p.rect_filled(art, radius::M, color::SKELETON);
-        Self::cover(track, art.size()).corner_radius(radius::M).paint_at(ui, art);
+        p.rect_filled(art.translate(Vec2::new(0., 6.)).shrink(6.), corner, Color32::from_black_alpha((70. * hover) as u8));
+        p.rect_filled(art, corner, color::SKELETON);
+        Self::cover(track, art.size()).corner_radius(corner).paint_at(ui, art);
         let p = ui.painter();
-        p.rect_stroke(art, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
+        p.rect_stroke(art, corner, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
         if hover > 0.01 {
-            p.rect_filled(art, radius::M, Color32::from_black_alpha((60. * hover) as u8));
+            p.rect_filled(art, corner, Color32::from_black_alpha((60. * hover) as u8));
         }
         if current {
             let label = if self.snapshot.playing { "Playing" } else { "Paused" };
@@ -145,15 +176,15 @@ impl Nigtube {
             icons::paint(p, Rect::from_center_size(c + Vec2::new(if glyph == Icon::Play { 1.5 } else { 0. }, 0.), Vec2::splat(15.)), glyph, color::ON_PRIMARY.gamma_multiply(hover));
         }
         // Overflow menu (also available on right-click).
-        let more_rect = Rect::from_min_size(art.right_top() + Vec2::new(-36., 8.), Vec2::splat(28.));
+        let more_rect = Rect::from_min_size(art.right_top() + Vec2::new(-42., 6.), Vec2::splat(size::HIT));
         let more = ui.interact(more_rect, response.id.with("more"), egui::Sense::click());
         let more_open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
         if (hover > 0.01 || more_open) && !collection {
             let a = if more_open { 1. } else { hover };
-            ui.painter().circle_filled(more_rect.center(), 14., Color32::from_black_alpha(((if more.hovered() { 200. } else { 150. }) * a) as u8));
+            ui.painter().circle_filled(more_rect.center(), 15., Color32::from_black_alpha(((if more.hovered() { 200. } else { 150. }) * a) as u8));
             icons::paint(ui.painter(), Rect::from_center_size(more_rect.center(), Vec2::splat(14.)), Icon::More, Color32::WHITE.gamma_multiply(a));
         }
-        let menu = |ui: &mut egui::Ui, action: &mut Option<CardAction>| super::lists::row_menu(ui, action, downloadable);
+        let menu = |ui: &mut egui::Ui, action: &mut Option<CardAction>| super::lists::row_menu(ui, action, self.menu_for(track));
         let mut more_clicked = false;
         if !collection {
             let more = more.on_hover_text("More actions").on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -162,7 +193,7 @@ impl Nigtube {
             egui::Popup::context_menu(&response).show(|ui| menu(ui, &mut action));
         }
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{} — {}", track.title, track.artist)));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{} — {}", track.title, presentation::artist(track))));
         if response.clicked() && !more_clicked { action = Some(CardAction::Open); }
         let (title, _) = lyrics::clean(track);
         let ty = art.bottom() + 2. * hover + space::M - 2.;
@@ -171,33 +202,37 @@ impl Nigtube {
         action
     }
 
-    /// Shown when no account is connected, or the saved connection stopped working.
-    pub(crate) fn connect_prompt(&mut self, ui: &mut egui::Ui, failed: bool) {
-        let width = ui.available_width().min(560.);
+    /// Offers to connect an account, or to reconnect one that stopped working, in one row above
+    /// what everyone can play.
+    fn connect_card(&mut self, ui: &mut egui::Ui, failed: bool) {
         egui::Frame::NONE
-            .fill(color::SURFACE)
-            .stroke(egui::Stroke::new(1_f32, color::STROKE))
+            .fill(theme::card().0)
+            .stroke(egui::Stroke::new(1_f32, theme::card().1))
             .corner_radius(radius::XL)
-            .inner_margin(egui::Margin::same(28))
+            .inner_margin(egui::Margin::symmetric(20, 16))
             .show(ui, |ui| {
-                ui.set_width(width - 56.);
-                badge_icon(ui, if failed { Icon::Refresh } else { Icon::Music }, 48.);
-                ui.add_space(space::L);
-                ui.label(text(if failed { "Reconnect your library" } else { "Bring your music to NIGTUBE" }, Type::Title));
-                ui.add_space(space::XS);
-                ui.add(egui::Label::new(text(if failed { "Your YouTube Music session needs to be refreshed before Home can show your personal shelves." } else { "Sign in with your Google account to bring in your YouTube Music shelves, mixes and playlists. It takes a few seconds." }, Type::Body)).wrap());
-                ui.add_space(space::XL);
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    if buttons::pill(ui, None, if failed { "Sign in again" } else { "Sign in with Google" }, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() {
-                        self.sign_in(false);
-                    }
-                    if buttons::pill(ui, None, "Other ways to connect", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() {
-                        self.music_consent = true;
-                        self.browser_focus = true;
-                    }
+                    ui.spacing_mut().item_spacing.x = space::L;
+                    ui.set_min_height(44.);
+                    badge_icon(ui, if failed { Icon::Refresh } else { Icon::Music }, 44.);
+                    let buttons_w = 290.;
+                    ui.allocate_ui_with_layout(Vec2::new((ui.available_width() - buttons_w - space::L).max(160.), 40.), Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        ui.add(egui::Label::new(text(if failed { "Reconnect your library" } else { "Bring your own music" }, Type::Subhead)).wrap());
+                        ui.add(egui::Label::new(text(if failed { "Your YouTube Music sign-in has ended. Sign in again for your own mixes and playlists." } else { "Search and play without an account, or sign in for your mixes, likes and playlists." }, Type::Label)).wrap());
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = space::S;
+                        if buttons::pill(ui, None, if failed { "Sign in again" } else { "Sign in with Google" }, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.sign_in(false); }
+                        if buttons::pill(ui, None, "Other ways", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Other ways to connect").clicked() {
+                            self.music_consent = true;
+                            self.browser_focus = true;
+                        }
+                    });
                 });
                 if failed {
-                    ui.add_space(space::M);
+                    ui.add_space(space::S);
                     let error = self.home_error.clone();
                     buttons::disclosure(ui, egui::Id::new("home-error-details"), "Connection details", |ui| {
                         ui.add(egui::Label::new(text(error, Type::Caption)).wrap());
@@ -206,6 +241,9 @@ impl Nigtube {
             });
     }
 }
+
+/// The key of Home's "Recently played" row, which isn't one of the fetched ones.
+const RECENT_ROW: usize = usize::MAX;
 
 /// Height of the text block under a card's artwork.
 pub(crate) const CARD_TEXT: f32 = space::M + 18. + 22.;

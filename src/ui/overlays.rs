@@ -9,8 +9,6 @@ use crate::embedded;
 use crate::native;
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
-/// Where the toolbar's Appearance button was drawn this frame (the popover hangs from it).
-pub(crate) const APPEARANCE_ANCHOR: &str = "appearance-anchor";
 
 /// Whether any floating layer (menu, popup, modal backdrop, panel, toast, intro) covers `bounds`.
 /// Native child windows (the embedded WebView2 player) paint above everything egui draws,
@@ -25,18 +23,18 @@ pub(crate) fn overlay_covers(ctx: &egui::Context, bounds: Rect) -> bool {
 /// Frame for floating panels (popovers, queue, toast).
 pub(crate) fn panel_frame(ctx: &egui::Context) -> egui::Frame {
     egui::Frame::popup(&ctx.style())
-        .fill(color::RAISED)
-        .stroke(egui::Stroke::new(1_f32, color::STROKE_STRONG))
-        .corner_radius(radius::XL)
+        .fill(theme::raised())
+        .stroke(egui::Stroke::new(1_f32, theme::rim()))
+        .corner_radius(radius::XXL)
         .shadow(ctx.style().visuals.window_shadow)
 }
 
 /// Frame for modal dialogs.
 pub(crate) fn dialog_frame(ctx: &egui::Context) -> egui::Frame {
-    panel_frame(ctx).corner_radius(radius::XL + 4.).inner_margin(egui::Margin::same(24))
+    panel_frame(ctx).corner_radius(radius::XXL).inner_margin(egui::Margin::same(24))
 }
 
-fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool) {
+pub(crate) fn dialog_title(ui: &mut egui::Ui, title: &str, subtitle: &str, open: &mut bool) {
     ui.horizontal(|ui| {
         ui.vertical(|ui| {
             ui.label(text(title, Type::Title));
@@ -125,7 +123,7 @@ impl Nigtube {
                 }
             });
         });
-        if let Some(value) = chosen { self.query = value; self.search(false); ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("music-search"))); }
+        if let Some(value) = chosen { self.query = value; self.search(); ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("music-search"))); }
         if ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_hover_pos().is_some_and(|p| !bounds.contains(p) && !popup.response.rect.contains(p)) { self.suggestions.open = false; }
     }
 
@@ -133,10 +131,11 @@ impl Nigtube {
         if self.notice.is_empty() { return; }
         if self.notice_since.elapsed().as_secs_f32() > 4. { self.notice.clear(); return; }
         let width = (ctx.content_rect().width() - 48.).min(420.);
-        let queue = self.notice.contains("queue") || self.notice.contains("play next");
+        let queue = self.notice_action == Some(crate::NoticeAction::Queue);
+        let has_action = self.notice_action.is_some();
         let mut action = false;
         let mut dismiss = false;
-        let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::PLAYER_ZONE + space::M)]).show(ctx, |ui| {
+        let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::bottom_zone() + space::M)]).show(ctx, |ui| {
             panel_frame(ctx).inner_margin(egui::Margin { left: 14, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
                 ui.set_width(width - 22.);
                 ui.spacing_mut().item_spacing.x = space::M;
@@ -145,36 +144,33 @@ impl Nigtube {
                     ui.painter().circle_filled(r.center(), 14., theme::accent(ui.ctx()).gamma_multiply(0.2));
                     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(15.)), if queue { Icon::Queue } else { Icon::Check }, theme::accent(ui.ctx()));
                     let label = if queue { "View queue" } else { "View downloads" };
-                    let button_w = buttons::pill_width(ui, false, label, size::HIT);
+                    let button_w = if has_action { buttons::pill_width(ui, false, label, size::HIT) } else { 0. };
                     ui.add_sized([(width - 22. - 28. - button_w - size::HIT - 3. * space::M).max(60.), 30.], egui::Label::new(text(&self.notice, Type::BodyStrong)).truncate().halign(Align::Min));
-                    action = buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
+                    action = has_action && buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
                     dismiss = icons::button(ui, Icon::Close, "Dismiss notification").clicked();
                 });
             });
         });
         if toast.response.contains_pointer() { self.notice_since = std::time::Instant::now(); }
         if action {
-            if queue { self.queue_open = true; } else { self.close_full_player(ctx); self.page = "downloads".into(); }
+            if queue { self.queue_open = true; } else { self.go_to(ctx, "downloads"); }
             self.notice.clear();
         }
         if dismiss { self.notice.clear(); }
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
-    pub(crate) fn queue_panel(&mut self, ctx: &egui::Context) {
+    /// The queue opens beside the sidebar, its foot level with the sidebar player's queue
+    /// button, so it reads as coming out of the control that opened it (and never covers the
+    /// rail, which hosts the embedded player on Windows).
+    pub(crate) fn queue_panel(&mut self, ctx: &egui::Context, sidebar: Rect) {
         if !self.queue_open { return; }
         let screen = ctx.content_rect();
-        let width = screen.width();
-        #[cfg(all(windows, feature = "desktop"))]
-        let (anchor, offset) = if embedded::active() && !self.full_player {
-            (egui::Align2::LEFT_TOP, [(width * 0.16).clamp(212., 248.) + 24., 76.])
-        } else {
-            (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)])
-        };
-        #[cfg(not(all(windows, feature = "desktop")))]
-        let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [-20., -(crate::ui::shell::PLAYER_ZONE + space::S)]);
-        let height = (screen.height() - crate::ui::shell::PLAYER_ZONE - 96.).clamp(260., 640.);
-        egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([(width - 64.).min(400.), height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
+        let gap = crate::ui::shell::FLOAT_GAP;
+        let width = (screen.right() - sidebar.right() - 2. * gap).min(400.).max(260.);
+        let (anchor, offset) = (egui::Align2::LEFT_BOTTOM, [sidebar.right() + gap - screen.left(), -gap]);
+        let height = (screen.height() - 2. * gap - 72.).clamp(260., 640.);
+        egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([width - 2. * space::L, height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.label(text("Queue", Type::Title));
@@ -183,6 +179,10 @@ impl Nigtube {
                 ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.x = space::XS;
                     if icons::button(ui, Icon::Close, "Close queue").clicked() { self.queue_open = false; }
+                    if self.library && self.queue.tracks.iter().any(crate::downloadable) && icons::button(ui, Icon::Plus, "Save the queue as a playlist").clicked() {
+                        let songs = self.queue.tracks.iter().filter(|t| crate::downloadable(t)).cloned().collect();
+                        self.add_to_playlist(songs);
+                    }
                     if icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off).clicked() {
                         self.queue.repeat = self.queue.repeat.next();
                         #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
@@ -215,7 +215,7 @@ impl Nigtube {
             let tracks = &self.queue.tracks;
             let queue_drag = &mut self.queue_drag;
             let dragging_any = queue_drag.is_some();
-            egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 28.).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 40.).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.;
                 for (index, track) in tracks.iter().enumerate() {
                     if Some(index) == cursor.map(|c| c + 1) || (index == 0 && cursor.is_none()) {
@@ -243,7 +243,7 @@ impl Nigtube {
                     // Grip: always present as a faint mark, brightening on hover so reordering is discoverable.
                     let grip_hover = ui.ctx().animate_bool_with_time(response.id.with("grip"), pointer_in || dragged, ui.style().animation_time);
                     let grip = Rect::from_center_size(Pos2::new(r.left() + 14., r.center().y), Vec2::new(12., 18.));
-                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(Color32::from_white_alpha(40), color::TEXT_2, grip_hover));
+                    icons::paint(ui.painter(), grip, Icon::Grip, icons::lerp(color::TEXT_DISABLED, color::TEXT_2, grip_hover));
                     let cover = Rect::from_min_size(Pos2::new(r.left() + 28., r.center().y - 20.), Vec2::splat(40.));
                     ui.painter().rect_filled(cover, radius::S, color::SKELETON);
                     Self::cover(track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
@@ -253,9 +253,11 @@ impl Nigtube {
                     }
                     let x = cover.right() + space::M;
                     let max_w = r.right() - 44. - x;
-                    let dim = if played || dragged { 0.55 } else { 1. };
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), if current { accent } else { color::TEXT.gamma_multiply(dim) }, max_w);
-                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Caption), color::TEXT_2.gamma_multiply(dim), max_w);
+                    // Played songs step down one level each, but stay readable (no fading below contrast).
+                    let quiet = played || dragged;
+                    let (title_c, artist_c) = if current { (accent, color::TEXT_2) } else if quiet { (color::TEXT_2, color::TEXT_3) } else { (color::TEXT, color::TEXT_2) };
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, font(Type::BodyStrong), title_c, max_w);
+                    theme::paint_line(ui.painter(), Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &presentation::artist(track), font(Type::Label), artist_c, max_w);
                     if pointer_in && !dragging_any {
                         let mut close = ui.new_child(egui::UiBuilder::new().id_salt(("queue-remove", index)).max_rect(Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::splat(size::HIT))).layout(Layout::left_to_right(Align::Center)));
                         if icons::sized(&mut close, Icon::Close, "Remove from queue", false, size::HIT, 14.).clicked() { remove = Some(index); }
@@ -275,13 +277,26 @@ impl Nigtube {
             if let Some(to) = drop_at { if let Some(from) = self.queue_drag.take() { self.queue.reorder(from, to); } }
             if ctx.input(|i| i.pointer.any_released()) { self.queue_drag = None; }
             if let Some(i) = remove { self.queue.remove(i); }
-            if let Some(i) = play { if let Some(t) = self.queue.select(i) { self.play(t, None); } }
+            if let Some(i) = play { self.play_queued(i); }
             if drop_at.is_some() || remove.is_some() {
                 #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
             }
             ui.add_space(space::S);
-            ui.label(text("Drag to reorder · double-click to play · right-click for more", Type::Caption));
+            let mut autoplay = self.autoplay;
+            if buttons::switch(ui, &mut autoplay, "Keep playing similar songs").on_hover_text("When the queue runs out, go on with songs like the last one. Repeat turns this off.").changed() || autoplay != self.autoplay {
+                self.autoplay = autoplay;
+                self.save_preferences();
+            }
         });
+    }
+
+    /// How fast songs play, in steps of 0.05.
+    fn speed_slider(&mut self, ui: &mut egui::Ui, width: f32) {
+        let mut speed = self.snapshot.audio.shape.speed;
+        if buttons::value_slider_from(ui, "Speed", &mut speed, audio::SPEEDS, "×", width, Some(1.)) {
+            let speed = (speed * 20.).round() / 20.;
+            if speed != self.snapshot.audio.shape.speed { self.reshape(|s| s.speed = speed); }
+        }
     }
 
     pub(crate) fn audio_panel(&mut self, ctx: &egui::Context) {
@@ -294,7 +309,9 @@ impl Nigtube {
                 dialog_title(ui, "Online audio", "Streaming uses the embedded player", &mut open);
                 ui.label("Streaming uses your browser player and its Windows sound output.");
                 ui.add_space(space::S);
-                ui.label(text("NIGTUBE's equalizer and device selector remain available for local MP3 playback.", Type::Label));
+                ui.label(text("NIGTUBE's equalizer and device selector remain available for downloaded songs.", Type::Label));
+                ui.add_space(space::M);
+                self.speed_slider(ui, 320.);
                 ui.add_space(space::L);
                 if buttons::pill(ui, None, "Windows sound settings ↗", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
             });
@@ -305,7 +322,11 @@ impl Nigtube {
         let mut changed = false;
         let modal = egui::Modal::new(egui::Id::new("audio-effects")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(580.);
-            dialog_title(ui, "Audio & effects", "Output device and playback effects for local and native playback", &mut open);
+            #[cfg(feature = "desktop")]
+            native::devices_shown();
+            dialog_title(ui, "Audio & effects", "Output device and playback effects", &mut open);
+            // Scrolls when the window is too short for all of it.
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
             section(ui, "Output");
             let status = self.snapshot.audio.clone();
             let mut selected = status.selected.clone();
@@ -332,6 +353,14 @@ impl Nigtube {
             ui.label(text(if status.active.is_empty() { "No active output".to_string() } else { format!("Active output: {}", status.active) }, Type::Caption));
             if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
             if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
+            ui.add_space(space::XL);
+            ui.horizontal(|ui| {
+                self.speed_slider(ui, 340.);
+                ui.add_space(space::L);
+                let mut keep = self.snapshot.audio.shape.keep_pitch;
+                if buttons::switch(ui, &mut keep, "Keep the pitch").on_hover_text("Off, voices and instruments get higher when faster and lower when slower, like on a record player.").changed() { self.reshape(|s| s.keep_pitch = keep); }
+            });
+            ui.add_space(space::L);
             ui.horizontal(|ui| {
                 ui.label(text("Effects", Type::Subhead));
                 ui.add_space(space::M);
@@ -350,10 +379,10 @@ impl Nigtube {
             });
             ui.add_space(space::M);
             ui.add_enabled_ui(self.audio_form.enabled, |ui| {
-                egui::Frame::NONE.fill(color::SURFACE).stroke(egui::Stroke::new(1_f32, color::STROKE)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+                egui::Frame::NONE.fill(theme::card().0).stroke(egui::Stroke::new(1_f32, theme::card().1)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
                     let inner = ui.available_width();
                     ui.set_width(inner);
-                    changed |= buttons::value_slider(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner);
+                    changed |= buttons::value_slider_from(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner, Some(0.));
                     ui.add_space(space::S);
                     ui.horizontal(|ui| {
                         let band_w = inner / 10.;
@@ -390,7 +419,8 @@ impl Nigtube {
                 });
             });
             ui.add_space(space::M);
-            ui.add(egui::Label::new(text("Local files use NIGTUBE’s native effects and selected output. Streaming uses your browser player and its Windows sound output.", Type::Caption)).wrap());
+            ui.add(egui::Label::new(text("These apply to streamed songs and downloads. A song that only plays in the online player uses the Windows sound output instead.", Type::Caption)).wrap());
+            });
         });
         if modal.should_close() { open = false; }
         self.audio_settings = open;
@@ -405,33 +435,46 @@ impl Nigtube {
         }
     }
 
-    pub(crate) fn appearance_dialog(&mut self, ctx: &egui::Context) {
-        if !self.settings { return; }
-        let mut open = self.settings;
-        // A popover under its toolbar button, which sits left of the rail: never over the
-        // embedded player's artwork area.
-        let anchor = ctx.data(|d| d.get_temp::<Rect>(egui::Id::new(APPEARANCE_ANCHOR))).filter(|_| !self.full_player);
-        let window = egui::Window::new("Appearance").order(egui::Order::Foreground).title_bar(false);
-        let window = match anchor {
-            Some(button) => window.pivot(egui::Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + Vec2::new(0., space::M)),
-            None => window.anchor(egui::Align2::RIGHT_TOP, [-24., 76.]),
-        };
-        window.fixed_size([340., 0.]).resizable(false).collapsible(false).show(ctx, |ui| {
-            dialog_title(ui, "Appearance", "Liquid glass and ambient artwork light", &mut open);
-            buttons::switch(ui, &mut self.live, "Animate background and controls");
-            ui.add_space(space::S);
-            buttons::value_slider(ui, "Refraction", &mut self.strength, 0.0..=2.0, "", 300.);
-            buttons::value_slider(ui, "Motion speed", &mut self.motion, 0.2..=2.0, "×", 300.);
-            ui.add_space(space::S);
-            ui.label(text("Animation targets 30 fps. Turn it off for reduced motion.", Type::Caption));
-            ui.add_space(space::M);
-            if buttons::pill(ui, None, "Replay logo intro", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
-                self.intro_started = None;
-                self.intro_finished = false;
-            }
-            if !self.shader_error.is_empty() { ui.label(text(&self.shader_error, Type::Caption).color(color::DANGER)); }
+    /// Adds songs to one of the account's playlists, or to a new one.
+    pub(crate) fn playlist_dialog(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.picker else { return };
+        let (mut open, mut chosen) = (true, None);
+        let modal = egui::Modal::new(egui::Id::new("playlist-picker")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+            ui.set_width(400.);
+            let about = match picker.songs.as_slice() { [] => "Only you can see it".to_string(), [song] => lyrics::clean(song).0, songs => format!("{} songs", songs.len()) };
+            dialog_title(ui, if picker.songs.is_empty() { "New playlist" } else { "Add to playlist" }, &about, &mut open);
+            ui.add_enabled_ui(!picker.busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S;
+                    let input = ui.add(egui::TextEdit::singleline(&mut picker.name).id(egui::Id::new("new-playlist-name")).char_limit(150).desired_width(400. - 24. - space::S - buttons::pill_width(ui, false, "Create", size::HIT_L)).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text(egui::RichText::new("New playlist name").color(color::TEXT_3)));
+                    let named = !picker.name.trim().is_empty();
+                    let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.add_enabled_ui(named, |ui| buttons::pill(ui, None, "Create", if named { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked() || enter) && named { chosen = Some(None); }
+                });
+                if picker.songs.is_empty() { return; }
+                ui.add_space(space::L);
+                match &picker.lists {
+                    None => { ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(14.).color(color::TEXT_3)); ui.label(text("Loading your playlists…", Type::Label)); }); }
+                    Some(Err(e)) => { ui.add(egui::Label::new(text(e, Type::Label).color(color::DANGER)).wrap()); }
+                    Some(Ok(lists)) if lists.is_empty() => { ui.label(text("You have no playlists yet. Name one above to create it.", Type::Label)); }
+                    Some(Ok(lists)) => {
+                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 320.).clamp(140., 360.)).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.;
+                            for list in lists {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(6.);
+                                    ui.set_width(ui.available_width() - 6.);
+                                    if super::shell::compact_row(ui, list, size::ROW, false, &list.id).clicked() { chosen = Some(Some(list.clone())); }
+                                });
+                            }
+                        });
+                    }
+                }
+            });
+            if picker.busy { ui.add_space(space::M); ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(14.).color(color::TEXT_3)); ui.label(text("Saving…", Type::Label)); }); }
+            if !picker.error.is_empty() { ui.add_space(space::M); ui.add(egui::Label::new(text(&picker.error, Type::Label).color(color::DANGER)).wrap()); }
         });
-        self.settings = open;
+        if !open || modal.should_close() { self.picker = None; } else if let Some(list) = chosen { self.save_to_playlist(list); }
     }
 
     pub(crate) fn connect_dialog(&mut self, ctx: &egui::Context) {
@@ -440,6 +483,7 @@ impl Nigtube {
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(500.);
             dialog_title(ui, "Connect YouTube Music", "Sign in once; NIGTUBE remembers you", &mut open);
+            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
             let in_app = cfg!(all(windows, feature = "desktop"));
             let google = crate::google_sign_in_available() && !in_app;
             ui.add(egui::Label::new(text("Sign in with your Google account on Google's own page, inside NIGTUBE. Your password goes only to Google; NIGTUBE keeps the resulting YouTube Music session in Windows Credential Manager.", Type::Body)).wrap());
@@ -480,6 +524,7 @@ impl Nigtube {
             ui.add_space(space::L);
             ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                 if buttons::pill(ui, None, "Done", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.music_consent = false; }
+            });
             });
         });
         if !open || modal.should_close() { self.music_consent = false; }

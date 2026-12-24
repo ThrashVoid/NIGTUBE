@@ -1,3 +1,4 @@
+use crate::hold::Hold;
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -145,6 +146,7 @@ pub struct Device {
     pub is_default: bool,
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Status {
     pub devices: Vec<Device>,
     pub selected: String,
@@ -154,6 +156,28 @@ pub struct Status {
     pub format: String,
     pub error: String,
     pub effects: Effects,
+    pub crossfade: f32,
+    pub shape: Shape,
+}
+/// How songs are played.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shape {
+    pub speed: f32,
+    /// Another speed leaves the pitch as it is; off, it moves with the speed, like a record's.
+    pub keep_pitch: bool,
+    /// Loud and quiet songs are brought to the same volume.
+    pub even: bool,
+}
+impl Default for Shape {
+    fn default() -> Self { Self { speed: 1., keep_pitch: true, even: true } }
+}
+/// The slowest and fastest speed offered.
+pub const SPEEDS: std::ops::RangeInclusive<f32> = 0.5..=2.;
+impl Shape {
+    /// The speed as people write it: 1×, 1.25×.
+    pub fn speed_label(speed: f32) -> String { format!("{}×", (speed * 100.).round() / 100.) }
+    pub fn sanitize(&mut self) { self.speed = if self.speed.is_finite() { self.speed.clamp(*SPEEDS.start(), *SPEEDS.end()) } else { 1. }; }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -161,6 +185,9 @@ pub struct Settings {
     pub output: String,
     pub volume: f32,
     pub effects: Effects,
+    /// Seconds one song takes to fade into the next; 0 plays them one after the other.
+    pub crossfade: f32,
+    pub shape: Shape,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -168,9 +195,13 @@ impl Default for Settings {
             output: String::new(),
             volume: 0.8,
             effects: Effects::default(),
+            crossfade: 0.,
+            shape: Shape::default(),
         }
     }
 }
+/// The longest crossfade offered.
+pub const MAX_CROSSFADE: f32 = 12.;
 
 #[cfg(feature = "desktop")]
 mod dsp {
@@ -202,7 +233,7 @@ mod dsp {
             }
             let w = std::f32::consts::TAU * hz.min(sr * 0.45) / sr;
             let a = 10f32.powf(gain / 40.);
-            let alpha = w.sin() / (2. * 1.4142135);
+            let alpha = w.sin() / (2. * std::f32::consts::SQRT_2);
             let a0 = 1. + alpha / a;
             Self {
                 b0: (1. + alpha * a) / a0,
@@ -405,7 +436,7 @@ mod dsp {
     }
     impl<S: rodio::Source> FxSource<S> {
         pub fn new(source: S, shared: Arc<Mutex<Effects>>) -> Self {
-            let settings = shared.lock().unwrap().clone();
+            let settings = shared.hold().clone();
             let processor = Processor::new(source.sample_rate(), &settings);
             let channels = source.channels() as usize;
             Self {
