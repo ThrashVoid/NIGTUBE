@@ -31,6 +31,8 @@ mod suggestions;
 #[cfg(feature = "desktop")]
 mod tags;
 #[cfg(feature = "desktop")]
+mod files;
+#[cfg(feature = "desktop")]
 mod feed;
 #[cfg(feature = "desktop")]
 mod levels;
@@ -143,6 +145,9 @@ enum Message {
     Tray(tray::Event),
     /// The download folder chosen in the system picker (`None`: cancelled).
     Folder(Option<std::path::PathBuf>),
+    /// A folder with the person's own music, chosen in the system picker.
+    #[cfg(feature = "desktop")]
+    MusicFolder(Option<std::path::PathBuf>),
     /// The update installer is running: close so it can replace NIGTUBE.
     UpdateInstalling,
 }
@@ -307,6 +312,8 @@ struct Nigtube {
     /// Words typed to narrow the downloads, and their order.
     find: String,
     sort: ui::lists::Sort,
+    #[cfg(feature = "desktop")]
+    files: ui::files::Shown,
     started: std::time::Instant,
     last_poll: std::time::Instant,
     /// When `snapshot.position` was last read, so the position can advance smoothly between reads.
@@ -512,6 +519,8 @@ impl Nigtube {
             filter: "All".into(),
             find: String::new(),
             sort: Default::default(),
+            #[cfg(feature = "desktop")]
+            files: Default::default(),
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
             position_at: std::time::Instant::now(),
@@ -650,6 +659,8 @@ impl Nigtube {
     /// Shows the account's playlists, saved albums or followed artists.
     pub(crate) fn open_library(&mut self, kind: Kind) {
         let again = self.nav.view.page == "library";
+        // The page itself says what signing in brings.
+        if !self.snapshot.connected && !self.library { self.show_page("library"); return; }
         self.load_view(nav::View { kind, ..nav::View::page("library") }, again, move || {
             #[cfg(feature = "desktop")] { if kind == Kind::Playlists { native::playlists() } else { music::library(kind) } }
             #[cfg(not(feature = "desktop"))] { let _ = kind; Err(String::new()) }
@@ -1077,6 +1088,8 @@ impl Nigtube {
                 Message::UpdateInstalling => {
                     self.quit(ctx);
                 }
+                #[cfg(feature = "desktop")]
+                Message::MusicFolder(folder) => if let Some(folder) = folder { self.add_music_folder(&folder); }
                 Message::Folder(folder) => {
                     #[cfg(feature = "desktop")]
                     if let Some(folder) = folder {
@@ -1477,8 +1490,12 @@ impl Nigtube {
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        cover_loader::mark_used(&url);
-        egui::Image::new(url)
+        if !url.is_empty() { cover_loader::mark_used(&url); }
+        #[cfg(not(target_arch = "wasm32"))]
+        let image = if url.is_empty() { egui::Image::new(cover_loader::no_cover()) } else { egui::Image::new(url) };
+        #[cfg(target_arch = "wasm32")]
+        let image = egui::Image::new(url);
+        image
             .show_loading_spinner(false)
             .maintain_aspect_ratio(false)
             .fit_to_exact_size(size)

@@ -89,8 +89,18 @@ fn get(uri: &str) -> Result<(u16, Option<String>, Vec<u8>), String> {
     let mime = response.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_owned);
     Ok((response.status().as_u16(), mime, response.bytes().map_err(|e| e.without_url().to_string())?.into()))
 }
+/// Drawn for a song without a cover.
+pub fn no_cover() -> eframe::egui::ImageSource<'static> { eframe::egui::ImageSource::Bytes { uri: NO_COVER_URI.into(), bytes: Bytes::Static(include_bytes!("../assets/no-cover.png")) } }
+const NO_COVER_URI: &str = "bytes://no-cover.png";
+/// Whether an address is a cover: on the network, or inside one of the person's own songs.
+fn ours(uri: &str) -> bool {
+    #[cfg(feature = "desktop")] if uri.starts_with(crate::files::COVER) { return true; }
+    uri.starts_with("https://") || uri.starts_with("http://")
+}
 /// One cover, with up to `ATTEMPTS` tries on network errors, 429 and 5xx.
 fn fetch(uri: &str) -> Result<(Arc<[u8]>, Option<String>), String> {
+    #[cfg(feature = "desktop")]
+    if uri.starts_with(crate::files::COVER) { return crate::files::cover(uri).map(|bytes| (bytes.into(), None)).ok_or_else(|| "No picture in this song".into()); }
     let mut last = String::new();
     for attempt in 0..ATTEMPTS {
         if attempt > 0 { std::thread::sleep(Duration::from_millis(400 * 3u64.pow(attempt - 1))); }
@@ -110,9 +120,7 @@ impl BytesLoader for CoverLoader {
     fn id(&self) -> &str { Self::ID }
 
     fn load(&self, ctx: &eframe::egui::Context, uri: &str) -> BytesLoadResult {
-        if !(uri.starts_with("https://") || uri.starts_with("http://")) {
-            return Err(LoadError::NotSupported);
-        }
+        if !ours(uri) { return Err(LoadError::NotSupported); }
         let mut cache = self.cache.lock();
         match cache.get_mut(uri) {
             Some(Entry::Ready(bytes, mime, used)) => {
@@ -221,7 +229,7 @@ impl eframe::egui::load::ImageLoader for CoverImages {
 
     fn load(&self, ctx: &eframe::egui::Context, uri: &str, _hint: eframe::egui::SizeHint) -> eframe::egui::load::ImageLoadResult {
         use eframe::egui::load::ImagePoll;
-        if !(uri.starts_with("https://") || uri.starts_with("http://")) { return Err(LoadError::NotSupported); }
+        if !ours(uri) && uri != NO_COVER_URI { return Err(LoadError::NotSupported); }
         let mut cache = self.cache.lock();
         match cache.get(uri) {
             Some(Decoded::Ready(_)) => {

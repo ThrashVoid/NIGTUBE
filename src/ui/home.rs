@@ -24,6 +24,8 @@ pub(crate) enum CardAction {
     CopyLink,
     /// Takes it out of the playlist or history shown.
     Remove,
+    /// Shows its file in the folder it is in.
+    Reveal,
     Download,
     Radio,
     Like,

@@ -231,7 +231,7 @@ impl Nigtube {
     }
 
     fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, size: Vec2, labels: bool, fade: f32) {
-        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && self.nav.view.page == id };
+        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && (self.nav.view.page == id || (id == "library" && self.nav.view.page == "files")) };
         let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
         // 16 = the pane's 28 px corner less its 12 px inset, so the rows nest in the pane.
         buttons::glass_surface(ui, r, &response, selected, 16.);
@@ -681,7 +681,7 @@ pub(crate) fn compact_row(ui: &mut egui::Ui, track: &Track, height: f32, active:
 pub(crate) fn empty_note(ui: &mut egui::Ui, icon: Icon, title: &str, body: &str) {
     ui.vertical_centered(|ui| {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(56.), egui::Sense::hover());
-        ui.painter().circle_filled(r.center(), 28., color::SURFACE_STRONG);
+        ui.painter().circle_filled(r.center(), 28., color::WELL);
         icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(22.)), icon, color::TEXT_2);
         ui.add_space(space::M);
         ui.label(text(title, Type::Headline));

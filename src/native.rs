@@ -119,11 +119,11 @@ pub fn set_download_folder(folder: Option<PathBuf>) {
 pub fn custom_download_folder() -> bool {
     downloads_dir() != default_downloads_dir()
 }
-/// The system folder picker, starting in the current download folder. Blocks until the
-/// person chooses or cancels, so call it off the UI thread.
+/// The system folder picker, starting in `start`. Blocks until the person chooses or cancels, so
+/// call it off the UI thread.
 #[cfg(windows)]
-pub fn pick_download_folder() -> Option<PathBuf> {
-    use windows::core::{HSTRING, w};
+fn pick_folder(title: &str, start: &Path) -> Option<PathBuf> {
+    use windows::core::HSTRING;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
     unsafe {
@@ -132,8 +132,8 @@ pub fn pick_download_folder() -> Option<PathBuf> {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
             dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
-            let _ = dialog.SetTitle(w!("Choose where NIGTUBE saves downloads"));
-            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(downloads_dir().as_os_str()), None) { let _ = dialog.SetFolder(&item); }
+            let _ = dialog.SetTitle(&HSTRING::from(title));
+            if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_os_str()), None) { let _ = dialog.SetFolder(&item); }
             dialog.Show(None).ok()?;
             let item = dialog.GetResult().ok()?;
             let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -146,7 +146,11 @@ pub fn pick_download_folder() -> Option<PathBuf> {
     }
 }
 #[cfg(not(windows))]
-pub fn pick_download_folder() -> Option<PathBuf> { None }
+fn pick_folder(_title: &str, _start: &Path) -> Option<PathBuf> { None }
+pub fn pick_download_folder() -> Option<PathBuf> { pick_folder("Choose where NIGTUBE saves downloads", &downloads_dir()) }
+pub fn pick_music_folder() -> Option<PathBuf> { pick_folder("Choose a folder with music", &music_dir().unwrap_or_default()) }
+/// The computer's own Music folder.
+pub fn music_dir() -> Option<PathBuf> { dirs::audio_dir().filter(|d| d.is_dir()) }
 fn credential() -> Result<keyring::Entry> {
     keyring::Entry::new("NIGTUBE-Rust", "google-oauth").map_err(|e| e.to_string())
 }
@@ -961,6 +965,7 @@ fn prepare_selection(state:Arc<State>,track:Track,file:Option<String>,generation
 /// The song's saved file, if it was downloaded and the file is still there. A file that is gone
 /// is marked, so its row says so and nothing waits for it again.
 fn local_file(state: &State, id: &str) -> Option<PathBuf> {
+    if let Some(path) = crate::files::path_of(id) { return path.is_file().then_some(path); }
     let last = state.last_local.hold().as_ref().filter(|(i, _)| i == id).map(|(_, p)| p.clone());
     if let Some(path) = last.filter(|p| p.is_file()) { return Some(path); }
     let mut d = state.data.hold();
@@ -1368,9 +1373,9 @@ pub fn folder() {
 pub fn reveal(file: String) {
     let p = PathBuf::from(file);
     if p.is_file() {
-        let _ = Command::new("explorer.exe")
-            .arg(format!("/select,{}", p.display()))
-            .spawn();
+        // Explorer wants the quotes around the path alone, not around the whole argument.
+        #[cfg(windows)]
+        { use std::os::windows::process::CommandExt; let _ = Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", p.display())).spawn(); }
     }
 }
 pub fn audio_preferences() -> crate::audio::Settings {
@@ -1582,7 +1587,7 @@ fn media_reader(media: &Media) -> Result<Opened> {
 }
 /// Length of an M4A file from its own boxes: `moov/mvhd`, or, when that is zero (fragmented
 /// files), the sum of the segment index. The decoder does not report it for fragmented M4A.
-fn m4a_duration(path: &Path) -> Option<f64> {
+pub(crate) fn m4a_duration(path: &Path) -> Option<f64> {
     let mut file = fs::File::open(path).ok()?;
     let end = file.metadata().ok()?.len();
     let read = |file: &mut fs::File, at: u64, len: usize| -> Option<Vec<u8>> {
@@ -1679,13 +1684,26 @@ fn open_song(media: &Media) -> Result<(Box<dyn crate::feed::Decode>, f64)> {
     let (reader, size, breaker) = media_reader(media)?;
     let mut builder = rodio::Decoder::builder().with_data(BufReader::new(reader)).with_seekable(size.is_some());
     if let Some(size) = size { builder = builder.with_byte_len(size); }
-    let m4a = match media { Media::Stream(_) => true, Media::File(p) => p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a")) };
+    let m4a = match media { Media::Stream(_) => true, Media::File(p) => p.extension().is_some_and(|e| e.eq_ignore_ascii_case("m4a") || e.eq_ignore_ascii_case("mp4")) };
     if m4a { builder = builder.with_hint("m4a"); }
     let source = builder.build().map_err(|e| e.to_string())?;
     // Fragmented M4A reports a length of zero: treat that as unknown.
     let duration = source.total_duration().map(|d| d.as_secs_f64()).filter(|d| *d > 0.)
         .unwrap_or_else(|| match media { Media::Stream(r) => r.duration, Media::File(p) => if m4a { m4a_duration(p).unwrap_or(0.) } else { 0. } });
     Ok((Box::new(FileDecoder { source, breaker }), duration))
+}
+/// Decodes the start and the middle of a file; its length.
+#[cfg(test)]
+pub(crate) fn play_through(path: &Path) -> Result<f64> {
+    let (mut song, length) = open_song(&Media::File(path.into()))?;
+    let mut out = Vec::new();
+    for at in [0., length / 2.] {
+        if at > 0. { song.seek(at)?; }
+        out.clear();
+        while out.len() < 8000 { if !song.read(&mut out)? { return Err(format!("ends at {at}")); } }
+        if out.iter().all(|s| s.abs() < 0.01) { return Err(format!("silent at {at}")); }
+    }
+    Ok(length)
 }
 /// Any file rodio can play.
 struct FileDecoder<R: Read + Seek> { source: rodio::Decoder<R>, breaker: Option<crate::feed::Breaker> }

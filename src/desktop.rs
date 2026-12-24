@@ -53,7 +53,7 @@ impl Integration{
   }
   if let Some(path)=&self.report{let _=std::fs::write(path,serde_json::json!({"media_controls":true,"taskbar_buttons":self.added}).to_string());if self.added{self.report=None;}}
   let key=s.current.as_ref().map(|t|format!("{}:{}",t.id,s.duration as u64)).unwrap_or_default();
-  if key!=self.last_key{if let Some(track)=&s.current{let(title,_)=crate::lyrics::clean(track);let artist=crate::presentation::artist(track);let _=self.controls.set_metadata(MediaMetadata{title:Some(&title),artist:Some(&artist),cover_url:if track.image.is_empty(){None}else{Some(&track.image)},duration:if s.duration>0.{Some(Duration::from_secs_f64(s.duration))}else{None},..Default::default()});}self.last_key=key;}
+  if key!=self.last_key{if let Some(track)=&s.current{let(title,_)=crate::lyrics::clean(track);let artist=crate::presentation::artist(track);let _=self.controls.set_metadata(MediaMetadata{title:Some(&title),artist:Some(&artist),cover_url:Some(track.image.as_str()).filter(|i|i.starts_with("http")),duration:if s.duration>0.{Some(Duration::from_secs_f64(s.duration))}else{None},..Default::default()});}self.last_key=key;}
   if changed||self.last_tick.elapsed()>Duration::from_millis(500){self.last_tick=Instant::now();let progress=Some(MediaPosition(Duration::from_secs_f64(s.position.max(0.))));let status=if s.current.is_none(){MediaPlayback::Stopped}else if s.playing{MediaPlayback::Playing{progress}}else{MediaPlayback::Paused{progress}};let _=self.controls.set_playback(status);self.last_playback=Some(s.playing);}
  }
 }

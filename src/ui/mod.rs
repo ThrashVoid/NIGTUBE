@@ -1,5 +1,7 @@
 //! Drawing code for the desktop UI. State handling stays in `main.rs`; these modules only
 //! lay out and paint, then call the existing `Nigtube` actions (play, search, download …).
+#[cfg(feature = "desktop")]
+pub mod files;
 pub mod float_lyrics;
 pub mod full;
 pub mod home;
@@ -77,6 +79,8 @@ impl Nigtube {
                         "home" => self.home_page(ui),
                         "search" => self.search_page(ui),
                         "library" => self.library_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "files" => self.files_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });

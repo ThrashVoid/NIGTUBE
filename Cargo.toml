@@ -38,7 +38,7 @@ rodio = { version = "0.21", optional = true }
 stream-download = { version = "0.19.1", optional = true, default-features = false, features = ["reqwest-rustls", "temp-storage"] }
 tokio = { version = "1", optional = true, features = ["rt-multi-thread", "time"] }
 
-symphonia = { version = "0.5.5", default-features = false, features = ["aac", "isomp4"], optional = true }
+symphonia = { version = "0.5.5", default-features = false, features = ["aac", "alac", "isomp4"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.57.2", optional = true }

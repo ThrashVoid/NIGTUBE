@@ -56,6 +56,8 @@ pub fn active_index(lines: &[Line], time: f64) -> Option<usize> {
 pub fn instrumental_at(lines:&[Line],time:f64)->bool {if lines.is_empty(){return false;}match active_index(lines,time){None=>true,Some(i)=>lines[i].text.trim().is_empty()}}
 #[cfg(test)]mod gap_tests{use super::*;#[test]fn respects_explicit_instrumental_markers_without_guessing(){let lines=parse_lrc("[00:05]A long line\n[00:20]\n[00:30]Next line");assert!(instrumental_at(&lines,2.));assert!(!instrumental_at(&lines,18.));assert!(instrumental_at(&lines,25.));assert!(!instrumental_at(&lines,31.));}}
 pub fn clean(track: &crate::model::Track) -> (String, String) {
+    // A file's names are its own, not the title of an upload.
+    if track.id.starts_with("file:") { return (track.title.clone(), track.artist.clone()); }
     let mut title = track.title.clone();
     let mut artist = track.artist.replace(" - Topic", "").replace("VEVO", "");
     if let Some((a, t)) = title.split_once(" - ") {

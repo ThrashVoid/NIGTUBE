@@ -53,7 +53,7 @@ impl Nigtube {
     }
 
     /// The view's songs as a list, then its albums, playlists and artists as cards.
-    fn view_tracks(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn view_tracks(&mut self, ui: &mut egui::Ui) {
         let view = &self.nav.view;
         let songs = if view.songs().is_empty() { None } else { self.song_table(ui, view.songs()) };
         let mut chosen = songs.map(|(action, i)| (action, view.songs()[i].clone()));
@@ -76,6 +76,8 @@ impl Nigtube {
                 ui.add_space(space::S);
                 if buttons::pill(ui, Some(Icon::Plus), "New playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.add_to_playlist(Vec::new()); }
             }
+            #[cfg(feature = "desktop")]
+            if buttons::pill(ui, Some(Icon::Folder), "Music on this PC", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_files(); }
             if !self.recent.is_empty() && buttons::pill(ui, Some(Icon::Refresh), "Listening history", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_history(); }
         });
         if let Some(k) = pick.filter(|k| *k != kind) { self.open_library(k); return; }
@@ -122,6 +124,10 @@ impl Nigtube {
             CardAction::GoToAlbum => self.go_to_credits(track, true),
             CardAction::CopyLink => self.copy_link(&track.id),
             CardAction::Remove => self.remove_from_list(track),
+            #[cfg(feature = "desktop")]
+            CardAction::Reveal => if let Some(path) = crate::files::path_of(&track.id) { native::reveal(path.to_string_lossy().into()); }
+            #[cfg(not(feature = "desktop"))]
+            CardAction::Reveal => {}
         }
     }
 
@@ -129,7 +135,7 @@ impl Nigtube {
     pub(crate) fn menu_for(&self, track: &Track) -> Menu {
         let online = crate::downloadable(track);
         let remove = if self.nav.view.page == "history" { Some("Remove from history") } else if self.nav.view.page == "collection" && self.nav.view.own && !track.entry.is_empty() { Some("Remove from this playlist") } else { None };
-        Menu { online, remove, playing: false, saved: online && self.saved(&track.id), liked: if self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
+        Menu { online, remove, file: track.id.starts_with("file:"), playing: false, saved: online && self.saved(&track.id), liked: if self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
     }
 
     /// Multi-row card grid (playlists). Rows outside the visible area are skipped.
@@ -325,18 +331,7 @@ impl Nigtube {
                 if buttons::chip(ui, filter, self.filter == filter).clicked() { self.filter = filter.into(); }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = space::S;
-                let sort = buttons::pill(ui, Some(Icon::ChevronDown), self.sort.label(), Kind::Ghost, Vec2::new(0., size::HIT)).on_hover_text("Order");
-                egui::Popup::menu(&sort).align(egui::RectAlign::BOTTOM_END).show(|ui| {
-                    ui.set_min_width(170.);
-                    for order in Sort::ALL {
-                        if buttons::menu_row(ui, None, order.label(), if order == self.sort { buttons::Accessory::Selected } else { buttons::Accessory::None }, false).clicked() { self.sort = order; ui.close(); }
-                    }
-                });
-                let width = ui.available_width().min(240.);
-                if width > 110. {
-                    ui.add(egui::TextEdit::singleline(&mut self.find).id(egui::Id::new("find-download")).desired_width(width - 24.).margin(egui::Margin::symmetric(12, 7)).font(font(Type::Body)).hint_text(egui::RichText::new("Find a download").color(color::TEXT_2)));
-                }
+                find_and_sort(ui, &mut self.find, &mut self.sort, "Find a download");
             });
         });
         ui.add_space(space::L);
@@ -537,6 +532,21 @@ fn collection_count(songs: usize, others: usize) -> String {
 /// The order of the downloads.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) enum Sort { #[default] Newest, Title, Artist }
+/// The order of a list and the words that narrow it, from right to left.
+pub(crate) fn find_and_sort(ui: &mut egui::Ui, find: &mut String, sort: &mut Sort, hint: &str) {
+    ui.spacing_mut().item_spacing.x = space::S;
+    let order = buttons::pill(ui, Some(Icon::ChevronDown), sort.label(), Kind::Ghost, Vec2::new(0., size::HIT)).on_hover_text("Order");
+    egui::Popup::menu(&order).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+        ui.set_min_width(170.);
+        for order in Sort::ALL {
+            if buttons::menu_row(ui, None, order.label(), if order == *sort { buttons::Accessory::Selected } else { buttons::Accessory::None }, false).clicked() { *sort = order; ui.close(); }
+        }
+    });
+    let width = ui.available_width().min(240.);
+    if width > 110. {
+        ui.add(egui::TextEdit::singleline(find).id(egui::Id::new(hint)).desired_width(width - 24.).margin(egui::Margin::symmetric(12, 7)).font(font(Type::Body)).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
+    }
+}
 impl Sort {
     const ALL: [Sort; 3] = [Sort::Newest, Sort::Title, Sort::Artist];
     fn label(self) -> &'static str { match self { Sort::Newest => "Newest first", Sort::Title => "By title", Sort::Artist => "By artist" } }
@@ -547,6 +557,8 @@ impl Sort {
 pub(crate) struct Menu {
     /// On YouTube Music, rather than only a file on this computer.
     pub online: bool,
+    /// One of the person's own files.
+    pub file: bool,
     pub saved: bool,
     /// The song that is playing, which is in the queue already.
     pub playing: bool,
@@ -570,6 +582,7 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, menu:
         item(ui, Icon::Disc, "Go to album", CardAction::GoToAlbum);
         item(ui, Icon::Link, "Copy link", CardAction::CopyLink);
     }
+    if menu.file { item(ui, Icon::Folder, "Show in folder", CardAction::Reveal); }
     if let Some(liked) = menu.liked {
         buttons::menu_separator(ui);
         item(ui, if liked { Icon::HeartFilled } else { Icon::Heart }, if liked { "Remove like" } else { "Like" }, CardAction::Like);

@@ -318,6 +318,8 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 /// Global egui style: dialogs, menus, inputs and scroll bars share the same tokens as painted controls.
 pub fn apply_style(ctx: &egui::Context, live: bool) {
+    // egui would otherwise go over to its own light style on a computer set to light mode.
+    ctx.set_theme(egui::Theme::Dark);
     let mut style = (*ctx.style()).clone();
     let mut v = egui::Visuals::dark();
     v.override_text_color = Some(color::TEXT);
