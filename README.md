@@ -1,100 +1,88 @@
-# NIGTUBE Rust
+# NIGTUBE
 
-Run NIGTUBE.exe. Keep tools beside it. The desktop UI and backend are Rust, with GLSL shaders. Online playback uses the visible official YouTube player through Windows WebView2; local MP3 playback uses rodio. No Electron runtime is included. yt-dlp is an external download helper; this PC's existing FFmpeg and Node installations are used when preparing audio.
+A native Windows music player built with Rust. NIGTUBE brings YouTube Music discovery, a local music library, downloads, lyrics, a playback queue, and audio effects into one desktop app.
 
-The header has a library-aligned brand, Home control, search field, and account/settings controls at the right edge. Home no longer uses the four demo tracks. It displays shelves returned by the connected YouTube Music account, retaining the response order. Music may vary its recommendations by session, region, and channel profile.
+![NIGTUBE logo](assets/nigtube-logo.png)
 
-## Connect Music Home
+> **Project status:** Active development. Builds and service integrations can change as YouTube and YouTube Music change. There is no signed public release yet; build from source and review the code before connecting an account.
 
-The live service rejected read-only OAuth with HTTP 403 and rejected a broader OAuth token with HTTP 400. This reproduces the upstream OAuth issue at https://github.com/sigma67/ytmusicapi/issues/813. Repeating OAuth sign-in does not fix that service failure.
+## Features
 
-Use Connect Music browser session in the account menu or on Home. The dialog explains how to copy request headers from your own signed-in music.youtube.com browse request using browser developer tools. Paste only into the masked field in NIGTUBE, never into a chat or public issue. The app validates the session against Music Home before storing it. Browser session credentials grant account access; only use a build you trust.
+- Browse personalized YouTube Music Home shelves and search your library.
+- Play online selections with the official embedded YouTube player; use native streaming when embedding is unavailable.
+- Play local audio and manage a queue, playback history, lyrics, and downloads.
+- Apply an equalizer and audio effects to native playback.
+- Connect a YouTube Music browser session for personalized Music Home, recommendations, search, and playlists.
+- Connect Google OAuth for YouTube Data API features.
+- Use Windows media keys and taskbar playback controls.
 
-Session data is stored in Windows Credential Manager, split into credential entries to accommodate its per-entry size limit. Requests containing the session are confined to music.youtube.com with redirects disabled. NIGTUBE does not import the browser's cookie database. Recommendations, search, and playlists use the Music session together, avoiding an OAuth account/browser account mix. A successful Google account switch clears the previous Music browser session; Disconnect clears both connections.
+Some YouTube recordings disallow embedding, autoplay may require a click, and service behavior depends on your account, region, network, and upstream changes. The YouTube Music integration uses an unofficial protocol and may stop working without notice.
 
-Google OAuth remains available for YouTube Data API search and playlists. Previously approved Google permissions can be reviewed at https://myaccount.google.com/permissions. NIGTUBE does not request broader permission automatically.
+## Requirements
 
-## Storage and playback
+- Windows 10 or 11, 64-bit.
+- Microsoft Edge WebView2 Runtime for embedded playback.
+- A Rust toolchain and Microsoft C++ Build Tools to build from source.
+- A local Google OAuth client configuration to compile Google OAuth support. See [Google OAuth setup](#google-oauth-setup).
 
-Completed MP3s are saved to the Windows Downloads folder. App preferences, download history, staging files, and legacy playback cache are under LocalAppData/NIGTUBE-Rust. Online selections first use the official embedded player. If the player rejects embedding or cannot start, NIGTUBE switches the selected track to native streaming. That fallback can require stream URL resolution. Rejected tracks are remembered for the current app session. Local downloads open directly in the native player. MP3 export is a separate download action.
+FFmpeg and Node.js are used by the existing local download workflow where available. They are not needed for ordinary playback.
 
-The embedded player stays visible in Now Playing and full-screen views. Transport controls, seek, volume, media keys, queue advancement and lyrics timing use its playback state. Recordings that disable embedding use native streaming automatically when the normal stream is available. Deleted or otherwise unavailable recordings still show an error. Autoplay can require clicking Play inside the video. Normal buffering still depends on the network and service. Microsoft Edge WebView2 Runtime is required.
+## Build from source
 
-Embedded audio uses the browser and Windows output route. NIGTUBE's native equalizer and device selector apply to local MP3s and native streaming fallback. The library account connection and the embedded browser's login are separate.
+1. Install [Rust](https://www.rust-lang.org/tools/install) and Microsoft C++ Build Tools.
+2. Create the local OAuth configuration described below if you need Google OAuth support.
+3. From Developer PowerShell, run:
 
-Use Expand in the player, click the current song's small cover, or press F11 for the full-screen Now Playing view. It shows large artwork, title/artist, the floating transport, volume/output controls and MP3 download. Esc, Exit full screen or Back to library returns to the library. Lyrics timing is unchanged and remains a separate follow-up.
+```powershell
+cargo build --release
+```
 
-The public website backend is not deployed. Google public availability remains subject to the project's publishing and verification status.
+The executable is written to `target\release\nigtube.exe`.
 
-## Build
+To run the test suite:
 
-Install Rust and Microsoft C++ Build Tools, open Developer PowerShell, then run cargo build --release. The desktop OAuth client configuration must exist at oauth-client.json for compilation. User tokens must never be placed in the source tree. cargo test runs the local tests; authenticated Music Home and real download tests are opt-in integration tests.
+```powershell
+cargo test
+```
 
-Read-only Music protocol references: https://github.com/sigma67/ytmusicapi (browsing, context, browser authorization). NIGTUBE implements this in Rust and does not run Python or ytmusicapi. The Music endpoint is unofficial and may change.
+Some account and download flows require an authenticated account and network access; ordinary local tests do not represent those live service checks.
 
-Current Chromium connection shortcut: in Developer Tools / Network, filter for next, reload Music Home, right-click a successful next request, then Copy / Copy as cURL (bash). Paste that text into NIGTUBE's hidden field. NIGTUBE parses this text as data and never executes cURL, a shell, or the copied request body. It accepts session data only for HTTPS music.youtube.com URLs. Plain request headers and ytmusicapi-style header JSON are also accepted.
+## Google OAuth setup
 
-## Audio output and effects
+NIGTUBE expects a local `oauth-client.json` at the repository root when compiling. Create it from your own Google Cloud OAuth client configuration. Keep it out of commits and issue attachments; the repository ignores this path.
 
-Use Audio in the header or Output in the player. System default follows the Windows default output, including changes while NIGTUBE is open (checked every second). A fixed device selection is saved across restarts. The engine tries supported formats on the requested endpoint only; it no longer silently switches to laptop speakers if opening another device fails. A disconnected selection pauses routing and reports the problem; it retries when the device returns. Switching outputs preserves the playback position and paused/playing state.
+A desktop app is distributed to users and cannot keep a bundled OAuth client secret confidential. Treat any client secret in a native app configuration as public. Do not put server credentials, private API keys, or other privileged secrets in this file or in source code. If a credential was exposed, revoke or rotate it in the provider console; removing it from the latest commit does not remove it from Git history.
 
-Effects are applied during native playback, including local MP3 playback. Controls include a 10-band equalizer (31 Hz–16 kHz), preamp, bass and treble shelves, a voice presence filter, stereo width, algorithmic reverb, RMS-based volume stabilization, night compression, and a peak limiter. Changes are applied live with filter/gain smoothing. Output, volume and effect settings are stored in LocalAppData/NIGTUBE-Rust/audio.json. Effects start bypassed; choose a preset or enable them.
+Google OAuth tokens are stored in Windows Credential Manager. You can review and revoke Google account access at [Google Account connections](https://myaccount.google.com/permissions).
 
-Presets: Flat, Music, Movie, Gaming, Communication, Smart (adaptive volume stabilization), Bass boost, Vocal, Treble boost, Rock, Pop, Jazz, Classical, Electronic. Manual edits appear as Custom.
+## YouTube Music session
 
-These are NIGTUBE's independently implemented Rust effects. They do not embed or control the proprietary Nahimic engine. Stereo width is a stereo effect, not a licensed Nahimic surround/HRTF implementation. Microphone noise suppression and game Sound Tracker are outside this music playback path. Downloaded MP3 files are not rewritten by playback effects.
+To load personalized Music Home, connect a browser session from the account menu. NIGTUBE describes how to copy request headers from a signed-in `music.youtube.com` browse request. Paste them only into NIGTUBE's masked field.
 
-## Logo and startup
+These headers are account credentials. Only connect accounts in a build you trust. NIGTUBE validates the session against Music Home, stores it in Windows Credential Manager, and sends session-bearing requests only to `music.youtube.com` with redirects disabled. It does not read your browser cookie database. Disconnect the account in the app to remove the saved session.
 
-The NIGTUBE identity uses three white rounded sound bars that taper into a play silhouette on a black disc. The same Rust pixel generator supplies the native window icon and the seven-resolution Windows EXE icon resource (16–256 px). The editable vector master is assets/nigtube-logo.svg. The Windows build requires the Windows SDK resource compiler, rc.exe.
+The Google OAuth connection and the YouTube Music browser session are separate. OAuth alone does not currently provide personalized Music Home.
 
-A silent 1.8-second native intro resolves the three bars with a short stagger, fades in a spaced wordmark, and fades into the loaded UI. Home/account work continues behind it. Click or press a key to skip. Disabling background animation in Appearance reduces the intro to a brief static mark; Replay logo intro replays it. No external video or browser runtime is used.
+## Data and privacy
 
-## Artwork layout
+- App settings, download history, staging files, and playback history live under `%LOCALAPPDATA%\NIGTUBE-Rust`.
+- OAuth tokens and YouTube Music session credentials are stored in Windows Credential Manager.
+- NIGTUBE has no account of its own. This repository documents no telemetry service.
+- Online playback and account features contact YouTube, Google, and other services required by the feature you use. Your use of those services remains subject to their terms and privacy policies.
+- Downloaded music is saved to your Windows Downloads folder.
 
-The refined interface uses a charcoal canvas with restrained artwork lighting, cover-led Home shelves and a global search field (Ctrl+K). View all opens every song in the original shelf order. The right rail places current artwork before listening history. Vector icons and a centred transport/seek column provide consistent controls. Service metadata remains intact; artist and duration display are separated by the presentation module. DESIGN-REVIEW.md records the reference study and verification approach.
+## Security
 
-Buttons use consistent rounded shapes, neutral secondary surfaces, and a pink primary action. Hover fades in over 120 ms, pressing gives a small inset, and keyboard focus has a visible neutral ring. Hit areas remain fixed during animation. Disabled controls do not respond to clicks; transport skip and current-song download controls are disabled when unavailable. Disabling animation in Appearance also stops button hover/press transitions.
+Please report suspected vulnerabilities privately. Read [SECURITY.md](SECURITY.md) for the supported reporting path and credential handling guidance.
 
-The top navigation bar and bottom transport float above the canvas as separate liquid lenses, with curved refraction of the artwork-coloured ambient light, a thin reflective rim, soft contact shadows, and restrained pointer-sensitive highlights. Text and controls remain sharp above the shader. Content reserves space above the transport so rows are never hidden under it. Appearance's Refraction control adjusts the lens strength, and reduced motion freezes the ambient flow.
+Never commit OAuth configuration, tokens, browser cookies, or private credentials. If a credential enters Git history, revoke it immediately and follow the provider's rotation process; deleting the current file is not enough.
 
-The desktop layout fills the window and starts maximized, with a left navigation/search sidebar, featured artwork banner, song table, right-hand shortcuts/listening panel, and a full-width bottom player. The player remains visible independently of content scrolling, with current artwork/title and transport controls. Existing Music Home shelves retain their server ordering; remaining shelves are available farther down Home. Audio/effects, account controls, downloads and lyrics remain accessible.
+## Development
 
-Desktop typography uses the installed Windows Segoe UI regular and Semibold fonts, with larger song labels. Both normal and heading text retain egui's built-in fallbacks plus installed Segoe UI Symbols, Segoe UI Emoji and Nirmala for broader symbol/emoji and Indic-script coverage. Missing system fonts are skipped safely. Emoji outlines are monochrome; the current renderer does not provide colour emoji or full complex-script shaping. Windows fonts are loaded locally, not redistributed in the executable.
+The application is primarily Rust, with a small browser extension under `browser-bridge/` for the optional browser-session connection. Source lives in `src/`; the editable logo is `assets/nigtube-logo.svg`.
 
-The full ambient background and glass surfaces follow the selected song or album artwork. A Rust palette extractor ignores black letterboxing and neutral highlights, chooses dominant and secondary hues, and transitions them smoothly in the GPU shader. Monochrome covers use a neutral palette. Appearance controls can stop background motion; colour matching still works when motion is disabled. WebP cover art is supported alongside JPEG/PNG.
+Bug reports should include the app version or commit, Windows version, reproduction steps, and relevant redacted logs. Do not attach cookies, OAuth tokens, authorization headers, or private account data.
 
-Recently played entries are local app history, recorded only after playback has loaded successfully and started. They are saved in LocalAppData/NIGTUBE-Rust/recent.json; the app does not write YouTube listening history for this panel. Before any local listening history exists, the right panel shows actual downloaded music instead.
+## License
 
-The lyrics action opens an immersive full-screen view with cover artwork, large synchronized words, and broad moving artwork-coloured ambient lighting. Lyrics settings hold follow playback, timing offset, and refresh. Click a timed line to seek; Album artwork switches to the full-screen cover view, and Esc returns to the library. Reduced motion freezes the background. The player uses independently bounded song, centered transport, and action areas so controls keep their alignment across window widths.
-
-## Listening controls
-
-The queue button in the player opens a reorderable list. Drag a row, double-click to play, or use its right-click menu. Song artwork and song rows offer Play next, Add to queue, and Download MP3. Shuffle prepares its actual next choices; repeat cycles through Off, Queue, and Song. At the end of a song the queue advances automatically. Queue ordering is kept for the current app session.
-
-Selecting another song keeps the current sink playing while the replacement decoder prepares. An unsuccessful preparation keeps the existing song available. Local files are reused directly, and completed downloads are preferred over online streams. Cold online selections still depend on service delays and network speed; this change does not promise zero buffering.
-
-Timed lyrics fade between active states without changing their row size. Explicit blank LRC timestamps and the intro before the first timestamp are treated as instrumental sections; timing gaps alone are not guessed as silence. Manual lyric scrolling pauses follow for eight seconds. Resume follow restores it immediately. Reduced motion disables the highlight animation.
-
-The Downloads page uses cover-led rows with distinct queued, downloading, conversion, saved, cancelled, and failed states. Retry reuses the existing job. Show in folder selects a completed MP3 in Explorer.
-
-Windows integration uses System Media Transport Controls for media keys, playback status, title/artist, artwork, and position. Taskbar thumbnail buttons provide Previous, Play/Pause, and Next. Windows controls route through the same player and queue as the in-app controls. References: https://docs.rs/souvlaki/0.8.3/souvlaki/ and https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/integrate-with-systemmediatransportcontrols
-
-Development previews can load a JSON fixture only when --render-preview is present. They render the app's own OpenGL framebuffer; they do not capture the desktop. Preview fixture data never starts audio playback.
-Search provides immediate local matches and live account completions after a short typing pause. Use Up/Down to choose, Enter to search, Escape to close, or click a suggestion. Obsolete responses are ignored, requests are bounded, and account changes clear the in-memory suggestion cache and recent searches.
-
-Legacy native streaming implementation (retained in source): playback joins a selected song's in-progress preload rather than opening a second decoder. Selected preloads remain valid when upcoming-track warming changes. A new stream is attempted immediately; only an early transient forbidden response gets one short warm-up retry. Cold resolver and container setup can still take time.
-
-Player volume uses integer 0–100% steps with an editable percentage readout. Drag the percentage, click it to type a value, or use the slider. Updates reach the snapshot immediately, and the output worker coalesces old drag messages to the latest gain. The control adjusts NIGTUBE's player gain independently of Windows system volume.
-
-Progressive AAC/M4A playback now discovers only the opening MP4 metadata before decoding, then enables range-backed seeking. This avoids Symphonia's initial whole-file atom scan on network streams. Non-progressive MP4 sources retain the previous fully seekable fallback. Local files keep the existing decoder. The first two Home/search choices receive ready decoders, and up to four additional visible choices receive lightweight URL lookup using two bounded workers.
-
-Measured on this PC: the original decoder took roughly 11–12 seconds after connection to produce samples; the progressive decoder took about 27 ms. With an already resolved URL, connection plus decoder startup measured about 305 ms. A completely cold lookup still measured about 11 seconds including resolver and initial server wait. These are observed runs, not latency guarantees. Tests compare decoded samples and seek output against the existing decoder and check complete-stream length. Decoder behavior reference: https://github.com/pdeljanov/Symphonia/blob/v0.5.5/symphonia-format-isomp4/src/demuxer.rs
-
-Notifications now use a compact toast without a window title, positioned above the player. They dismiss after four seconds, pause dismissal while hovered, and offer a close button plus the relevant action. Stream lookup now first uses the documented visionOS client with unused initial-data extraction omitted, retaining normal format-discovery fallback when necessary. A transient forbidden response follows the reported stream availability time rather than imposing five seconds from resolution. Cold lookup plus first decoded samples measured 4.25 s and 3.69 s for two public songs on this PC; actual timing varies with the service and connection.
-
-Online playback now uses a visible YouTube IFrame player hosted by Windows WebView2 inside the Rust app. Embedded selections avoid URL resolution; rejected embeddings use the native stream resolver as a fallback. Local MP3 playback retains native effects and device selection. Online output uses the browser and Windows route. Queue, seek, volume, lyrics timing and media keys share embedded playback state. Library login remains separate from the browser player session. Some videos do not allow embedding, and autoplay may require a click inside the video. WebView2 Runtime is required.
-
-Home now uses account-specific Music client context, selected account/channel headers, and section-level continuation pages. Shelf and item order come from the service, including artist recommendations. The Home viewport has a bounded scroll area, fixed header/player regions, and preview clipping inherited from its parent. Embedded video bounds use physical display pixels and a fully visible reserved artwork rectangle; no fallback overlay is positioned over Home content.
-
-Personal Home is shown only after the Music account menu confirms an active signed-in profile. A saved cookie entry or successful public browse response alone is not treated as proof of authentication. Expired sessions show reconnect guidance and do not populate Home with public recommendations. The verified profile appears under Your account.
+No license file is currently included. Until the project adds one, all rights are reserved and reuse or redistribution is not granted by this README.
