@@ -1,5 +1,14 @@
 /target/
 /tools/
 /oauth-client.json
+/oauth-client*.json
+/credentials*.json
+/token*.json
+/.secrets/
 .env*
 !.env.example
+*.pem
+*.p12
+*.pfx
+.DS_Store
+Thumbs.db
