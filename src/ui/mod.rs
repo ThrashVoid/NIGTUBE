@@ -6,6 +6,7 @@ pub mod float_lyrics;
 pub mod full;
 pub mod home;
 pub mod keys;
+pub mod kinetic;
 pub mod library;
 pub mod lists;
 pub mod mini;

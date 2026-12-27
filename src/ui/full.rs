@@ -1,6 +1,7 @@
 //! Now Playing: artwork (and the embedded official player area), the song and Up next, with
 //! the lyrics beside them; in full screen the lyrics take the stage. The floating sidebar
 //! carries navigation and the player here too.
+use super::kinetic::Style;
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -33,10 +34,13 @@ impl Nigtube {
                         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
                     }
                     let more = icons::button(ui, Icon::More, "Lyrics settings");
-                    egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| {
+                    egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                         ui.set_min_width(280.);
                         buttons::menu_heading(ui, "Lyrics");
-                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.lyrics_thread, "Show as a text thread"); });
+                        for style in Style::ALL {
+                            if buttons::menu_choice(ui, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; self.save_preferences(); }
+                        }
+                        buttons::menu_separator(ui);
                         let into = crate::translate::name(&self.translate_to).unwrap_or_default();
                         let mut on = self.translate;
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut on, &format!("Translate into {into}")).on_hover_text("Sends the words of the songs you play to Google Translate. The language is in Settings."); });
@@ -111,8 +115,11 @@ impl Nigtube {
         });
         // Lyrics: from under the top bar to the window's foot; lines fade out at its edges.
         let words = Rect::from_min_max(Pos2::new(left.right() + gap, top.bottom() + FLOAT_GAP + 8.), Pos2::new(area.right(), bottom));
-        // Full screen always uses the large floating lines: the lyrics are the point there.
-        if self.lyrics_thread && !fullscreen {
+        // Full screen has no room for the thread's bubbles to matter: large lines take its place.
+        if self.lyrics_style.moves() {
+            let style = self.lyrics_style;
+            Self::region(ctx, "moving-lyrics", words, egui::Margin::ZERO, |ui| { self.moving_lyrics(ui, words, style); });
+        } else if self.lyrics_style == Style::Thread && !fullscreen {
             Self::region(ctx, "thread-lyrics", words, egui::Margin::ZERO, |ui| { self.thread_lyrics(ui, words, false); });
         } else {
             Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| { self.floating_lyrics(ui, words); });

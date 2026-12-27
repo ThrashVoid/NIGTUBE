@@ -219,8 +219,8 @@ struct Nigtube {
     lyric_springs: Vec<ui::float_lyrics::Spring>,
     lyric_scroll: f32,
     lyric_motion_key: String,
-    /// Lyrics shown as a text thread (default) or as the floating, Apple Music-style column.
-    lyrics_thread: bool,
+    /// How lyrics are shown: a text thread unless chosen otherwise.
+    lyrics_style: ui::kinetic::Style,
     /// The translation is shown under the lyrics, in this language.
     translate: bool,
     translate_to: String,
@@ -447,7 +447,14 @@ impl Nigtube {
             lyrics_manual_until: 0.,
             lyric_springs: Vec::new(),
             lyric_scroll: 0.,
-            lyrics_thread: preferences["lyricsThread"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-floating-lyrics"),
+            lyrics_style: {
+                use ui::kinetic::Style;
+                let asked = launch_args.iter().position(|a| a == "--preview-lyrics-style").and_then(|i| launch_args.get(i + 1));
+                if launch_args.iter().any(|a| a == "--preview-floating-lyrics") { Style::Floating }
+                // Builds before the moving styles only saved whether the thread was on.
+                else { asked.map(String::as_str).or(preferences["lyricsStyle"].as_str()).and_then(Style::from_key)
+                    .unwrap_or(if preferences["lyricsThread"].as_bool().unwrap_or(true) { Style::Thread } else { Style::Floating }) }
+            },
             translate: preferences["translate"].as_bool().unwrap_or(false),
             translate_to: preferences["translateTo"].as_str().filter(|c| translate::name(c).is_some()).unwrap_or("en").into(),
             translating: None,
@@ -1367,7 +1374,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

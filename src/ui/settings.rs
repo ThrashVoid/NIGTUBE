@@ -8,7 +8,7 @@ use eframe::egui::{self, Pos2, Rect, Vec2};
 impl Nigtube {
     pub(crate) fn settings_page(&mut self, ui: &mut egui::Ui) {
         super::page_header(ui, "Settings", Some("Look, playback and downloads"), false);
-        let before = (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_thread);
+        let before = (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_style);
 
         section(ui, "Glass style");
         if self.shader.is_none() {
@@ -37,8 +37,12 @@ impl Nigtube {
         buttons::switch(ui, &mut self.fullscreen_now_playing, "Open Now Playing in full screen");
         note(ui, "Off, Now Playing opens inside the window. Press F11 or the Full screen button at any time; Esc leaves full screen.");
         ui.add_space(space::M);
-        buttons::switch(ui, &mut self.lyrics_thread, "Show lyrics as a text thread");
-        note(ui, "Off, lyrics float in large lines that follow the song. Full screen always uses the large lines.");
+        ui.label(text("Lyrics style", Type::BodyStrong));
+        ui.add_space(space::S);
+        buttons::select(ui, 240., self.lyrics_style.name(), "Lyrics style", |ui| {
+            for style in super::kinetic::Style::ALL { if buttons::select_option(ui, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; } }
+        });
+        note(ui, "How the words of the playing song are shown. In full screen, the text thread becomes floating lines.");
 
         ui.add_space(space::M);
         let mut on = self.translate;
@@ -127,7 +131,7 @@ impl Nigtube {
         #[cfg(feature = "desktop")]
         self.updates_section(ui);
 
-        if before != (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_thread) { self.save_preferences(); }
+        if before != (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_style) { self.save_preferences(); }
     }
 
     #[cfg(feature = "desktop")]

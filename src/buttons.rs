@@ -464,6 +464,11 @@ pub fn select_option(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Re
     response
 }
 
+/// One choice inside a menu that stays open, so several can be tried in turn.
+pub fn menu_choice(ui: &mut egui::Ui, selected: bool, label: &str) -> egui::Response {
+    menu_row(ui, None, label, if selected { Accessory::Selected } else { Accessory::None }, false)
+}
+
 /// Disclosure row ("Advanced …"): a rotating chevron and label that reveals `add_body`.
 pub fn disclosure(ui: &mut egui::Ui, id: egui::Id, label: &str, add_body: impl FnOnce(&mut egui::Ui)) {
     disclosure_with_default(ui, id, label, false, add_body)

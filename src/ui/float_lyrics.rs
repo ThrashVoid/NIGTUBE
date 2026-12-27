@@ -57,11 +57,15 @@ pub(crate) fn blur(distance: usize) -> f32 {
     match distance { 0 | 1 => 0., d => ((d - 1) as f32 * 0.8).min(2.2) }
 }
 
+/// Seconds a line of `chars` characters is sung for.
+pub(crate) fn sung_for(start: f64, next: Option<f64>, chars: usize) -> f64 {
+    let paced = chars as f64 * CHAR_SECONDS + 0.6;
+    next.map_or(paced, |n| (n - start).min(paced)).max(0.3)
+}
+
 /// Share of the sung line already filled, from 0 to 1.
 pub(crate) fn sweep(position: f64, start: f64, next: Option<f64>, chars: usize) -> f32 {
-    let paced = chars as f64 * CHAR_SECONDS + 0.6;
-    let length = next.map_or(paced, |n| (n - start).min(paced)).max(0.3);
-    ((position - start) / length).clamp(0., 1.) as f32
+    ((position - start) / sung_for(start, next, chars)).clamp(0., 1.) as f32
 }
 
 impl Nigtube {
