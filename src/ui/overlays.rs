@@ -324,6 +324,8 @@ impl SkewPlay {
             ui.set_width(580.);
             #[cfg(feature = "desktop")]
             native::devices_shown();
+            // A dialog is offered 400 points of height unless told otherwise.
+            ui.set_max_height(ctx.content_rect().height() - 60.);
             dialog_title(ui, "Audio & effects", "Output device and playback effects", &mut open);
             // Scrolls when the window is too short for all of it.
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
@@ -482,6 +484,8 @@ impl SkewPlay {
         let mut open = true;
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(500.);
+            // A dialog is offered 400 points of height unless told otherwise.
+            ui.set_max_height(ctx.content_rect().height() - 60.);
             dialog_title(ui, "Connect YouTube Music", "Sign in once; SkewPlay remembers you", &mut open);
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
             let in_app = cfg!(all(windows, feature = "desktop"));
@@ -515,7 +519,7 @@ impl SkewPlay {
                 ui.add_space(space::M);
                 ui.horizontal(|ui| {
                     let can_connect = !self.busy && !self.browser_headers.trim().is_empty();
-                    let submit = ui.add_enabled_ui(can_connect, |ui| buttons::pill(ui, None, "Validate and connect", Kind::Primary, Vec2::new(0., size::HIT))).inner.clicked() || ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
+                    let submit = ui.add_enabled_ui(can_connect, |ui| buttons::pill(ui, None, "Validate and connect", if can_connect { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT))).inner.clicked() || ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter));
                     if can_connect && submit { self.music_consent = false; self.connect_music_browser(); }
                     if buttons::pill(ui, None, "Cancel", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.music_consent = false; self.browser_headers.clear(); }
                     ui.label(text("Ctrl+Enter to connect", Type::Caption));
