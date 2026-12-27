@@ -347,6 +347,8 @@ struct SkewPlay {
     lyrics_key: String,
     lyrics_offset: f64,
     /// Swear words in lyrics are shown as stars.
+    /// Moving lyrics are drawn as solid letters.
+    deep_lyrics: bool,
     censor: bool,
     /// Songs marked as explicit are left out, and not played.
     clean: bool,
@@ -595,6 +597,7 @@ impl SkewPlay {
             last_prefetch: String::new(),
             lyrics_key: String::new(),
             lyrics_offset: 0.,
+            deep_lyrics: preferences["deepLyrics"].as_bool().unwrap_or(true),
             censor: preferences["censorLyrics"].as_bool().unwrap_or(false),
             clean: preferences["hideExplicit"].as_bool().unwrap_or(false),
             tapped: None,
@@ -1579,13 +1582,15 @@ impl SkewPlay {
             let (from, word) = ui::kinetic::words(&line.text).into_iter().rev().find(|w| w.0 <= reached)?;
             // Its player shares no sound, so what plays there can't be heard.
             let heard = if self.snapshot.spotify { 0. } else { stress::heard(self.sound_delay() / 1000.) };
-            Some((i, from, heard.max(stress::written(&word, &line.text, singing.holding(from, since)))))
+            // A held note is never quite still.
+            let written = stress::written(&word, &line.text, singing.holding(from, since)) * (0.82 + 0.18 * (since * 33.).sin());
+            // It stays on the vowel that is drawn out.
+            let to = from + word.chars().count();
+            let widths = singing.widths(&line.text, since, 1.);
+            let wide = (from..to.min(widths.len())).max_by(|&a, &b| widths[a].total_cmp(&widths[b])).filter(|&n| widths[n] > 1.05);
+            Some(stress::Voice { line: i, from, to, at: wide.map_or(singing.reached(since), |n| n as f32 + 0.5), force: heard.max(written) })
         });
         self.stressed.step(now, dt);
-    }
-    /// The stressed words of a line, for `script::paint_swollen`.
-    pub(crate) fn swells(&self, index: usize, text: &str, most: f32) -> Vec<script::Swell> {
-        ui::kinetic::words(text).into_iter().filter_map(|(from, word)| { let s = self.stressed.of(index, from); (s > 0.004).then(|| (from, from + word.chars().count(), 1. + most * s)) }).collect()
     }
     /// Pauses or goes on with the song, for a click on its lyrics.
     pub(crate) fn tap(&mut self, now: f64) {
@@ -1652,7 +1657,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

@@ -260,7 +260,7 @@ impl SkewPlay {
             let reached = match &b.pace { Some(p) if animate && active == Some(b.index) => { let since = (position - lines[b.index].time) as f32; if since < p.length { moving = true; } p.reached(since) } _ => f32::MAX };
             let side = |l: &Laid| if l.rtl() { rect.right() - b.pad.x - l.size().x } else { at.x };
             let full = paints.sung.gamma_multiply(alpha);
-            script::paint_swollen(&painter, &b.galley, Pos2::new(side(&b.galley), at.y), &b.widths, max_bubble - 2. * b.pad.x, &self.swells(b.index, &lines[b.index].text, 0.10), |letter| theme::mix(resting, full, b.lit * smoothstep((reached - letter) / FEATHER + 0.5)));
+            script::paint_swollen(&painter, &b.galley, Pos2::new(side(&b.galley), at.y), &b.widths, max_bubble - 2. * b.pad.x, script::Swell { forces: &self.stressed.word(b.index, 0, lines[b.index].text.chars().count()), most: 0.24 }, |letter| theme::mix(resting, full, b.lit * smoothstep((reached - letter) / FEATHER + 0.5)));
             if let Some(under) = &b.under {
                 let tone = theme::mix(color::TEXT_3, color::TEXT_2, b.lit).gamma_multiply(alpha);
                 script::paint(&painter, under, Pos2::new(side(under), at.y + b.galley.size().y + UNDER), &[], 0., |_| tone);

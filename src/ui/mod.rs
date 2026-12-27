@@ -9,6 +9,7 @@ pub mod full;
 pub mod home;
 pub mod keys;
 pub mod kinetic;
+mod solid;
 pub mod library;
 pub mod lists;
 pub mod mini;

@@ -53,23 +53,50 @@ impl Listener {
     }
 }
 
-/// The words on the screen that are stressed or were a moment ago, by line and first letter.
+struct Letter { line: usize, at: usize, force: f32, speed: f32 }
+/// How hard each letter on the screen is being sung. The voice runs through a word and lifts the
+/// letters it passes; each hangs on a spring of its own, so it is struck, overshoots a little and
+/// falls back after the voice has moved on.
 #[derive(Default)]
-pub struct Stressed(Vec<(usize, usize, f32)>);
+pub struct Stressed(Vec<Letter>);
+/// The word being sung: its line, its letters from..to, the one the voice is on, and how hard.
+pub struct Voice { pub line: usize, pub from: usize, pub to: usize, pub at: f32, pub force: f32 }
 impl Stressed {
-    /// Moves on by `dt` seconds, with `now` the word being sung and how hard.
-    pub fn step(&mut self, now: Option<(usize, usize, f32)>, dt: f32) {
-        for w in &mut self.0 { if now.is_none_or(|n| (n.0, n.1) != (w.0, w.1)) { w.2 *= (-dt / 0.16).exp(); } }
-        if let Some((line, from, goal)) = now {
-            let i = self.0.iter().position(|w| (w.0, w.1) == (line, from)).unwrap_or_else(|| { self.0.push((line, from, 0.)); self.0.len() - 1 });
-            let own = &mut self.0[i].2;
-            // Up at once, down gently, so that it follows the voice without trembling.
-            *own += (goal - *own) * (1. - (-dt / if goal > *own { 0.045 } else { 0.22 }).exp());
+    pub fn step(&mut self, voice: Option<Voice>, dt: f32) {
+        // How many letters away the voice is still felt.
+        const REACH: f32 = 1.5;
+        let felt = |line: usize, at: usize| voice.as_ref().filter(|v| v.line == line && (v.from..v.to).contains(&at)).map_or(0., |v| v.force * (-((at as f32 + 0.5 - v.at) / REACH).powi(2)).exp());
+        if let Some(v) = &voice {
+            for at in v.from..v.to { if felt(v.line, at) > 0.02 && !self.0.iter().any(|l| (l.line, l.at) == (v.line, at)) { self.0.push(Letter { line: v.line, at, force: 0., speed: 0. }); } }
         }
-        self.0.retain(|w| w.2 > 0.004 || now.is_some_and(|n| (n.0, n.1) == (w.0, w.1)));
+        for l in &mut self.0 {
+            let goal = felt(l.line, l.at);
+            // Struck fast, let go slowly.
+            let (stiff, damp) = if goal > l.force { (1100., 0.5) } else { (130., 0.75) };
+            let mut left = dt.min(0.1);
+            while left > 0. {
+                let h = left.min(1. / 240.);
+                l.speed += (stiff * (goal - l.force) - 2. * damp * f32::sqrt(stiff) * l.speed) * h;
+                l.force += l.speed * h;
+                left -= h;
+            }
+            l.force = l.force.clamp(-0.15, 1.35);
+        }
+        self.0.retain(|l| l.force.abs() > 0.004 || l.speed.abs() > 0.05 || felt(l.line, l.at) > 0.02);
     }
-    pub fn of(&self, line: usize, from: usize) -> f32 { self.0.iter().find(|w| (w.0, w.1) == (line, from)).map_or(0., |w| w.2) }
-    pub fn any(&self) -> bool { self.0.iter().any(|w| w.2 > 0.01) }
+    fn of(&self, line: usize, at: usize) -> f32 { self.0.iter().find(|l| (l.line, l.at) == (line, at)).map_or(0., |l| l.force) }
+    /// The force on `count` letters of a line, from its letter `from` on. Empty when there is none.
+    pub fn word(&self, line: usize, from: usize, count: usize) -> Vec<f32> {
+        if !self.0.iter().any(|l| l.line == line && (from..from + count).contains(&l.at)) { return Vec::new(); }
+        (from..from + count).map(|at| self.of(line, at)).collect()
+    }
+    pub fn any(&self) -> bool { !self.0.is_empty() }
+}
+/// The force at a place between letters, so that neighbours bulge as one piece.
+pub fn at(forces: &[f32], place: f32) -> f32 {
+    let of = |i: i32| if i < 0 { 0. } else { forces.get(i as usize).copied().unwrap_or(0.) };
+    let (i, part) = ((place - 0.5).floor(), (place - 0.5).rem_euclid(1.));
+    of(i as i32) * (1. - part) + of(i as i32 + 1) * part
 }
 
 /// How much a word asks for stress by itself: held, in capitals, or shouted.
@@ -106,12 +133,20 @@ mod tests {
     #[test]
     fn stress_moves_on_with_the_words() {
         let mut s = Stressed::default();
-        for _ in 0..12 { s.step(Some((3, 0, 1.)), 1. / 60.); }
-        assert!(s.of(3, 0) > 0.9);
-        for _ in 0..12 { s.step(Some((3, 5, 0.5)), 1. / 60.); }
-        assert!(s.of(3, 5) > 0.45 && s.of(3, 0) < 0.4 && s.of(3, 0) > 0.05);
-        for _ in 0..120 { s.step(None, 1. / 60.); }
+        let sing = |s: &mut Stressed, at: f32, frames: usize| for _ in 0..frames { s.step(Some(Voice { line: 3, from: 0, to: 8, at, force: 1. }), 1. / 60.); };
+        sing(&mut s, 1.5, 12);
+        // The letter that is sung stands out, those beside it less, and far ones not.
+        assert!(s.of(3, 1) > 0.9 && (0.4..0.95).contains(&s.of(3, 2)) && s.of(3, 6) < 0.02, "{:?}", s.word(3, 0, 8));
+        assert!(s.of(4, 1) == 0. && s.word(3, 8, 3).is_empty());
+        sing(&mut s, 6.5, 9);
+        assert!(s.of(3, 6) > 0.8 && s.of(3, 1) < 0.6 && s.of(3, 1) > 0.02, "{:?}", s.word(3, 0, 8));
+        for _ in 0..180 { s.step(None, 1. / 60.); }
         assert!(!s.any());
+    }
+    #[test]
+    fn letters_bulge_as_one_piece() {
+        let forces = [0., 1., 0.5];
+        assert_eq!((at(&forces, 1.5), at(&forces, 2.), at(&forces, 3.), at(&forces, 9.), at(&[], 1.)), (1., 0.75, 0.25, 0., 0.));
     }
     #[test]
     fn written_stress() {

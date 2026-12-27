@@ -58,6 +58,9 @@ impl SkewPlay {
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut on, &format!("Translate into {into}")).on_hover_text("Sends the words of the songs you play to Google Translate. The language is in Settings."); });
                         if on != self.translate { self.set_translation(on, None); }
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
+                        let deep = self.deep_lyrics;
+                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.deep_lyrics, "3D letters"); });
+                        if deep != self.deep_lyrics { self.save_preferences(); }
                         let mut censor = self.censor;
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut censor, "Censor swear words"); });
                         if censor != self.censor { self.set_censor(censor); }

@@ -19,6 +19,8 @@ pub struct Quad {
     pub left: f32,
     pub right: f32,
 }
+#[cfg(test)]
+impl Quad { pub fn blank() -> Self { Self { rect: Rect::ZERO, uv: Rect::ZERO, texture: TextureId::default(), painted: false, left: 0., right: 1. } } }
 /// The room a letter takes in its row, with spaces, from left to right.
 #[derive(Clone, Copy)]
 pub struct Cell { pub letter: usize, pub from: f32, pub to: f32 }
@@ -108,38 +110,42 @@ impl Ink {
     /// one colour for each side.
     pub fn letter(&mut self, quad: &Quad, at: [Pos2; 4], left: Color32, right: Color32) {
         if left.a() == 0 && right.a() == 0 { return; }
+        self.corners(quad, at, [left, right, left, right]);
+    }
+    /// `letter`, with a colour for each corner.
+    pub fn corners(&mut self, quad: &Quad, at: [Pos2; 4], tints: [Color32; 4]) {
         let mesh = match self.0.iter().position(|m| m.texture_id == quad.texture) { Some(i) => &mut self.0[i], None => { self.0.push(Mesh::with_texture(quad.texture)); self.0.last_mut().unwrap() } };
         let from = mesh.vertices.len() as u32;
         mesh.indices.extend([0, 1, 2, 2, 1, 3].map(|i| from + i));
         let tone = |c: Color32| if quad.painted { Color32::from_white_alpha(c.a()) } else { c };
         let uv = [quad.uv.left_top(), quad.uv.right_top(), quad.uv.left_bottom(), quad.uv.right_bottom()];
-        for (i, (pos, uv)) in at.into_iter().zip(uv).enumerate() { mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: tone(if i % 2 == 0 { left } else { right }) }); }
+        for (i, (pos, uv)) in at.into_iter().zip(uv).enumerate() { mesh.vertices.push(egui::epaint::Vertex { pos, uv, color: tone(tints[i]) }); }
     }
     pub fn paint(self, painter: &egui::Painter) { for mesh in self.0 { painter.add(Shape::mesh(mesh)); } }
 }
 
-/// A word, as letters from..to of its text, and how much larger it is drawn than it is.
-pub type Swell = (usize, usize, f32);
+/// Letters that are sung hard: the force on each, and how much taller it makes them.
+#[derive(Clone, Copy)]
+pub struct Swell<'a> { pub forces: &'a [f32], pub most: f32 }
+/// `widths`, with room for letters that are sung hard.
+pub fn opened(widths: &Widths, forces: &[f32], most: f32) -> Vec<f32> {
+    if forces.is_empty() { return widths.to_vec(); }
+    (0..widths.len().max(forces.len())).map(|i| widths.get(i).copied().unwrap_or(1.) + forces.get(i).map_or(0., |f| f.max(0.) * most)).collect()
+}
 /// Paints a text at `at`. `tint` gives the colour at a place in the text, as the number of
 /// letters before it; `widths` stretches letters, as far as `room` allows.
-pub fn paint(painter: &egui::Painter, laid: &Laid, at: Pos2, widths: &Widths, room: f32, tint: impl Fn(f32) -> Color32) { paint_swollen(painter, laid, at, widths, room, &[], tint) }
-/// `paint`, with some words larger.
-pub fn paint_swollen(painter: &egui::Painter, laid: &Laid, at: Pos2, widths: &Widths, room: f32, swells: &[Swell], tint: impl Fn(f32) -> Color32) {
+pub fn paint(painter: &egui::Painter, laid: &Laid, at: Pos2, widths: &Widths, room: f32, tint: impl Fn(f32) -> Color32) { paint_swollen(painter, laid, at, widths, room, Swell { forces: &[], most: 0. }, tint) }
+/// `paint`, with some letters larger. They stand on their line and push their neighbours aside.
+pub fn paint_swollen(painter: &egui::Painter, laid: &Laid, at: Pos2, widths: &Widths, room: f32, swell: Swell, tint: impl Fn(f32) -> Color32) {
     let mut ink = Ink::default();
+    let widths = opened(widths, swell.forces, swell.most * 0.7);
     for row in laid.rows(painter.ctx()).iter() {
-        let to = stretched(row, widths, room - row.rect.width());
-        // Each grows around its middle, standing on its line, and not far into its neighbours.
-        let grown: Vec<(usize, usize, Vec2, Pos2)> = swells.iter().filter_map(|&(from, end, by)| {
-            let own = row.cells.iter().filter(|c| (from..end).contains(&c.letter));
-            let (l, r) = own.fold((f32::MAX, f32::MIN), |(l, r), c| (l.min(to(c.from)), r.max(to(c.to))));
-            (l < r).then(|| (from, end, Vec2::new(by.min(1. + row.rect.height() * 0.14 / (r - l)), by), at + Vec2::new((l + r) * 0.5, row.rect.top() + row.rect.height() * 0.72)))
-        }).collect();
+        let to = stretched(row, &widths, room - row.rect.width());
+        let foot = row.rect.top() + row.rect.height() * 0.74;
         for q in &row.quads {
-            let letter = q.left.min(q.right) as usize;
-            let (mut from, mut end) = (at + Vec2::new(to(q.rect.left()), q.rect.top()), at + Vec2::new(to(q.rect.right()), q.rect.bottom()));
-            if let Some((_, _, by, middle)) = grown.iter().find(|g| (g.0..g.1).contains(&letter)) { (from, end) = (*middle + (from - *middle) * *by, *middle + (end - *middle) * *by); }
-            let (l, r, t, b) = (from.x, end.x, from.y, end.y);
-            ink.letter(q, [Pos2::new(l, t), Pos2::new(r, t), Pos2::new(l, b), Pos2::new(r, b)], tint(q.left), tint(q.right));
+            let put = |x: f32, y: f32, letter: f32| at + Vec2::new(to(x), foot + (y - foot) * (1. + swell.most * crate::stress::at(swell.forces, letter)));
+            let r = q.rect;
+            ink.letter(q, [put(r.left(), r.top(), q.left), put(r.right(), r.top(), q.right), put(r.left(), r.bottom(), q.left), put(r.right(), r.bottom(), q.right)], tint(q.left), tint(q.right));
         }
     }
     ink.paint(painter);

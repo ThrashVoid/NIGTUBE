@@ -56,6 +56,11 @@ impl SkewPlay {
         note(ui, "While the PC is locked, the player on the lock screen shows the line being sung as it is sung. Songs without timed lyrics show their name.");
 
         ui.add_space(space::M);
+        let deep = self.deep_lyrics;
+        buttons::switch(ui, &mut self.deep_lyrics, "3D letters");
+        if deep != self.deep_lyrics { self.save_preferences(); }
+        note(ui, "Gives lyrics sides, light and a shadow. Words that move leave a blur behind them while Animations is on.");
+        ui.add_space(space::M);
         let mut censor = self.censor;
         buttons::switch(ui, &mut censor, "Censor swear words in lyrics");
         if censor != self.censor { self.set_censor(censor); }

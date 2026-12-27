@@ -206,7 +206,23 @@ impl SkewPlay {
                 // A word that is held opens up while the voice stays on it.
                 let widths = if animate { pace.widths(&line.text, since, smoothstep(lit)) } else { Vec::new() };
                 let full = paints.sung.gamma_multiply(edge);
-                script::paint_swollen(&painter, galley, at, &widths, inner.width() + 12., &self.swells(index, &line.text, 0.13), |letter| theme::mix(base, full, lit * smoothstep((reached - letter) / FEATHER + 0.5)));
+                let forces = self.stressed.word(index, 0, line.text.chars().count());
+                let tone = |letter: f32| theme::mix(base, full, lit * smoothstep((reached - letter) / FEATHER + 0.5));
+                let put = |by: Vec2, tint: &dyn Fn(f32) -> Color32| script::paint_swollen(&painter, galley, at + by, &widths, inner.width() + 12., script::Swell { forces: &forces, most: 0.30 }, tint);
+                // While the column glides, the line leaves a smear behind it.
+                let glide = if animate && self.snapshot.playing { self.lyric_springs[index].velocity * super::solid::SHUTTER } else { 0. };
+                let steps = (glide.abs() / 3.).ceil().min(8.);
+                if glide.abs() > 1.5 { for i in 1..=steps as usize { put(Vec2::new(0., glide * i as f32 / steps), &|l| tone(l).gamma_multiply(0.8 / steps * (1.2 - i as f32 / steps))); } }
+                if self.deep_lyrics {
+                    let layers = 6;
+                    for layer in (1..=layers).rev() {
+                        let far = layer as f32 / layers as f32;
+                        let side = theme::mix(theme::mix(paints.first, paints.second, far * 0.6), Color32::BLACK, 0.38 + far * 0.38).gamma_multiply(edge);
+                        // Only what has been sung stands out.
+                        put(Vec2::new(0.045, 0.09) * size * far * lit, &|l| side.gamma_multiply(lit * smoothstep((reached - l) / FEATHER + 0.5)));
+                    }
+                }
+                put(Vec2::ZERO, &tone);
             } else {
                 plain(galley, at, base);
             }
