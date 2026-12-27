@@ -20,13 +20,16 @@ pub(super) enum Kind {
     Solid,
     /// Smeared as it moves.
     Flat,
-    /// Just as it is: shadows and glows.
+    /// Just as it is: shadows and mist.
     Plain,
+    /// Light, behind everything it stands with. Its letters are laid out small, so that they are
+    /// soft at the edges when they are drawn large.
+    Glow,
 }
 pub(super) struct Mark { pub quad: Quad, pub at: [Pos2; 4], pub tint: Color32,
     /// How hard it is sung, at its left and at its right.
     pub force: [f32; 2] }
-pub(super) struct Word { id: usize, kind: Kind, alone: bool, depth: f32, way: Vec2, clip: Rect, tall: f32, marks: Vec<Mark> }
+pub(super) struct Word { id: usize, kind: Kind, alone: bool, depth: f32, way: Vec2, clip: Rect, tall: f32, glow: f32, marks: Vec<Mark> }
 pub(super) enum Drawn { Word(Word), Sheet(Rect, f32, Color32) }
 pub(super) type Page = RefCell<Vec<Drawn>>;
 
@@ -50,13 +53,22 @@ impl<'a> Brush<'a> {
     pub fn with_clip_rect(&self, clip: Rect) -> Self { Self { painter: self.painter.with_clip_rect(clip), ..self.clone() } }
     pub fn ctx(&self) -> &egui::Context { self.painter.ctx() }
     pub fn sheet(&self, rect: Rect, radius: f32, tint: Color32) { self.page.borrow_mut().push(Drawn::Sheet(rect, radius, tint)); }
-    pub fn word(&self, id: usize, tall: f32, marks: Vec<Mark>) {
+    /// `glow` is how much light it gives off, from 0 to 1.
+    pub fn word(&self, id: usize, tall: f32, glow: f32, marks: Vec<Mark>) {
         if marks.iter().all(|m| m.tint.a() == 0) { return; }
-        self.page.borrow_mut().push(Drawn::Word(Word { id, kind: self.kind, alone: self.alone, depth: self.depth, way: self.way, clip: self.painter.clip_rect(), tall, marks }));
+        self.page.borrow_mut().push(Drawn::Word(Word { id, kind: self.kind, alone: self.alone, depth: self.depth, way: self.way, clip: self.painter.clip_rect(), tall, glow, marks }));
     }
 }
 
 fn smooth(t: f32) -> f32 { let t = t.clamp(0., 1.); t * t * (3. - 2. * t) }
+/// Light of a colour: added to what is behind it, which it doesn't cover.
+pub(super) fn light(c: Color32, k: f32) -> Color32 { let f = |v: u8| (v as f32 * k).round().clamp(0., 255.) as u8; Color32::from_rgba_premultiplied(f(c.r()), f(c.g()), f(c.b()), 0) }
+/// Where copies of a letter go to light up what is around it, up to `radius` away, and the share
+/// of the light each has. They are closer together towards the middle, so it fades outwards.
+pub(super) fn halo(radius: f32) -> impl Iterator<Item = (Vec2, f32)> {
+    const TAPS: usize = 30;
+    (0..TAPS).map(move |tap| (Vec2::angled(tap as f32 * 2.399_963) * ((tap as f32 + 0.5) / TAPS as f32).powf(0.85) * radius, 1.25 / TAPS as f32))
+}
 /// The furthest any corner of a word has moved.
 fn moved(now: &Word, then: &Word) -> f32 {
     now.marks.iter().zip(&then.marks).flat_map(|(a, b)| a.at.iter().zip(b.at)).map(|(a, b)| (*a - b).length_sq()).fold(0., f32::max).sqrt()
@@ -78,26 +90,26 @@ impl Press<'_> {
 }
 
 /// Puts what was drawn `now` on the screen, smeared from where it was `then`.
-pub(super) fn paint(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, now: Vec<Drawn>, then: &[Drawn]) {
+pub(super) fn paint(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, glow: bool, now: Vec<Drawn>, then: &[Drawn]) {
     let mut group = Vec::new();
     for drawn in now {
         match drawn {
-            Drawn::Sheet(rect, radius, tint) => { words(painter, stage, paints, deep, &std::mem::take(&mut group), then); painter.rect_filled(rect, radius, tint); }
+            Drawn::Sheet(rect, radius, tint) => { words(painter, stage, paints, deep, glow, &std::mem::take(&mut group), then); painter.rect_filled(rect, radius, tint); }
             Drawn::Word(word) => {
                 // Shadows and words that lie on others keep their order.
-                if word.alone || group.last().is_some_and(|w: &Word| w.alone) { words(painter, stage, paints, deep, &std::mem::take(&mut group), then); }
+                if word.alone || group.last().is_some_and(|w: &Word| w.alone) { words(painter, stage, paints, deep, glow, &std::mem::take(&mut group), then); }
                 group.push(word);
             }
         }
     }
-    words(painter, stage, paints, deep, &group, then);
+    words(painter, stage, paints, deep, glow, &group, then);
 }
 
-fn words(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, group: &[Word], then: &[Drawn]) {
+fn words(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, glow: bool, group: &[Word], then: &[Drawn]) {
     if group.is_empty() { return; }
     let mut press = Press { painter, clip: group[0].clip, ink: Default::default() };
     let reach = stage.size().length() * 0.6;
-    let pasts: Vec<Option<(&Word, f32)>> = group.iter().map(|w| if w.kind == Kind::Plain { None } else { before(w, then, reach).filter(|(_, by)| *by > 1.5) }).collect();
+    let pasts: Vec<Option<(&Word, f32)>> = group.iter().map(|w| if matches!(w.kind, Kind::Plain | Kind::Glow) { None } else { before(w, then, reach).filter(|(_, by)| *by > 1.5) }).collect();
     let fast = |i: usize| pasts[i].map_or(0., |(_, by)| smooth(by / (group[i].tall * 0.7).max(1.)));
 
     for (word, past) in group.iter().zip(&pasts) {
@@ -120,12 +132,12 @@ fn words(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, group
     let hard = |m: &Mark, corner: usize| m.force[corner % 2].clamp(0., 1.2);
     let struck = |w: &Word| w.kind == Kind::Solid && w.marks.iter().any(|m| m.force[0].max(m.force[1]) > 0.03);
 
-    // What is sung hard gives off light in the song's colour.
-    for word in group.iter().filter(|w| struck(w)) {
-        const TAPS: usize = 14;
-        for tap in 0..TAPS {
-            let out = Vec2::angled(tap as f32 * 2.399_963) * ((tap as f32 + 0.5) / TAPS as f32).sqrt() * word.tall * 0.17;
-            press.word(word, |m, c| m.at[c] + out * hard(m, c), |m, c| paints.first.gamma_multiply(m.tint.a() as f32 / 255. * 0.10 * hard(m, c)));
+    // What is being sung gives off light in the song's colour, more where the voice leans on it.
+    if glow {
+        for word in group.iter().filter(|w| w.kind == Kind::Glow) {
+            for (out, share) in halo(word.tall * 0.42) {
+                press.word(word, |m, c| m.at[c] + out * (0.8 + 0.4 * hard(m, c)), |m, c| light(paints.first, share * m.tint.a() as f32 / 255. * (word.glow * 0.75 + hard(m, c) * 0.55)));
+            }
         }
     }
 
@@ -153,6 +165,7 @@ fn words(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, group
     }
 
     for (i, word) in group.iter().enumerate() {
+        if word.kind == Kind::Glow { continue; }
         let here = 1. - 0.35 * fast(i);
         let low = word.marks.iter().flat_map(|m| m.at).fold((f32::MAX, f32::MIN), |(t, b), p| (t.min(p.y), b.max(p.y)));
         let rim = (word.tall * 0.011).clamp(0.6, 2.2);
@@ -177,7 +190,12 @@ fn words(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, group
 mod tests {
     use super::*;
     fn word(id: usize, x: f32) -> Drawn {
-        Drawn::Word(Word { id, kind: Kind::Solid, alone: false, depth: DEPTH, way: Vec2::ZERO, clip: Rect::EVERYTHING, tall: 10., marks: vec![Mark { quad: Quad::blank(), at: [Pos2::new(x, 0.); 4], tint: Color32::WHITE, force: [0.; 2] }] })
+        Drawn::Word(Word { id, kind: Kind::Solid, alone: false, depth: DEPTH, way: Vec2::ZERO, clip: Rect::EVERYTHING, tall: 10., glow: 0., marks: vec![Mark { quad: Quad::blank(), at: [Pos2::new(x, 0.); 4], tint: Color32::WHITE, force: [0.; 2] }] })
+    }
+    #[test]
+    fn light_fades_outwards_and_covers_nothing() {
+        assert!(halo(10.).all(|(at, _)| at.length() <= 10.) && halo(10.).filter(|(at, _)| at.length() < 5.).count() * 3 > 30);
+        assert_eq!((light(Color32::WHITE, 0.5).a(), light(Color32::WHITE, 0.)), (0, Color32::TRANSPARENT));
     }
     #[test]
     fn a_word_is_smeared_from_the_nearest_place_it_was_in() {

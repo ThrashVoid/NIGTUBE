@@ -213,6 +213,15 @@ impl SkewPlay {
                 let glide = if animate && self.snapshot.playing { self.lyric_springs[index].velocity * super::solid::SHUTTER } else { 0. };
                 let steps = (glide.abs() / 3.).ceil().min(8.);
                 if glide.abs() > 1.5 { for i in 1..=steps as usize { put(Vec2::new(0., glide * i as f32 / steps), &|l| tone(l).gamma_multiply(0.8 / steps * (1.2 - i as f32 / steps))); } }
+                // Light around the letters the voice is at.
+                if self.glow_lyrics && animate && sung && since < pace.length + 0.8 {
+                    let fade = lit * edge * (1. - smoothstep((since - pace.length) / 0.8));
+                    let at = reached.min(line.text.chars().count() as f32);
+                    for (out, share) in super::solid::halo(size * 0.40) {
+                        put(out, &|l| { let near = if l > at { (at + 1.5 - l) / 1.5 } else { (l - at + 9.) / 9. }; super::solid::light(paints.first, share * 0.8 * fade * smoothstep(near)) });
+                    }
+                    moving = true;
+                }
                 if self.deep_lyrics {
                     let layers = 6;
                     for layer in (1..=layers).rev() {

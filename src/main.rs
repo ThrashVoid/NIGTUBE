@@ -349,6 +349,8 @@ struct SkewPlay {
     /// Swear words in lyrics are shown as stars.
     /// Moving lyrics are drawn as solid letters.
     deep_lyrics: bool,
+    /// Words that are sung give off light.
+    glow_lyrics: bool,
     censor: bool,
     /// Songs marked as explicit are left out, and not played.
     clean: bool,
@@ -598,6 +600,7 @@ impl SkewPlay {
             lyrics_key: String::new(),
             lyrics_offset: 0.,
             deep_lyrics: preferences["deepLyrics"].as_bool().unwrap_or(true),
+            glow_lyrics: preferences["glowLyrics"].as_bool().unwrap_or(true),
             censor: preferences["censorLyrics"].as_bool().unwrap_or(false),
             clean: preferences["hideExplicit"].as_bool().unwrap_or(false),
             tapped: None,
@@ -1657,7 +1660,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

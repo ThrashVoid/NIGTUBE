@@ -61,6 +61,11 @@ impl SkewPlay {
         if deep != self.deep_lyrics { self.save_preferences(); }
         note(ui, "Gives lyrics sides, light and a shadow. Words that move leave a blur behind them while Animations is on.");
         ui.add_space(space::M);
+        let glow = self.glow_lyrics;
+        buttons::switch(ui, &mut self.glow_lyrics, "Glow");
+        if glow != self.glow_lyrics { self.save_preferences(); }
+        note(ui, "Words light up in the song's colour as they are sung, and stressed ones more.");
+        ui.add_space(space::M);
         let mut censor = self.censor;
         buttons::switch(ui, &mut censor, "Censor swear words in lyrics");
         if censor != self.censor { self.set_censor(censor); }

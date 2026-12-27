@@ -109,7 +109,7 @@ impl Ink {
     /// Adds a letter with its corners at `at` (left top, right top, left bottom, right bottom) and
     /// one colour for each side.
     pub fn letter(&mut self, quad: &Quad, at: [Pos2; 4], left: Color32, right: Color32) {
-        if left.a() == 0 && right.a() == 0 { return; }
+        if left == Color32::TRANSPARENT && right == Color32::TRANSPARENT { return; }
         self.corners(quad, at, [left, right, left, right]);
     }
     /// `letter`, with a colour for each corner.

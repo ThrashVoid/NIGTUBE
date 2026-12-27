@@ -55,6 +55,8 @@ impl Face {
 
 /// The size words are laid out at to be drawn out of focus.
 const MIST: f32 = 13.;
+/// The size the light of words is laid out at.
+const LIGHT: f32 = 22.;
 /// Seconds the last line takes to leave.
 const LEAVE: f64 = 0.32;
 
@@ -132,6 +134,9 @@ struct Ink {
     letters: usize,
     /// How hard each letter is sung.
     forces: Vec<f32>,
+    /// How much light it gives off, and the letters of that.
+    glow: f32,
+    light: Option<Box<Ink>>,
     /// How far its letters reach below the line they stand on, as a share of its height.
     below: f32,
     rows: OnceCell<Vec<Row>>,
@@ -164,7 +169,8 @@ impl Turn {
 
 /// Draws `ink` so that its cell fills `rect`. `letter` may move, grow and tint each letter: it is
 /// given the letter's number and where its middle would be. Letters that join are moved as one.
-fn letters(painter: &Brush, ink: &Ink, rect: Rect, turn: Turn, letter: impl Fn(usize, Pos2) -> (Vec2, f32, Color32)) {
+fn letters(painter: &Brush, ink: &Ink, rect: Rect, turn: Turn, letter: &dyn Fn(usize, Pos2) -> (Vec2, f32, Color32)) {
+    if let Some(light) = ink.light.as_ref().filter(|l| painter.kind == Kind::Solid && l.glow > 0.01) { letters(&painter.of(Kind::Glow), light, rect, turn, letter); }
     let k = rect.size() / ink.cell.size().max(Vec2::splat(1.));
     // Letters that are sung hard rise from the line they stand on and push the others aside,
     // and the word stays where it is.
@@ -187,9 +193,9 @@ fn letters(painter: &Brush, ink: &Ink, rect: Rect, turn: Turn, letter: impl Fn(u
             out.push(Mark { quad: q.clone(), at: [put(from.x, from.y, 0), put(end.x, from.y, 1), put(from.x, end.y, 0), put(end.x, end.y, 1)], tint, force });
         }
     }
-    painter.word(ink.id, rect.height() * turn.grow, out);
+    painter.word(ink.id, rect.height() * turn.grow, ink.glow, out);
 }
-fn fill(painter: &Brush, ink: &Ink, rect: Rect, turn: Turn, tint: Color32) { if tint.a() > 0 { letters(painter, ink, rect, turn, |_, _| (Vec2::ZERO, 1., tint)); } }
+fn fill(painter: &Brush, ink: &Ink, rect: Rect, turn: Turn, tint: Color32) { if tint.a() > 0 { letters(painter, ink, rect, turn, &|_, _| (Vec2::ZERO, 1., tint)); } }
 /// `fill` out of focus. `mist` is the same word laid out very small: stretched to its place its
 /// edges are soft already, and faint copies spread over a disc make them softer.
 fn soft(painter: &Brush, mist: &Ink, rect: Rect, turn: Turn, radius: f32, tint: Color32) {
@@ -320,7 +326,7 @@ impl Line<'_> {
     /// Draws a word of a row that runs from side to side: it fades out towards the edges.
     fn pass(&self, clip: &Brush, word: usize, rect: Rect, turn: Turn, tint: Color32) {
         let (left, right, reach) = (self.stage.left(), self.stage.right(), self.stage.width() * 0.09);
-        letters(clip, &self.inks[word], rect, turn, |_, at| (Vec2::ZERO, 1., tint.gamma_multiply(smooth((at.x - left).min(right - at.x) / reach))));
+        letters(clip, &self.inks[word], rect, turn, &|_, at| (Vec2::ZERO, 1., tint.gamma_multiply(smooth((at.x - left).min(right - at.x) / reach))));
     }
 
     /// Each new word takes the stage; the ones before it shrink into a pile above.
@@ -519,7 +525,7 @@ impl Line<'_> {
             let share = if self.still { 1. } else { ((self.pace.reached(self.since) - self.from[i] as f32) / count).clamp(0., 1.) };
             let first = self.paints.first;
             let lit = self.lit(i);
-            letters(&self.painter, &self.inks[i], *rect, self.out, |n, at| {
+            letters(&self.painter, &self.inks[i], *rect, self.out, &|n, at| {
                 let phase = at.x / self.stage.width() * 7. - self.song * 3.6 + *row as f32;
                 // The crest passes through the word, letter by letter.
                 let crest = if self.still || i != now { 0. } else { (1. - ((n as f32 + 0.5) / count - share).abs() * 2.2).max(0.) * smooth(age / 0.1) * (1. - smooth((self.since - self.length) / 0.4)) };
@@ -672,6 +678,12 @@ impl Line<'_> {
     }
 }
 
+/// The light of a word sung from `begin` to `end`: it flares up, and dies away slowly.
+fn glow(since: f32, begin: f32, end: f32) -> f32 {
+    if since < begin { return 0.; }
+    smooth((since - begin) / 0.09) * (1. + 0.5 * (-(since - begin) * 6.).exp()) * (1. - smooth((since - end) / 0.8))
+}
+
 /// Draws a line as it is now, and on `past` as it was `shutter` seconds ago. `at` sets what
 /// else depends on the time.
 fn show<'a>(mut line: Line<'a>, style: Style, past: &'a Page, shutter: f32, at: &dyn Fn(&mut Line<'a>)) {
@@ -701,7 +713,7 @@ fn ink(painter: &egui::Painter, s: &str, font: &egui::FontId, widths: &[f32], wi
     let (top, foot) = laid.stands(font.size).unwrap_or_else(|| { let tall = bounds(&lay("H")); if tall.is_positive() { (tall.top(), tall.bottom()) } else { (own.top(), own.bottom()) } });
     let (mut left, mut right) = (own.left(), own.right());
     if let Some(row) = laid.rows(painter.ctx()).first().filter(|_| !widest.is_empty()) { let to = script::stretched(row, widest, f32::INFINITY); (left, right) = (to(left), to(right)); }
-    Ink { id: 0, cell: Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, foot)), laid, widths: widths.to_vec(), letters: s.chars().count(), forces: Vec::new(), below: ((own.bottom() - foot) / (foot - top).max(1.)).max(0.), rows: OnceCell::new() }
+    Ink { id: 0, cell: Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, foot)), laid, widths: widths.to_vec(), letters: s.chars().count(), forces: Vec::new(), glow: 0., light: None, below: ((own.bottom() - foot) / (foot - top).max(1.)).max(0.), rows: OnceCell::new() }
 }
 /// The part of a line's letter widths that belongs to one of its words.
 fn own<'a>(widths: &'a [f32], from: usize, word: &str) -> &'a [f32] { widths.get(from..(from + word.chars().count()).min(widths.len())).unwrap_or(&[]) }
@@ -730,12 +742,14 @@ impl SkewPlay {
             if let Some(line) = lines.get(i) { for (_, word) in words(&line.text) {
                 let word = face.set(&word);
                 ink(&painter, &word, &font_for(&word, face), &[], &[]);
+                if self.glow_lyrics { ink(&painter, &word, &egui::FontId::new(LIGHT, face.family()), &[], &[]); }
                 if style.on(i) == Style::Haze { ink(&painter, &word, &egui::FontId::new(MIST, face.family()), &[], &[]); }
             } }
         }
         let paints = self.lyric_paints();
         self.feel(&lines, active, song, ui.input(|i| i.stable_dt).clamp(0., 0.05));
         let (page, past) = (Page::default(), Page::default());
+        let shine = self.glow_lyrics;
         // Paused, or with Animations off, everything stands sharp.
         let shutter = if animate && self.snapshot.playing { solid::SHUTTER * self.snapshot.speed() } else { 0. };
         let make = |i: usize, stage: Rect| {
@@ -750,7 +764,13 @@ impl SkewPlay {
                 let font = size.map_or_else(|| font_for(&text, face), |size| egui::FontId::new(size, face.family()));
                 Ink { id: i * 1000 + n, forces: self.stressed.word(i, *from, word.chars().count()), ..ink(&painter, &text, &font, own(&now, *from, word), own(&most, *from, word)) }
             }).collect() };
-            let inks = set(None);
+            let mut inks = set(None);
+            if animate && shine {
+                for (n, (ink, mut light)) in inks.iter_mut().zip(set(Some(LIGHT))).enumerate() {
+                    light.glow = glow(since, pace.begin(words[n].0), words.get(n + 1).map_or(pace.length, |w| pace.begin(w.0)));
+                    ink.light = Some(Box::new(light));
+                }
+            }
             Line {
                 painter: Brush::new(&painter, &page), stage, face, paints, index: i, begins: words.iter().map(|w| pace.begin(w.0)).collect(),
                 rtl: Laid::new(&painter, &line.text, &egui::FontId::new(MIST, face.family()), f32::INFINITY).rtl(),
@@ -760,7 +780,7 @@ impl SkewPlay {
             }
         };
         let deep = self.deep_lyrics;
-        let finish = || solid::paint(&painter, stage, paints, deep, page.take(), &past.take());
+        let finish = || solid::paint(&painter, stage, paints, deep, shine, page.take(), &past.take());
         if style == Style::Drum {
             self.drum(&Brush::new(&painter, &page), stage, &lines, active, song, paints);
             if shutter > 0. { self.drum(&Brush::new(&painter, &past), stage, &lines, active, song - shutter as f64, paints); }
@@ -814,6 +834,15 @@ impl SkewPlay {
             let pace = Singing::of(line, lines.get(i + 1).map(|n| n.time));
             let (now, most) = if self.live { (pace.widths(&line.text, (song - line.time) as f32, 1.), pace.widest(&line.text)) } else { Default::default() };
             let mut inks: Vec<(Ink, f32)> = parts.iter().enumerate().map(|(n, (from, w))| { let text = self.lyrics_face.set(w); (Ink { id: i * 1000 + n, forces: self.stressed.word(i, *from, w.chars().count()), ..ink(painter, &text, &font_for(&text, self.lyrics_face), own(&now, *from, w), own(&most, *from, w)) }, pace.begin(*from)) }).collect();
+            if self.live && self.glow_lyrics && Some(i) == active { for n in 0..inks.len() {
+                let end = inks.get(n + 1).map_or(pace.length, |w| w.1);
+                let (from, w) = &parts[n];
+                let text = self.lyrics_face.set(w);
+                let mut light = ink(painter, &text, &egui::FontId::new(LIGHT, self.lyrics_face.family()), own(&now, *from, w), own(&most, *from, w));
+                light.forces = inks[n].0.forces.clone();
+                light.glow = glow((song - line.time) as f32, inks[n].1, end);
+                inks[n].0.light = Some(Box::new(light));
+            } }
             if inks[0].0.laid.rtl() { inks.reverse(); }
             let run: f32 = inks.iter().map(|w| w.0.shape() + 0.34).sum::<f32>() - 0.34;
             // Lines at the front are nearer, so larger, and those at the back lie flat.
@@ -893,6 +922,11 @@ mod tests {
             let turn = Turn { pivot: Pos2::new(200., 100.), grow: 1.1, angle: 0.03, shift: Vec2::new(x, y) }.kept_in(what, room);
             for corner in [what.left_top(), what.right_top(), what.left_bottom(), what.right_bottom()] { assert!(room.expand(0.1).contains(turn.apply(corner)), "{x} {y}"); }
         }
+    }
+    #[test]
+    fn words_glow_while_they_are_sung() {
+        assert_eq!((glow(0.9, 1., 2.), glow(4., 1., 2.)), (0., 0.));
+        assert!(glow(1.12, 1., 2.) > glow(1.8, 1., 2.) && glow(1.8, 1., 2.) > 0.95 && glow(2.4, 1., 2.) < 0.6);
     }
     #[test]
     fn springs_settle_and_turns_keep_their_middle() {

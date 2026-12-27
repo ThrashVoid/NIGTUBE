@@ -61,6 +61,9 @@ impl SkewPlay {
                         let deep = self.deep_lyrics;
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.deep_lyrics, "3D letters"); });
                         if deep != self.deep_lyrics { self.save_preferences(); }
+                        let glow = self.glow_lyrics;
+                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.glow_lyrics, "Glow"); });
+                        if glow != self.glow_lyrics { self.save_preferences(); }
                         let mut censor = self.censor;
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut censor, "Censor swear words"); });
                         if censor != self.censor { self.set_censor(censor); }
