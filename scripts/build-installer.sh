@@ -4,6 +4,7 @@
 #   NIGTUBE.exe (target/x86_64-pc-windows-gnu/release), WebView2Loader.dll,
 #   the yt-dlp tools folder, and Microsoft's WebView2 Runtime bootstrapper
 #   (installed only on PCs that don't have WebView2 yet).
+# With WEBVIEW2_SETUP set to a copy of that bootstrapper, it isn't downloaded.
 # Needs makensis (apt install nsis). Build the exe first:
 #   NIGTUBE_BUILD=2026.12.21 cargo build --release --target x86_64-pc-windows-gnu
 # NIGTUBE_BUILD is the build number the in-app updater compares with latest.json
@@ -21,9 +22,11 @@ trap 'rm -rf "$STAGE"' EXIT
 cp "$REL/nigtube.exe" "$STAGE/NIGTUBE.exe"
 LOADER="$(find "${CARGO_HOME:-$HOME/.cargo}/registry/src" -path '*webview2-com-sys-*/x64/WebView2Loader.dll' | sort | tail -1)"
 cp "$LOADER" "$STAGE/WebView2Loader.dll"
-cp "$(ls -t "$REL"/build/nigtube-*/out/nigtube.ico | head -1)" "$STAGE/nigtube.ico"
+# Cargo has kept build output under build/<name>-<hash>/ and build/<name>/<hash>/.
+cp "$(find "$REL/build/" -path '*nigtube*/out/nigtube.ico' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" "$STAGE/nigtube.ico"
 cp -r "$TOOLS" "$STAGE/tools"
-curl -fsSL -o "$STAGE/MicrosoftEdgeWebview2Setup.exe" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
+if [ -n "${WEBVIEW2_SETUP:-}" ]; then cp "$WEBVIEW2_SETUP" "$STAGE/MicrosoftEdgeWebview2Setup.exe"
+else curl -fsSL -o "$STAGE/MicrosoftEdgeWebview2Setup.exe" "https://go.microsoft.com/fwlink/p/?LinkId=2124703"; fi
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
 mkdir -p "$(dirname "$OUT")"
 makensis -V2 -DSTAGE="$STAGE" -DVERSION="$VERSION" -DOUTFILE="$OUT" "$ROOT/installer/nigtube.nsi"
