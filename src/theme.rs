@@ -290,6 +290,7 @@ pub fn accent(ctx: &egui::Context) -> Color32 {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.families.insert(strong(), fonts.families[&FontFamily::Proportional].clone());
+    for face in ["heavy", "poster", "serif"] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
     #[cfg(feature = "desktop")]
     {
         let first = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
@@ -310,6 +311,11 @@ pub fn install_fonts(ctx: &egui::Context) {
         if let Some(bytes) = semibold {
             fonts.font_data.insert("UI Semibold".into(), egui::FontData::from_owned(bytes).into());
             fallback.insert(0, "UI Semibold".into());
+        }
+        // The faces of the moving lyrics (assets/fonts), with the usual ones for other scripts.
+        for (face, bytes) in [("heavy", &include_bytes!("../assets/fonts/ArchivoBlack-Regular.ttf")[..]), ("poster", include_bytes!("../assets/fonts/Anton-Regular.ttf")), ("serif", include_bytes!("../assets/fonts/InstrumentSerif-Italic.ttf"))] {
+            fonts.font_data.insert(face.into(), egui::FontData::from_static(bytes).into());
+            fonts.families.insert(FontFamily::Name(face.into()), std::iter::once(face.to_owned()).chain(fallback.iter().cloned()).collect());
         }
         fonts.families.insert(strong(), fallback);
     }

@@ -62,7 +62,9 @@ pub(crate) const LEAD: f64 = 0.12;
 /// Seconds a line of `chars` characters is sung for.
 pub(crate) fn sung_for(start: f64, next: Option<f64>, chars: usize) -> f64 {
     let paced = chars as f64 * CHAR_SECONDS + 0.6;
-    next.map_or(paced, |n| (n - start).min(paced)).max(0.3)
+    // A long time to the next line can mean slow singing or a pause: some of it is given to the
+    // words, unless it is so long that it must be a pause.
+    next.map_or(paced, |n| { let gap = n - start; if gap < paced { gap * 0.96 } else if gap > paced * 2.5 { paced * 1.2 } else { (gap * 0.72).max(paced) } }).max(0.3)
 }
 
 /// Share of the sung line already filled, from 0 to 1.

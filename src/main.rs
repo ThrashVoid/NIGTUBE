@@ -221,6 +221,8 @@ struct Nigtube {
     lyric_motion_key: String,
     /// How lyrics are shown: a text thread unless chosen otherwise.
     lyrics_style: ui::kinetic::Style,
+    /// The type the moving styles are set in.
+    lyrics_face: ui::kinetic::Face,
     /// The translation is shown under the lyrics, in this language.
     translate: bool,
     translate_to: String,
@@ -450,6 +452,8 @@ impl Nigtube {
             lyrics_manual_until: 0.,
             lyric_springs: Vec::new(),
             lyric_scroll: 0.,
+            lyrics_face: launch_args.iter().position(|a| a == "--preview-lyrics-face").and_then(|i| launch_args.get(i + 1)).map(String::as_str)
+                .or(preferences["lyricsFace"].as_str()).and_then(ui::kinetic::Face::from_key).unwrap_or(ui::kinetic::Face::Heavy),
             lyrics_style: {
                 use ui::kinetic::Style;
                 let asked = launch_args.iter().position(|a| a == "--preview-lyrics-style").and_then(|i| launch_args.get(i + 1));
@@ -1355,6 +1359,18 @@ impl Nigtube {
     pub(crate) fn position(&self) -> f64 {
         if self.preview_fixture.is_some() { self.snapshot.position } else { self.snapshot.now() }
     }
+    /// The cover's other colour, as bright as the accent, and never the same.
+    pub(crate) fn second_accent(&self) -> egui::Color32 {
+        let first = theme::accent_from(self.accent);
+        let second = theme::accent_from(self.secondary);
+        let far = |a: egui::Color32, b: egui::Color32| (a.r().abs_diff(b.r()) as u32 + a.g().abs_diff(b.g()) as u32 + a.b().abs_diff(b.b()) as u32) > 110;
+        if far(first, second) { return second; }
+        // A cover of one colour gets its neighbour on the colour wheel.
+        let mut next = egui::ecolor::Hsva::from(first);
+        next.h = (next.h - 0.09).rem_euclid(1.);
+        next.s = next.s.clamp(0.5, 0.75);
+        next.into()
+    }
     /// The place in the song that is heard now, by the lyrics' clock.
     pub(crate) fn lyrics_time(&self) -> f64 { self.position() + self.lyrics_offset - self.sound_delay() as f64 / 1000. * self.snapshot.audio.shape.speed as f64 }
     /// Goes to where the words timed at `time` are sung.
@@ -1390,7 +1406,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

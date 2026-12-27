@@ -1,7 +1,7 @@
 //! Now Playing: artwork (and the embedded official player area), the song and Up next, with
 //! the lyrics beside them; in full screen the lyrics take the stage. The floating sidebar
 //! carries navigation and the player here too.
-use super::kinetic::Style;
+use super::kinetic::{Face, Style};
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -35,10 +35,22 @@ impl Nigtube {
                     }
                     let more = icons::button(ui, Icon::More, "Lyrics settings");
                     egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                        ui.set_min_width(280.);
-                        buttons::menu_heading(ui, "Lyrics");
-                        for style in Style::ALL {
-                            if buttons::menu_choice(ui, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; self.save_preferences(); }
+                        ui.set_width(380.);
+                        buttons::menu_heading(ui, "Lyrics style");
+                        let styles: Vec<Style> = Style::all().collect();
+                        ui.columns(2, |sides| for (side, styles) in sides.iter_mut().zip(styles.chunks(styles.len().div_ceil(2))) {
+                            for &style in styles {
+                                if buttons::menu_choice(side, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; self.save_preferences(); }
+                            }
+                        });
+                        if self.lyrics_style.moves() {
+                            buttons::menu_heading(ui, "Type");
+                            let faces: Vec<Face> = Face::all().collect();
+                            ui.columns(2, |sides| for (side, faces) in sides.iter_mut().zip(faces.chunks(2)) {
+                                for &face in faces {
+                                    if buttons::menu_choice(side, self.lyrics_face == face, face.name()).clicked() { self.lyrics_face = face; self.save_preferences(); }
+                                }
+                            });
                         }
                         buttons::menu_separator(ui);
                         let into = crate::translate::name(&self.translate_to).unwrap_or_default();
@@ -85,6 +97,13 @@ impl Nigtube {
     pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32) {
         let top = layout.top;
         let fullscreen = Self::os_fullscreen(ctx);
+        // The moving styles take the whole view, except beside the online player, whose video has
+        // to stay in sight.
+        #[cfg(all(windows, feature = "desktop"))]
+        let online = crate::embedded::active();
+        #[cfg(not(all(windows, feature = "desktop")))]
+        let online = false;
+        if self.lyrics_style.moves() && !online && self.snapshot.current.is_some() { return self.lyrics_stage(ctx, screen, layout, open, fullscreen); }
         // The Up next card is laid out below, so its glass pane uses last frame's rect.
         let card = if fullscreen { self.full_card = None; (Rect::NOTHING, 0.) } else { self.full_card.take().map(|r| (r, radius::XL)).unwrap_or((Rect::NOTHING, 0.)) };
         self.background(ctx, screen, &[(layout.sidebar, radius::XXL), (top, radius::XXL), card]);
@@ -129,6 +148,50 @@ impl Nigtube {
         } else {
             Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| { self.floating_lyrics(ui, words); });
         }
+    }
+
+    /// Now Playing with the moving lyrics: they have the view to themselves, over the song's name.
+    /// In full screen everything else goes away a moment after the pointer last moved.
+    fn lyrics_stage(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32, fullscreen: bool) {
+        self.full_card = None;
+        let resting = fullscreen && self.live && self.snapshot.playing && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !egui::Popup::is_any_open(ctx);
+        let away = ctx.animate_bool_with_time(egui::Id::new("lyrics-stage-rest"), resting, if self.live { 0.35 } else { 0. });
+        let (sidebar, top) = (layout.sidebar, layout.top);
+        let gone = away > 0.5;
+        if gone {
+            self.background(ctx, screen, &[(Rect::NOTHING, 0.), (Rect::NOTHING, 0.), (Rect::NOTHING, 0.)]);
+            if resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
+        } else {
+            self.background(ctx, screen, &[(sidebar, radius::XXL), (top, radius::XXL), (Rect::NOTHING, 0.)]);
+            self.sidebar(ctx, sidebar, open, false);
+            self.full_toolbar(ctx, top);
+        }
+        let around = Rect::from_min_max(Pos2::new(top.left(), top.bottom() + FLOAT_GAP), Pos2::new(top.right(), screen.bottom() - FLOAT_GAP));
+        let whole = screen.shrink2(Vec2::new(screen.width() * 0.03, screen.height() * 0.03));
+        let t = away * away * (3. - 2. * away);
+        let area = Rect::from_min_max(around.min + (whole.min - around.min) * t, around.max + (whole.max - around.max) * t);
+        const FOOT: f32 = 60.;
+        let words = Rect::from_min_max(area.min, Pos2::new(area.right(), area.bottom() - FOOT - space::S));
+        let foot = Rect::from_min_max(Pos2::new(area.left() + space::XL, area.bottom() - FOOT), Pos2::new(area.right() - space::XL, area.bottom()));
+        let style = self.lyrics_style;
+        Self::region(ctx, "moving-lyrics", words, egui::Margin::ZERO, |ui| { self.moving_lyrics(ui, words, style); });
+        let Some(track) = self.snapshot.current.clone() else { return };
+        Self::region(ctx, "lyrics-stage-song", foot, egui::Margin::ZERO, |ui| {
+            let cover = Rect::from_min_size(Pos2::new(foot.left(), foot.center().y - 24.), Vec2::splat(48.));
+            ui.put(cover, Self::cover(&track, cover.size()).corner_radius(radius::M));
+            let (title, _) = lyrics::clean(&track);
+            let half = foot.width() * 0.42 - 64.;
+            theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y - 11.), egui::Align2::LEFT_CENTER, &title, font(Type::Subhead), color::TEXT, half);
+            theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y + 11.), egui::Align2::LEFT_CENTER, &presentation::artist(&track), font(Type::Body), color::TEXT_2, half);
+            // Across from it: what the line means, or what is sung next.
+            let Some(lyrics) = self.lyrics.as_ref().filter(|l| l.synced) else { return };
+            let now = lyrics::active_index(&lyrics.lines, self.lyrics_time());
+            let meant = now.and_then(|i| self.translation()?.line(i)).map(|w| (w.to_owned(), color::TEXT));
+            let next = lyrics.lines.get(now.map_or(0, |i| i + 1)).filter(|l| !l.text.trim().is_empty()).map(|l| (l.text.clone(), color::TEXT_3));
+            if let Some((words, tone)) = meant.or(next) {
+                theme::paint_line(ui.painter(), Pos2::new(foot.right(), foot.center().y), egui::Align2::RIGHT_CENTER, &words, egui::FontId::proportional(17.), tone, foot.width() * 0.52);
+            }
+        });
     }
 
     /// The state line, title and artist.

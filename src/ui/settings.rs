@@ -40,9 +40,17 @@ impl Nigtube {
         ui.label(text("Lyrics style", Type::BodyStrong));
         ui.add_space(space::S);
         buttons::select(ui, 240., self.lyrics_style.name(), "Lyrics style", |ui| {
-            for style in super::kinetic::Style::ALL { if buttons::select_option(ui, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; } }
+            for style in super::kinetic::Style::all() { if buttons::select_option(ui, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; } }
         });
         note(ui, "How the words of the playing song are shown. In full screen, the text thread becomes floating lines.");
+        if self.lyrics_style.moves() {
+            ui.add_space(space::M);
+            let before = self.lyrics_face;
+            buttons::select(ui, 240., self.lyrics_face.name(), "Lyrics type", |ui| {
+                for face in super::kinetic::Face::all() { if buttons::select_option(ui, self.lyrics_face == face, face.name()).clicked() { self.lyrics_face = face; } }
+            });
+            if before != self.lyrics_face { self.save_preferences(); }
+        }
 
         ui.add_space(space::M);
         let mut on = self.translate;
