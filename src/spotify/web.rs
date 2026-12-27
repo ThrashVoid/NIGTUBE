@@ -75,7 +75,7 @@ fn entry(v: &Value) -> Option<Track> {
     let uri = v["uri"].as_str()?;
     let title = text(&v["name"]);
     if title.is_empty() || v["is_local"] == true { return None; }
-    let track = Track { id: uri.into(), title, ..Default::default() };
+    let track = Track { id: uri.into(), title, explicit: v["explicit"] == true, ..Default::default() };
     Some(match uri.split(':').nth(1)? {
         "track" => Track { artist: names(&v["artists"]), album: text(&v["album"]["name"]), image: picture(&v["album"]), seconds: (v["duration_ms"].as_u64()? / 1000) as u32, ..track },
         "episode" => Track { artist: text(&v["show"]["name"]), image: picture(if v["images"].is_array() { v } else { &v["show"] }), seconds: (v["duration_ms"].as_u64()? / 1000) as u32, ..track },

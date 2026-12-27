@@ -91,8 +91,13 @@ fn track(v: &Value) -> Option<Track> {
         image,
         album: info.album,
         seconds: info.seconds,
+        explicit: explicit(v),
         entry: v["playlistItemData"]["playlistSetVideoId"].as_str().unwrap_or("").to_owned(),
     })
+}
+/// Whether a song, album or video has the "E" badge.
+fn explicit(v: &Value) -> bool {
+    ["badges", "subtitleBadges"].iter().flat_map(|k| v[*k].as_array().into_iter().flatten()).any(|b| b["musicInlineBadgeRenderer"]["icon"]["iconType"] == "MUSIC_EXPLICIT_BADGE")
 }
 #[derive(Default, Debug, PartialEq)]
 struct Details { artist: String, album: String, seconds: u32 }
@@ -246,6 +251,7 @@ pub fn parse_radio(v: &Value) -> Vec<Track> {
             seconds: seconds_of(&text(&r["lengthText"])).unwrap_or(0),
             artist: info.artist,
             album: info.album,
+            explicit: explicit(r),
             ..Default::default()
         })
     }).filter(|t| !t.title.is_empty() && seen.insert(t.id.clone())).collect()
@@ -820,10 +826,26 @@ fn open_request(route: &str, body: Value) -> Result<Value, String> {
 /// The lyrics YouTube Music shows for a song (plain text, no timing), when it has any.
 /// Returns `Ok(None)` when the song has no lyrics tab.
 #[cfg(feature = "desktop")]
+#[cfg(test)]
 pub fn lyrics(video_id: &str) -> Result<Option<String>, String> {
     let next = open_request("next", json!({"videoId": video_id, "isAudioOnly": true}))?;
     let Some(browse) = lyrics_browse_id(&next) else { return Ok(None) };
     Ok(lyrics_text(&open_request("browse", json!({"browseId": browse}))?))
+}
+/// The lines YouTube Music shows along with this very video, timed, and else its words alone.
+/// Only its phone app gets the timings, so the page is asked for the way that app does.
+#[cfg(feature = "desktop")]
+pub fn timed_lyrics(video_id: &str) -> (Vec<crate::lyrics::Line>, Option<String>) {
+    let Ok(next) = open_request("next", json!({"videoId": video_id, "isAudioOnly": true})) else { return Default::default() };
+    let Some(browse) = lyrics_browse_id(&next) else { return Default::default() };
+    let phone = || -> Option<Value> {
+        let body = json!({"browseId": browse, "context": {"client": {"clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "hl": "en"}, "user": {}}});
+        let answer = music_http().ok()?.post("https://music.youtube.com/youtubei/v1/browse").query(&[("alt", "json")]).header("Origin", "https://music.youtube.com").json(&body).send().ok()?;
+        answer.status().is_success().then(|| answer.json().ok())?
+    };
+    let lines = phone().map(|page| crate::timing::cues(&page)).unwrap_or_default();
+    if lines.iter().filter(|l| !l.text.is_empty()).count() > 1 { return (lines, None); }
+    (Vec::new(), open_request("browse", json!({"browseId": browse})).ok().and_then(|page| lyrics_text(&page)))
 }
 
 /// The browse id of the "Lyrics" tab in a `next` response (it starts with MPLYt).
@@ -1277,6 +1299,14 @@ mod page_tests {
         assert_eq!(page.tracks, vec![Track { id: "aaaaaaaaaaa".into(), title: "One More Time".into(), artist: "Daft Punk".into(), image: "https://x/a.jpg".into(), album: "Discovery".into(), seconds: 321, ..Default::default() }]);
         assert_eq!(page.shelves.len(), 1);
         assert_eq!(page.shelves[0].title, "Other versions");
+    }
+    #[test]
+    fn songs_marked_explicit_are_known() {
+        let row = |badge: Value| json!({"title": {"runs": [{"text": "A song"}]}, "navigationEndpoint": {"watchEndpoint": {"videoId": "aaaaaaaaaaa"}}, "videoId": "aaaaaaaaaaa", "longBylineText": {"runs": [{"text": "Someone"}]}, "badges": badge});
+        let mark = json!([{"musicInlineBadgeRenderer": {"icon": {"iconType": "MUSIC_EXPLICIT_BADGE"}}}]);
+        let radio = |badge| parse_radio(&json!({"contents": [{"playlistPanelVideoRenderer": row(badge)}]}))[0].explicit;
+        assert!(radio(mark.clone()) && !radio(Value::Null));
+        assert!(explicit(&json!({"subtitleBadges": mark})) && !explicit(&json!({"badges": [{"musicInlineBadgeRenderer": {"icon": {"iconType": "OTHER"}}}]})));
     }
     #[test]
     fn long_playlists_say_where_the_rest_is() {

@@ -102,6 +102,13 @@ impl Nav {
         self.view = view;
         self.last_id
     }
+    /// Drops what `keep` turns down from every page, those behind and ahead as well.
+    pub fn retain(&mut self, keep: impl Fn(&Track) -> bool) {
+        for view in self.back.iter_mut().chain(&mut self.forward).chain([&mut self.view]) {
+            view.tracks.retain(&keep);
+            for shelf in &mut view.shelves { shelf.tracks.retain(&keep); }
+        }
+    }
     pub fn can_back(&self) -> bool { !self.back.is_empty() }
     pub fn can_forward(&self) -> bool { !self.forward.is_empty() }
     pub fn back(&mut self) -> bool {

@@ -42,11 +42,12 @@ impl Words {
         let Some(i) = crate::lyrics::active_index(&self.lines, time) else { return names() };
         let line = &self.lines[i];
         let next = self.lines.get(i + 1).map(|n| n.time);
-        let sung = crate::ui::float_lyrics::sung_for(line.time, next, line.text.chars().count());
+        let pace = crate::singing::Singing::of(line, next);
+        let sung = pace.length as f64;
         // In a break, and long after a line, the song's own name comes back.
         if line.text.trim().is_empty() || time > line.time + sung + 6. { return names(); }
         let parts = parts(&line.text);
-        let share = ((time - line.time) / sung).clamp(0., 0.999);
+        let share = (pace.reached((time - line.time) as f32) as f64 / (line.text.chars().count() + 1) as f64).clamp(0., 0.999);
         let total: usize = parts.iter().map(|p| p.chars().count()).sum();
         let mut past = 0;
         let part = parts.iter().find(|p| { past += p.chars().count(); share < past as f64 / total.max(1) as f64 }).or(parts.last());
@@ -139,7 +140,7 @@ mod system {
 mod tests {
     use super::*;
     fn words() -> Words {
-        let line = |time, text: &str| Line { time, text: text.into() };
+        let line = |time, text: &str| Line { time, text: text.into(), ..Default::default() };
         Words {
             id: "a".into(), title: "Song".into(), artist: "Someone".into(), offset: 0.,
             lines: vec![line(10., "Short words"), line(14., "A line that goes on for much longer than the lock screen has room for"), line(24., "")],

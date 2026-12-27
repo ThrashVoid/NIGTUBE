@@ -47,7 +47,9 @@ impl Palette {
                 continue;
             }
             let i = ((h * 24.) as usize).min(23);
-            let w = s * s * (0.25 + 0.75 * v);
+            // Faces are on many covers, but they aren't what gives one its colour.
+            let skin = (0.01..0.12).contains(&h) && s < 0.62 && v > 0.3;
+            let w = s * s * (0.25 + 0.75 * v) * if skin { 0.25 } else { 1. };
             weights[i] += w;
             for c in 0..3 {
                 sums[i][c] += rgb[c] * w;

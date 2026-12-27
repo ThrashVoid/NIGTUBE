@@ -49,7 +49,7 @@ impl SkewPlay {
         }
         // An account's own Home already starts with what was played lately.
         let mut event = None;
-        let recent = crate::model::HomeShelf { title: "Recently played".into(), tracks: if guest { self.recent.iter().take(30).map(|r| r.track.clone()).collect() } else { Vec::new() } };
+        let recent = crate::model::HomeShelf { title: "Recently played".into(), tracks: if guest { self.recent.iter().filter(|r| self.allowed(&r.track)).take(30).map(|r| r.track.clone()).collect() } else { Vec::new() } };
         if !recent.tracks.is_empty() {
             event = self.shelf(ui, (0, RECENT_ROW), &recent).map(|e| ((0, RECENT_ROW), e));
             ui.add_space(space::SECTION);

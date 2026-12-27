@@ -430,6 +430,7 @@ mod dsp {
         shared: Arc<Mutex<Effects>>,
         settings: Effects,
         processor: Processor,
+        ear: crate::stress::Listener,
         pending: Vec<f32>,
         index: usize,
         frames: u32,
@@ -439,7 +440,9 @@ mod dsp {
             let settings = shared.hold().clone();
             let processor = Processor::new(source.sample_rate(), &settings);
             let channels = source.channels() as usize;
+            let ear = crate::stress::Listener::new(source.sample_rate());
             Self {
+                ear,
                 source,
                 shared,
                 settings,
@@ -470,6 +473,7 @@ mod dsp {
                     self.pending[0],
                     *self.pending.get(1).unwrap_or(&self.pending[0]),
                 ];
+                self.ear.hear(input);
                 let output = self.processor.frame(input);
                 self.pending[0] = output[0];
                 if self.pending.len() > 1 {

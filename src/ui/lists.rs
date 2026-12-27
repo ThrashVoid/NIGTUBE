@@ -118,7 +118,7 @@ impl SkewPlay {
     /// The songs played lately, newest first.
     pub(crate) fn open_history(&mut self) {
         let mut view = crate::nav::View { title: "Listening history".into(), ..crate::nav::View::page("history") };
-        view.set_tracks(self.recent.iter().map(|r| r.track.clone()).collect());
+        view.set_tracks(self.recent.iter().map(|r| r.track.clone()).filter(|t| self.allowed(t)).collect());
         self.nav.open(view);
     }
 
@@ -519,30 +519,35 @@ impl SkewPlay {
             }
             let size = if immersive { if ui.available_width() > 650. { 38. } else { 30. } } else { 26. };
             let mut to = None;
+            let paints = self.lyric_paints();
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let focused = active == Some(index);
                 let past = active.is_some_and(|a| index < a);
                 let amount = ui.ctx().animate_bool_with_time(egui::Id::new(("lyric-highlight", &self.lyrics_key, index)), focused, ui.style().animation_time * 2.);
                 // Solid greys keep every line readable (≥ 5.9:1); the sung line is brightest.
                 let base = if past { color::TEXT_3 } else { color::TEXT_2 };
-                let line_color = theme::mix(base, color::TEXT, amount);
-                let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(line_color).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
+                let line_color = theme::mix(base, paints.sung, amount);
+                let response = crate::script::label(ui, if line.text.trim().is_empty() { "•••" } else { &line.text }, &egui::FontId::new(size, theme::strong()), line_color, egui::Sense::click());
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
                 if response.clicked() { to = Some(line.time); }
-                if let Some(words) = self.translation().and_then(|t| t.line(index)) { ui.add(egui::Label::new(egui::RichText::new(words).size(size * 0.55).color(theme::mix(base, color::TEXT_2, amount))).wrap()); }
+                if let Some(words) = self.translation().and_then(|t| t.line(index)) { crate::script::label(ui, words, &egui::FontId::proportional(size * 0.55), theme::mix(base, color::TEXT_2, amount), egui::Sense::hover()); }
                 ui.add_space(if immersive { 18. } else { 12. });
             }
             if let Some(to) = to { self.seek_to_words(to); }
         } else if !lyrics.plain.is_empty() {
             ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);
-            let words = |words: &str| text(words, Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.));
+            let paints = self.lyric_paints();
+            let words = |ui: &mut egui::Ui, words: &str| {
+                if !crate::script::needs(words) { ui.label(text(words, Type::Title).family(egui::FontFamily::Proportional).color(paints.text).line_height(Some(30.))); return; }
+                for line in words.lines() { crate::script::label(ui, line, &egui::FontId::proportional(font(Type::Title).size), paints.text, egui::Sense::hover()); }
+            };
             match self.translation().filter(|t| !t.nothing_new()) {
-                None => { ui.label(words(&lyrics.plain)); }
+                None => words(ui, &lyrics.plain),
                 Some(translation) => for (index, line) in lyrics.plain.lines().enumerate() {
-                    ui.label(words(line));
-                    if let Some(under) = translation.line(index) { ui.label(text(under, Type::Label)); ui.add_space(space::XS); }
+                    words(ui, line);
+                    if let Some(under) = translation.line(index) { crate::script::label(ui, under, &font(Type::Label), color::TEXT_2, egui::Sense::hover()); ui.add_space(space::XS); }
                 },
             }
         } else {

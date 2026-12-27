@@ -7,10 +7,9 @@
 //! Everything here respects the Animations switch: with it off, lines jump into place, nothing
 //! blurs and the sweep is replaced by the whole line in full brightness. Scrolling or hovering
 //! also sharpens every line, so reading ahead is never hampered.
-use crate::theme::{self, color};
-use crate::{lyrics, SkewPlay};
+use crate::theme;
+use crate::{lyrics, singing::Singing, script::{self, Laid}, SkewPlay};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
-use std::sync::Arc;
 
 /// Where the sung line's top sits, as a share of the column's height.
 const ANCHOR: f32 = 0.34;
@@ -18,10 +17,6 @@ const ANCHOR: f32 = 0.34;
 /// upcoming lines dissolve rather than stop at a hard line.
 const TOP_FADE: f32 = 112.;
 const BOTTOM_FADE: f32 = 160.;
-/// Seconds an average character takes to sing, used to pace the sweep on a line when the next
-/// line starts much later (LRCLIB times only the start of each line).
-const CHAR_SECONDS: f64 = 0.085;
-
 /// Per-line motion: the scroll offset each line is drawn at, and its velocity.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Spring {
@@ -57,21 +52,10 @@ pub(crate) fn blur(distance: usize) -> f32 {
     match distance { 0 | 1 => 0., d => ((d - 1) as f32 * 0.8).min(2.2) }
 }
 
+/// Letters over which the edge between what was sung and what wasn't fades.
+pub(crate) const FEATHER: f32 = 1.6;
 /// Lines set off this much before they are sung, so that they are in place when it happens.
 pub(crate) const LEAD: f64 = 0.12;
-/// Seconds a line of `chars` characters is sung for.
-pub(crate) fn sung_for(start: f64, next: Option<f64>, chars: usize) -> f64 {
-    let paced = chars as f64 * CHAR_SECONDS + 0.6;
-    // A long time to the next line can mean slow singing or a pause: some of it is given to the
-    // words, unless it is so long that it must be a pause.
-    next.map_or(paced, |n| { let gap = n - start; if gap < paced { gap * 0.96 } else if gap > paced * 2.5 { paced * 1.2 } else { (gap * 0.72).max(paced) } }).max(0.3)
-}
-
-/// Share of the sung line already filled, from 0 to 1.
-pub(crate) fn sweep(position: f64, start: f64, next: Option<f64>, chars: usize) -> f32 {
-    ((position - start) / sung_for(start, next, chars)).clamp(0., 1.) as f32
-}
-
 impl SkewPlay {
     /// Draws the floating lyrics into `area`. Falls back to the plain list for unsynced,
     /// missing or loading lyrics.
@@ -105,14 +89,14 @@ impl SkewPlay {
         let size = (area.width() * 0.044).clamp(28., 54.);
         let font = egui::FontId::new(size, theme::strong());
         let inner = area.shrink2(Vec2::new(24., 0.));
-        let galleys: Vec<Arc<egui::Galley>> = lines.iter().map(|line| {
+        let galleys: Vec<Laid> = lines.iter().map(|line| {
             let words = if line.text.trim().is_empty() { "\u{2022}\u{2022}\u{2022}".to_string() } else { line.text.clone() };
-            ui.painter().layout(words, font.clone(), Color32::WHITE, inner.width())
+            Laid::new(ui.painter(), &words, &font, inner.width())
         }).collect();
         // The translation, smaller, under its line.
-        let under: Vec<Option<Arc<egui::Galley>>> = (0..lines.len()).map(|i| {
+        let under: Vec<Option<Laid>> = (0..lines.len()).map(|i| {
             let words = self.translation()?.line(i)?;
-            Some(ui.painter().layout(words.to_owned(), egui::FontId::proportional(size * 0.52), Color32::WHITE, inner.width()))
+            Some(Laid::new(ui.painter(), words, &egui::FontId::proportional(size * 0.52), inner.width()))
         }).collect();
         let below = size * 0.12;
         let gap = size * 0.7;
@@ -147,6 +131,13 @@ impl SkewPlay {
 
         // Draw.
         let painter = ui.painter_at(area);
+        let paints = self.lyric_paints();
+        self.feel(&lines, active, position, dt);
+        if self.stressed.any() { moving = true; }
+        // Lines that read from the right stand at the right.
+        let side = |l: &Laid| if l.rtl() { inner.right() - l.size().x } else { inner.left() };
+        let plain = |l: &Laid, at: Pos2, c: Color32| script::paint(&painter, l, at, &[], 0., |_| c);
+        let tap = self.tap_pauses(&ctx);
         let soft = animate && follow && !hovered;
         let mut seek = None;
         for (index, (line, galley)) in lines.iter().zip(&galleys).enumerate() {
@@ -171,12 +162,12 @@ impl SkewPlay {
                 painter.rect_filled(hit, theme::radius::L, Color32::from_white_alpha(10));
             }
             crate::buttons::focus_ring(ui, &response, hit, theme::radius::L);
-            if response.clicked() { seek = Some(line.time); }
+            if response.clicked() && !tap { seek = Some(line.time); }
 
             if line.text.trim().is_empty() {
                 // An instrumental break: three dots that breathe while it lasts.
                 let pulse = if sung && animate { (now * 2.4).sin() as f32 * 0.5 + 0.5 } else { 0.5 };
-                let base = theme::mix(color::TEXT_3, color::TEXT, lit).gamma_multiply(edge);
+                let base = theme::mix(paints.rest, paints.sung, lit).gamma_multiply(edge);
                 for dot in 0..3 {
                     let phase = if sung && animate { (now * 2.4 - dot as f64 * 0.5).sin() as f32 * 0.5 + 0.5 } else { pulse };
                     let r = size * 0.11 * (1. + 0.35 * phase * lit);
@@ -185,36 +176,39 @@ impl SkewPlay {
                 continue;
             }
 
-            // Resting lines: TEXT_3 (≥ 4.9:1 on the capped backdrop); the sung line brightens
-            // to TEXT_2, and the sweep fills it with TEXT as it is sung.
-            let resting = if response.hovered() || response.has_focus() { color::TEXT_2 } else { color::TEXT_3 };
-            let base = theme::mix(resting, color::TEXT_2, lit).gamma_multiply(edge);
+            // Resting lines are a quiet shade of the song's colour, and the sung one fills with the
+            // colour itself, letter by letter.
+            let resting = if response.hovered() || response.has_focus() { paints.text } else { paints.rest };
+            let base = resting.gamma_multiply(edge);
             let radius = if soft { blur(distance) } else { 0. };
             if let Some(words) = &under[index] {
-                let at = Pos2::new(rect.left(), rect.top() + galley.size().y + below);
-                let tone = theme::mix(resting, color::TEXT_2, lit).gamma_multiply(edge);
+                let at = Pos2::new(side(words), rect.top() + galley.size().y + below);
+                let tone = theme::mix(resting, paints.text, lit).gamma_multiply(edge);
                 if radius > 0. {
-                    for tap in 0..6 { painter.galley_with_override_text_color(at + Vec2::angled(tap as f32 * std::f32::consts::TAU / 6.) * radius * 0.6, words.clone(), tone.gamma_multiply(0.16)); }
-                } else { painter.galley_with_override_text_color(at, words.clone(), tone); }
+                    for tap in 0..6 { plain(words, at + Vec2::angled(tap as f32 * std::f32::consts::TAU / 6.) * radius * 0.6, tone.gamma_multiply(0.16)); }
+                } else { plain(words, at, tone); }
             }
+            let at = Pos2::new(side(galley), rect.top());
             if radius > 0. {
                 // A soft line: the same text drawn as two staggered rings of faint copies, which
                 // reads as a gentle blur rather than a double image.
                 for tap in 0..12 {
                     let (ring, turn) = if tap < 6 { (1., 0.) } else { (0.5, 0.5) };
                     let angle = (tap % 6) as f32 * std::f32::consts::TAU / 6. + turn;
-                    painter.galley_with_override_text_color(rect.min + Vec2::angled(angle) * radius * ring, galley.clone(), base.gamma_multiply(0.11));
+                    plain(galley, at + Vec2::angled(angle) * radius * ring, base.gamma_multiply(0.11));
                 }
-                painter.galley_with_override_text_color(rect.min, galley.clone(), base.gamma_multiply(0.22));
+                plain(galley, at, base.gamma_multiply(0.22));
+            } else if sung || lit > 0.01 {
+                let pace = Singing::of(line, lines.get(index + 1).map(|n| n.time));
+                let since = (position - line.time) as f32;
+                let reached = if animate { pace.reached(since) } else { f32::MAX };
+                if since < pace.length { moving = true; }
+                // A word that is held opens up while the voice stays on it.
+                let widths = if animate { pace.widths(&line.text, since, smoothstep(lit)) } else { Vec::new() };
+                let full = paints.sung.gamma_multiply(edge);
+                script::paint_swollen(&painter, galley, at, &widths, inner.width() + 12., &self.swells(index, &line.text, 0.13), |letter| theme::mix(base, full, lit * smoothstep((reached - letter) / FEATHER + 0.5)));
             } else {
-                painter.galley_with_override_text_color(rect.min, galley.clone(), base);
-            }
-            if sung || lit > 0.01 {
-                let chars = line.text.chars().count();
-                let filled = if animate { sweep(position, line.time, lines.get(index + 1).map(|n| n.time), chars) } else { 1. };
-                if filled < 1. { moving = true; }
-                let bright = color::TEXT.gamma_multiply(edge * lit);
-                paint_fill(&painter, galley, rect.min, filled, bright);
+                plain(galley, at, base);
             }
         }
         if let Some(time) = seek {
@@ -233,39 +227,16 @@ impl SkewPlay {
     }
 }
 
-/// Paints `galley` in `color` up to `share` of its text, row by row, with a soft leading edge.
 /// Eased 0..1 ramp, so a fade starts and ends softly instead of at a visible edge.
-fn smoothstep(t: f32) -> f32 {
+pub(crate) fn smoothstep(t: f32) -> f32 {
     let t = t.clamp(0., 1.);
     t * t * (3. - 2. * t)
-}
-
-pub(crate) fn paint_fill(painter: &egui::Painter, galley: &Arc<egui::Galley>, at: Pos2, share: f32, color: Color32) {
-    if share <= 0. { return; }
-    let rows: Vec<Rect> = galley.rows.iter().map(|r| r.rect().translate(at.to_vec2())).collect();
-    let total: f32 = rows.iter().map(|r| r.width()).sum();
-    let mut left = total * share;
-    let feather = 28.;
-    for row in rows {
-        if left <= 0. { break; }
-        let solid = left.min(row.width());
-        let clip = Rect::from_min_max(row.min - Vec2::new(4., 4.), Pos2::new(row.left() + solid, row.bottom() + 4.));
-        painter.with_clip_rect(clip).galley_with_override_text_color(at, galley.clone(), color);
-        // The leading edge fades over a few strokes instead of cutting a letter in half.
-        if solid < row.width() {
-            for step in 0..4 {
-                let from = row.left() + solid + step as f32 * feather / 4.;
-                let band = Rect::from_min_max(Pos2::new(from, row.top() - 4.), Pos2::new(from + feather / 4., row.bottom() + 4.));
-                painter.with_clip_rect(band).galley_with_override_text_color(at, galley.clone(), color.gamma_multiply(0.75 - step as f32 * 0.2));
-            }
-        }
-        left -= row.width();
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::color;
 
     #[test]
     fn springs_settle_on_their_target() {
@@ -297,14 +268,6 @@ mod tests {
         assert_eq!(blur(0), 0.);
         assert_eq!(blur(1), 0.);
         assert!(blur(2) > 0. && blur(9) <= 2.2);
-    }
-
-    #[test]
-    fn sweep_is_paced_for_long_gaps_and_clamped() {
-        assert_eq!(sweep(9., 10., Some(14.), 20), 0.);
-        assert_eq!(sweep(30., 10., Some(14.), 20), 1.);
-        // A 40 s gap before the next line still fills at singing pace.
-        assert!(sweep(12.5, 10., Some(50.), 20) > 0.9);
     }
 
     #[test]

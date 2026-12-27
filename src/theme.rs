@@ -214,6 +214,7 @@ pub fn text(s: impl Into<String>, t: Type) -> RichText {
 
 /// Paints one line of text, eliding with an ellipsis past `max_width`. Returns the painted rect.
 pub fn paint_line(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, s: &str, f: FontId, color: Color32, max_width: f32) -> egui::Rect {
+    if let Some(rect) = crate::script::line(painter, pos, align, s, &f, color, max_width) { return rect; }
     let mut job = egui::text::LayoutJob::simple_singleline(s.to_owned(), f, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(max_width.max(8.));
     let galley = painter.layout_job(job);
@@ -253,6 +254,40 @@ pub fn accent_from(rgb: [f32; 3]) -> Color32 {
     let hsva = egui::ecolor::Hsva::new(h, s, 1.0, 1.);
     let [r, g, b] = hsva.to_srgb();
     Color32::from_rgb(r, g, b)
+}
+
+/// The colours a song's lyrics are set in, all from its cover.
+#[derive(Clone, Copy, Debug)]
+pub struct Paints {
+    /// Words that were sung or stand on their own: nearly white, with a breath of the song's colour.
+    pub text: Color32,
+    /// Words that are still to come.
+    pub rest: Color32,
+    /// What fills a line as it is sung.
+    pub sung: Color32,
+    /// The cover's main colour and its other one, at full strength.
+    pub first: Color32,
+    pub second: Color32,
+}
+/// `rgb`'s hue at full brightness and as strong as it can be with at least this luminance.
+fn vivid(rgb: [f32; 3], strength: f32, light: f32) -> Color32 {
+    let max = rgb.into_iter().fold(0., f32::max).max(1e-4);
+    let min = rgb.into_iter().fold(1., f32::min);
+    if (max - min) / max < 0.12 { let v = ((luminance(Color32::WHITE) * light.max(0.5)).powf(1. / 2.2) * 255.) as u8; return Color32::from_rgb(v, v, v.saturating_add(4)); }
+    let mut out = Color32::WHITE;
+    for step in (0..=20).rev() {
+        let s = strength * step as f32 / 20.;
+        // Every channel is moved towards the brightest one as the colour gets weaker.
+        out = { let c = rgb.map(|c| ((1. - s * (1. - (c - min) / (max - min))) * 255.).round() as u8); Color32::from_rgb(c[0], c[1], c[2]) };
+        if luminance(out) >= light { break; }
+    }
+    out
+}
+/// Lyric colours from a cover's two colours (0 to 1, as on the screen).
+pub fn paints(first: [f32; 3], second: [f32; 3]) -> Paints {
+    let sung = vivid(first, 0.80, 0.46);
+    let rest = mix(mix(color::TEXT_3, vivid(first, 0.75, 0.30), 0.55), Color32::BLACK, 0.16);
+    Paints { text: vivid(first, 0.24, 0.62), rest, sung, first: vivid(first, 0.88, 0.25), second: vivid(second, 0.88, 0.25) }
 }
 
 pub fn set_accent(ctx: &egui::Context, rgb: [f32; 3]) {
@@ -300,11 +335,15 @@ pub fn install_fonts(ctx: &egui::Context) {
             fonts.font_data.insert("UI".into(), egui::FontData::from_owned(bytes).into());
             fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "UI".into());
         }
-        for (name, file) in [("Symbols", "C:/Windows/Fonts/seguisym.ttf"), ("Emoji", "C:/Windows/Fonts/seguiemj.ttf"), ("Indic", "C:/Windows/Fonts/Nirmala.ttc")] {
+        for (name, file) in [("Symbols", "C:/Windows/Fonts/seguisym.ttf"), ("Emoji", "C:/Windows/Fonts/seguiemj.ttf")] {
             if let Ok(bytes) = std::fs::read(file) {
                 fonts.font_data.insert(name.into(), egui::FontData::from_owned(bytes).into());
                 fonts.families.entry(FontFamily::Proportional).or_default().push(name.into());
             }
+        }
+        for (name, bytes) in crate::script::fallbacks() {
+            fonts.font_data.insert(name.clone(), egui::FontData::from_static(bytes).into());
+            fonts.families.entry(FontFamily::Proportional).or_default().push(name);
         }
         // Preserve egui's built-in fallbacks, including emoji, in every family.
         let mut fallback = fonts.families[&FontFamily::Proportional].clone();
@@ -414,6 +453,19 @@ mod tests {
         assert_eq!(grey.r(), grey.g());
         let dark_blue = accent_from([0.02, 0.05, 0.3]);
         assert!(dark_blue.b() > 240 && dark_blue.r() < 200, "dark artwork still yields a bright accent");
+    }
+    #[test]
+    fn lyrics_take_the_covers_colours_and_stay_readable() {
+        // The brightest backdrop behind them has a luminance of 0.03.
+        let on = |c: Color32| (luminance(c) + 0.05) / 0.08;
+        let covers = [[0.8, 0.05, 0.1], [0.05, 0.1, 0.8], [0.1, 0.7, 0.2], [0.9, 0.6, 0.1], [0.4, 0.1, 0.7], [0.3, 0.31, 0.3]];
+        let all: Vec<Paints> = covers.iter().map(|c| paints(*c, *c)).collect();
+        for p in &all {
+            assert!(on(p.first) >= 3. && on(p.rest) >= 3. && on(p.sung) >= 5.5 && on(p.text) >= 8., "{p:?}");
+        }
+        let strong = |c: Color32| { let [r, g, b, _] = c.to_array(); r.max(g).max(b) - r.min(g).min(b) };
+        assert!(all[..5].iter().all(|p| strong(p.first) > 110 && strong(p.sung) > 70), "{all:?}");
+        assert!(strong(all[5].first) < 8);
     }
     fn contrast(a: Color32, b: Color32) -> f32 {
         let (x, y) = (luminance(a), luminance(b));

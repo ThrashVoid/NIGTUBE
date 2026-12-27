@@ -3,7 +3,21 @@ use serde::{Deserialize, Serialize};
 pub struct Line {
     pub time: f64,
     pub text: String,
+    /// When its last word ends, where that is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<f64>,
+    /// When each word or syllable is sung, where that is known. Together they spell the text.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<Word>,
 }
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+pub struct Word {
+    pub time: f64,
+    pub end: f64,
+    pub text: String,
+}
+/// Raised when lyrics are looked for in a better way, so that those found before are looked up anew.
+pub const REVISION: u32 = 1;
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Lyrics {
     pub lines: Vec<Line>,
@@ -18,6 +32,11 @@ pub struct Lyrics {
     /// Matched by the song's name and length alone, so they may be another song's words.
     #[serde(default)]
     pub unsure: bool,
+    /// Timed for a recording of another length, so the words may drift.
+    #[serde(default)]
+    pub loose: bool,
+    #[serde(default)]
+    pub revision: u32,
     /// The words in the language they were last wanted in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<crate::translate::Translation>,
@@ -49,6 +68,7 @@ pub fn parse_lrc(input: &str) -> Vec<Line> {
             lines.push(Line {
                 time,
                 text: rest.trim().into(),
+                ..Default::default()
             });
         }
     }
@@ -166,7 +186,8 @@ pub fn fetch(
 }
 fn decode(value: &serde_json::Value) -> Lyrics {
     let synced = value["syncedLyrics"].as_str().unwrap_or("");
-    let lines = parse_lrc(synced);
+    let spelled = value["lyricsfile"].as_str().map(crate::timing::lyricsfile).unwrap_or_default();
+    let lines = if spelled.iter().any(|l| !l.words.is_empty()) { spelled } else { parse_lrc(synced) };
     Lyrics {
         synced: !lines.is_empty(),
         lines,
@@ -175,8 +196,7 @@ fn decode(value: &serde_json::Value) -> Lyrics {
         title: value["trackName"].as_str().unwrap_or("").into(),
         artist: value["artistName"].as_str().unwrap_or("").into(),
         source: "LRCLIB".into(),
-        unsure: false,
-        translation: None,
+        ..Default::default()
     }
 }
 
@@ -184,9 +204,17 @@ fn decode(value: &serde_json::Value) -> Lyrics {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn fetch(track: crate::model::Track, duration: f64, callback: impl FnOnce(Result<Lyrics, String>) + Send + 'static) {
     std::thread::spawn(move || {
-        let found = find(&track, duration);
+        let found = find(&track, duration).map(|l| Lyrics { revision: REVISION, ..l });
         #[cfg(feature = "desktop")]
-        if let Ok(lyrics) = &found { store::save(&track.id, lyrics); }
+        if let Ok(l) = &found { crate::script::warm(&l.shown_lines().join("\n")); }
+        // A lookup that finds less than the last one did, or nothing at all, changes nothing.
+        #[cfg(feature = "desktop")]
+        let found = match (found, store::kept(&track.id)) {
+            (Ok(new), Some(old)) if !new.synced && !new.instrumental && old.synced => { let old = Lyrics { revision: REVISION, ..old }; store::save(&track.id, &old); Ok(old) }
+            (Ok(new), _) => { store::save(&track.id, &new); Ok(new) }
+            (Err(_), Some(old)) => Ok(old),
+            (error, None) => error,
+        };
         callback(found);
     });
 }
@@ -197,8 +225,15 @@ pub fn saved(id: &str) -> Option<Lyrics> {
     #[cfg(not(feature = "desktop"))] { let _ = id; None }
 }
 
+/// Lyrics found for this song before, even if it is time to look for better ones.
+pub fn kept(id: &str) -> Option<Lyrics> {
+    #[cfg(feature = "desktop")] { store::kept(id) }
+    #[cfg(not(feature = "desktop"))] { let _ = id; None }
+}
+
 /// Lyrics already found, so a song shows its words at once and works offline. Words without
-/// timings, or matched by title only, are looked up again after two weeks in case better ones exist.
+/// timings, or matched by title only, are looked up again after two weeks in case better ones
+/// exist, and those timed line by line after two months.
 #[cfg(feature = "desktop")]
 pub mod store {
     use super::Lyrics;
@@ -209,7 +244,7 @@ pub mod store {
     fn dir() -> PathBuf {
         if cfg!(test) { std::env::temp_dir().join(format!("skewplay-lyrics-{}", std::process::id())) } else { crate::native::data_dir().join("lyrics") }
     }
-    fn file(id: &str) -> Option<PathBuf> {
+    pub fn file(id: &str) -> Option<PathBuf> {
         let name = id.strip_prefix("spotify:track:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric())).map(|n| format!("spotify-{n}"));
         name.or_else(|| crate::native::valid_id(id).then(|| id.to_owned())).map(|name| dir().join(format!("{name}.json")))
     }
@@ -222,12 +257,15 @@ pub mod store {
     pub fn load(id: &str) -> Option<Lyrics> {
         if let Some(lyrics) = MEMORY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(id)) { return Some(lyrics.clone()); }
         let path = file(id)?;
-        let lyrics: Lyrics = serde_json::from_slice(&std::fs::read(&path).ok()?).ok()?;
-        let settled = (lyrics.synced || lyrics.instrumental) && !lyrics.unsure;
-        if !settled && age(&path) > Duration::from_secs(14 * 86400) { return None; }
+        let lyrics = kept(id).filter(|l| l.revision >= super::REVISION)?;
+        let settled = (lyrics.synced || lyrics.instrumental) && !lyrics.unsure && !lyrics.loose;
+        let good_for = if !settled { 14 } else if lyrics.instrumental || crate::timing::by_word(&lyrics) { u64::MAX / 86400 } else { 60 };
+        if age(&path) > Duration::from_secs(good_for * 86400) { return None; }
         remember(id, &lyrics);
         Some(lyrics)
     }
+    /// What is on disk, however old.
+    pub fn kept(id: &str) -> Option<Lyrics> { serde_json::from_slice(&std::fs::read(file(id)?).ok()?).ok() }
     pub fn save(id: &str, lyrics: &Lyrics) {
         remember(id, lyrics);
         let (Some(path), Ok(bytes)) = (file(id), serde_json::to_vec(lyrics)) else { return };
@@ -251,11 +289,15 @@ pub mod store {
         #[test]
         fn found_lyrics_come_back_from_disk() {
             let id = "abcdefghijk";
-            let lyrics = Lyrics { plain: "words".into(), synced: true, ..Default::default() };
+            let lyrics = Lyrics { plain: "words".into(), synced: true, revision: super::super::REVISION, ..Default::default() };
             save(id, &lyrics);
             *MEMORY.lock().unwrap() = None;
             assert_eq!(load(id).unwrap().plain, "words");
             assert!(load("../../etc/x").is_none());
+            // Lyrics from before a better way to look for them are only a stand-in.
+            save(id, &Lyrics { revision: 0, ..lyrics });
+            *MEMORY.lock().unwrap() = None;
+            assert!(load(id).is_none() && kept(id).is_some());
             std::fs::remove_dir_all(dir()).unwrap();
         }
     }
@@ -305,7 +347,7 @@ fn titles_match(a: &str, b: &str) -> bool {
     !a.is_empty() && !b.is_empty() && (a == b || (a.len().min(b.len()) >= 4 && (a.contains(&b) || b.contains(&a))))
 }
 
-fn artists_match(wanted: &[String], found: &str) -> bool {
+pub fn artists_match(wanted: &[String], found: &str) -> bool {
     let found = normalize(found);
     wanted.iter().map(|a| normalize(a)).any(|a| !a.is_empty() && (found.contains(&a) || (found.len() >= 3 && a.contains(&found))))
 }
@@ -416,6 +458,13 @@ pub fn closest<'a>(records: &'a [serde_json::Value], title: &str, artists: &[Str
         })
 }
 
+/// A record's lyrics, noted as loosely timed when it is a recording of another length.
+fn fitted(record: &serde_json::Value, duration: f64) -> Lyrics {
+    let length = record["duration"].as_f64().unwrap_or(0.);
+    let lyrics = decode(record);
+    Lyrics { loose: lyrics.synced && duration > 0. && length > 0. && (length - duration).abs() > OTHER, ..lyrics }
+}
+
 /// Lyrics as words only, without timings.
 fn words_only(mut lyrics: Lyrics) -> Lyrics {
     if lyrics.plain.trim().is_empty() {
@@ -462,7 +511,7 @@ const AGENT: &str = "SkewPlay/4.0 (Rust desktop; https://skewplay.vercel.app)";
 /// One shared client that also trusts the system's certificates (for antivirus or company
 /// proxies that inspect HTTPS).
 #[cfg(feature = "desktop")]
-fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
+pub fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
     static CLIENT: std::sync::OnceLock<reqwest::blocking::Client> = std::sync::OnceLock::new();
     let client = CLIENT.get_or_init(|| {
         reqwest::blocking::Client::builder().user_agent(AGENT).timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default()
@@ -479,7 +528,39 @@ fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
     ehttp::fetch_blocking(&request).map(|r| (r.status, r.bytes))
 }
 
-/// Looks for lyrics in turn: LRCLIB's exact lookup, its searches by title and artist, by
+/// A recording this many seconds longer or shorter still has the same timings.
+const SAME: f64 = 2.5;
+/// Past this many it is another version, whose timings can drift.
+const OTHER: f64 = 5.;
+
+/// Asks every site that times songs by word, or for the very video, at the same time as LRCLIB,
+/// and takes the timing that fits this recording best.
+#[cfg(feature = "desktop")]
+fn best_timed(track: &crate::model::Track, title: &str, short: &str, artists: &[String], duration: f64) -> (Option<Lyrics>, Option<String>) {
+    let primary = artists[0].as_str();
+    let length = format!("{duration:.0}");
+    std::thread::scope(|s| {
+        let amll = s.spawn(|| crate::timing::amll::find(track, short, artists));
+        let video = s.spawn(|| crate::native::valid_id(&track.id).then(|| crate::music::timed_lyrics(&track.id)));
+        let exact = s.spawn(|| {
+            let mut params = vec![("track_name", title), ("artist_name", primary)];
+            if duration > 0. { params.push(("duration", length.as_str())); }
+            lrclib("get", &params)
+        });
+        let mut records = match lrclib("search", &[("track_name", short), ("artist_name", primary)]) { Some(serde_json::Value::Array(all)) => all, _ => Vec::new() };
+        if let Ok(Some(first)) = exact.join() { records.retain(|r| r["id"] != first["id"]); records.insert(0, first); }
+        let (lines, words) = video.join().ok().flatten().unwrap_or_default();
+        let song = |lines| Lyrics { lines, synced: true, title: title.to_owned(), artist: primary.to_owned(), source: "YouTube Music".into(), ..Default::default() };
+        let fitting = records.iter()
+            .filter(|v| titles_match(v["trackName"].as_str().unwrap_or(""), short) && artists_match(artists, v["artistName"].as_str().unwrap_or("")))
+            .filter(|v| duration > 0. && (v["duration"].as_f64().unwrap_or(0.) - duration).abs() <= SAME)
+            .map(decode).filter(|l| l.synced).take(8).collect();
+        let found = crate::timing::choose(crate::timing::Found { exact: (!lines.is_empty()).then(|| song(lines)), spelled: amll.join().ok().flatten(), fitting });
+        (found.map(|l| Lyrics { title: title.to_owned(), artist: primary.to_owned(), ..l }), words)
+    })
+}
+
+/// First the best timing for this very recording (`best_timed`), then in turn: LRCLIB's exact lookup, its searches by title and artist, by
 /// free text, and by title alone (with forgiving matching), then the lyrics YouTube Music
 /// shows for the song. Timed lyrics win over plain ones from any step.
 #[cfg(not(target_arch = "wasm32"))]
@@ -498,6 +579,8 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         for cut in [" (", " [", " - "] { if let Some(i) = t.find(cut) { if i > 0 { t.truncate(i); } } }
         t.trim().to_string()
     };
+    #[cfg(feature = "desktop")]
+    let shown_words = match best_timed(track, &title, if short.is_empty() { &title } else { &short }, &artists, duration) { (Some(found), _) => return Ok(found), (None, words) => words };
     let mut plain: Option<Lyrics> = None;
     // Timed (or instrumental) lyrics end the search; the first plain ones are kept in case.
     fn take_into(plain: &mut Option<Lyrics>, lyrics: Lyrics) -> Option<Lyrics> {
@@ -524,7 +607,7 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         let params: Vec<(&str, &str)> = search.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let Some(serde_json::Value::Array(records)) = lrclib("search", &params) else { continue };
         if let Some(best) = pick(&records, &title, &artists, duration) {
-            if let Some(l) = take!(decode(best)) { return Ok(l); }
+            if let Some(l) = take!(fitted(best, duration)) { return Ok(l); }
         }
         seen.extend(records);
     }
@@ -536,7 +619,7 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
     for candidate in upload_titles.iter().filter(|t| !t.eq_ignore_ascii_case(&short)).take(5) {
         let Some(serde_json::Value::Array(records)) = lrclib("search", &[("track_name", candidate.as_str())]) else { continue };
         if let Some(best) = pick(&records, candidate, &everyone, duration) {
-            if let Some(l) = take!(decode(best)) { return Ok(l); }
+            if let Some(l) = take!(fitted(best, duration)) { return Ok(l); }
         }
         if found_named.is_none() {
             if let Some(best) = by_title(&records, candidate, &upload, duration) {
@@ -545,7 +628,7 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         }
         seen.extend(records);
     }
-    if let Some(best) = found_named { if let Some(l) = take!(decode(&best)) { return Ok(l); } }
+    if let Some(best) = found_named { if let Some(l) = take!(fitted(&best, duration)) { return Ok(l); } }
     if plain.is_none() {
         if let Some(other) = closest(&seen, &title, &everyone, duration) { plain = Some(words_only(decode(other))); }
     }
@@ -554,14 +637,14 @@ pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String
         let name = upload_titles.first().cloned().unwrap_or(short.clone());
         for candidate in std::iter::once(name.clone()).chain(upload_titles.iter().skip(1).cloned()).take(3) {
             if let Some((best, unsure)) = by_title(seen.iter().filter(|v| trusted(v, &upload, duration).is_some()), &candidate, &upload, duration).and_then(|v| Some((v, !trusted(v, &upload, duration)?))) {
-                let found = Lyrics { unsure, ..decode(best) };
+                let found = Lyrics { unsure, ..fitted(best, duration) };
                 if let Some(l) = take!(found) { return Ok(l); }
             }
         }
     }
     #[cfg(feature = "desktop")]
-    if plain.is_none() && crate::native::valid_id(&track.id) {
-        if let Ok(Some(words)) = crate::music::lyrics(&track.id) {
+    if plain.is_none() {
+        if let Some(words) = shown_words {
             return Ok(Lyrics { plain: words, title, artist: primary, source: "YouTube Music".into(), ..Default::default() });
         }
     }

@@ -8,6 +8,12 @@ mod glass;
 mod hold;
 mod icons;
 mod lyrics;
+mod timing;
+mod stress;
+mod censor;
+mod singing;
+mod pace;
+mod script;
 mod model;
 mod nav;
 #[cfg(feature = "desktop")]
@@ -24,7 +30,6 @@ mod stream_audio;
 mod player_api;
 mod trace;
 mod translate;
-mod pace;
 mod palette;
 mod presentation;
 mod queue;
@@ -341,6 +346,20 @@ struct SkewPlay {
     last_prefetch: String,
     lyrics_key: String,
     lyrics_offset: f64,
+    /// Swear words in lyrics are shown as stars.
+    censor: bool,
+    /// Songs marked as explicit are left out, and not played.
+    clean: bool,
+    /// When a click on the lyrics last paused or played the song, and which it did.
+    tapped: Option<(f64, bool)>,
+    /// A menu or a dialog was open over the lyrics a frame ago.
+    over: bool,
+    /// Full-screen lyrics have the screen to themselves, with nothing else on it.
+    stage_bare: bool,
+    /// How hard the words on the screen are sung.
+    stressed: stress::Stressed,
+    /// What `now.json` last said, the position in it and when that was.
+    told_others: (String, f64, f64),
     /// Offsets set by hand, by song: they are the lyrics' fault, so they stay with the song.
     lyrics_offsets: std::collections::BTreeMap<String, f64>,
     /// How late each sound output is, in milliseconds. Wireless headphones can be, and don't say so.
@@ -576,6 +595,13 @@ impl SkewPlay {
             last_prefetch: String::new(),
             lyrics_key: String::new(),
             lyrics_offset: 0.,
+            censor: preferences["censorLyrics"].as_bool().unwrap_or(false),
+            clean: preferences["hideExplicit"].as_bool().unwrap_or(false),
+            tapped: None,
+            over: false,
+            stage_bare: false,
+            stressed: Default::default(),
+            told_others: Default::default(),
             lyrics_offsets: serde_json::from_value(preferences["lyricsOffsets"].clone()).unwrap_or_default(),
             sound_delays: serde_json::from_value(preferences["soundDelays"].clone()).unwrap_or_default(),
             follow: true,
@@ -843,7 +869,9 @@ impl SkewPlay {
     /// the song that is already playing pauses or resumes it.
     pub(crate) fn play_selection(&mut self, track: Track) {
         if track.is_collection() { self.open_collection(track); return; }
-        let context = self.context(&track);
+        if !self.allowed(&track) { return self.refuse(&track); }
+        let mut context = self.context(&track);
+        context.retain(|t| self.allowed(t));
         let same = self.queue.play_from(context, &track);
         self.auto_started = false;
         self.failures = 0;
@@ -867,8 +895,10 @@ impl SkewPlay {
         self.failures = 0;
         self.start(track);
     }
+    pub(crate) fn refuse(&mut self, track: &Track) { self.show_notice(&format!("“{}” is marked explicit, and Settings leaves those out", lyrics::clean(track).0), None); }
     /// Starts a song the queue already points at.
     fn start(&mut self, track: Track) {
+        if !self.allowed(&track) { return self.refuse(&track); }
         if self.snapshot.current.is_none() { self.select_art(&track); }
         #[cfg(feature = "desktop")]
         {
@@ -886,7 +916,8 @@ impl SkewPlay {
         // Pausing after this song is the end of the queue, as far as the player knows.
         let last = self.sleep == Some(Sleep::EndOfSong);
         let again = self.queue.repeat == queue::Repeat::One && !last;
-        let similar = self.autoplay && self.queue.repeat == queue::Repeat::Off && !last;
+        // Spotify doesn't say whether the songs it goes on with are explicit.
+        let similar = self.autoplay && !self.clean && self.queue.repeat == queue::Repeat::Off && !last;
         let songs = if last { self.queue.current().cloned().into_iter().collect() } else { self.queue.ahead() };
         let ids: Vec<_> = songs.iter().map(|t| t.id.as_str()).collect();
         let key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (ids, again, similar).hash(&mut h); h.finish() };
@@ -1020,14 +1051,46 @@ impl SkewPlay {
             self.error = "Downloads are available in the Windows app.".into();
         }
     }
+    /// Lyrics as the person wants to see them.
+    fn shown(&self, mut lyrics: lyrics::Lyrics) -> lyrics::Lyrics {
+        if self.censor { censor::lyrics(&mut lyrics); }
+        lyrics
+    }
+    pub(crate) fn set_censor(&mut self, on: bool) {
+        self.censor = on;
+        self.save_preferences();
+        if let Some(lyrics) = lyrics::kept(&self.lyrics_key).filter(|_| self.lyrics.is_some()) { self.lyrics = Some(self.shown(lyrics)); } else if on { if let Some(l) = &mut self.lyrics { censor::lyrics(l); } }
+    }
+    /// Leaves out songs marked as explicit, or lets them back in.
+    pub(crate) fn set_clean(&mut self, on: bool) {
+        self.clean = on;
+        self.save_preferences();
+        if on {
+            self.nav.retain(|t| !t.explicit);
+            for shelf in &mut self.home { shelf.tracks.retain(|t| !t.explicit); }
+            self.queue.retain(|t| !t.explicit);
+            if self.snapshot.current.as_ref().is_some_and(|t| t.explicit) && self.snapshot.playing {
+                #[cfg(feature = "desktop")] native::set_playing(false);
+                if let Some(next) = self.queue.advance(false, false) { self.start(next); }
+            }
+        } else {
+            // What was left out has to be asked for again.
+            self.refresh_home();
+            self.show_notice("Explicit songs are back. Open a list again to see them.", None);
+        }
+    }
+    /// Whether a song may be shown and played.
+    pub(crate) fn allowed(&self, track: &Track) -> bool { !(self.clean && track.explicit) }
     /// Shows the current song's lyrics: the saved copy, unless `again` asks to look them up anew.
     fn fetch_lyrics(&mut self, again: bool) {
         let Some(track) = self.snapshot.current.clone() else { return };
         self.lyrics_error.clear();
         self.lyrics_key = track.id.clone();
-        self.lyrics = if again { None } else { lyrics::saved(&track.id) };
+        self.lyrics = if again { None } else { lyrics::saved(&track.id).map(|l| self.shown(l)) };
+        if self.lyrics.is_some() { self.lyrics_loading = false; self.prefetch_lyrics(); return; }
+        // Lyrics found long ago do until there are newer ones.
+        if !again { self.lyrics = lyrics::kept(&track.id).map(|l| self.shown(l)); }
         self.lyrics_loading = self.lyrics.is_none();
-        if !self.lyrics_loading { self.prefetch_lyrics(); return; }
         let tx = self.tx.clone();
         let id = track.id.clone();
         let duration = if self.snapshot.duration > 0. { self.snapshot.duration } else { presentation::seconds(&track) };
@@ -1045,7 +1108,9 @@ impl SkewPlay {
             self.translating = Some(wanted.clone());
             self.translate_error.clear();
             let (tx, (id, to)) = (self.tx.clone(), wanted);
-            let lines: Vec<String> = lyrics.shown_lines().into_iter().map(str::to_owned).collect();
+            // The words as they are, not as they are shown: stars can't be translated.
+            let whole = lyrics::kept(&id).filter(|l| l.shown_lines().len() == lyrics.shown_lines().len());
+            let lines: Vec<String> = whole.as_ref().unwrap_or(lyrics).shown_lines().into_iter().map(str::to_owned).collect();
             std::thread::spawn(move || {
                 let result = translate::translate(&lines.iter().map(String::as_str).collect::<Vec<_>>(), &to);
                 let _ = tx.send(Message::Translated(id, to, result));
@@ -1139,11 +1204,12 @@ impl SkewPlay {
                 Message::Page(id, result) => {
                     // Results go to the view that asked for them, even if it is only in the
                     // history now; a view that is gone ignores them.
-                    let shown = self.nav.view.id == id;
+                    let (shown, clean) = (self.nav.view.id == id, self.clean);
                     let Some(view) = self.nav.find(id) else { continue };
                     view.loading = false;
                     match result {
-                        Ok(page) => {
+                        Ok(mut page) => {
+                            if clean { page.tracks.retain(|t| !t.explicit); for s in &mut page.shelves { s.tracks.retain(|t| !t.explicit); } }
                             view.fill(page);
                             #[cfg(feature="desktop")]
                             if shown && self.preview_path.is_none() && !self.snapshot.playing { native::warm(self.nav.view.songs().iter().take(6).cloned().collect()); }
@@ -1152,11 +1218,12 @@ impl SkewPlay {
                     }
                 }
                 Message::More(id, result) => {
-                    let shown = self.nav.view.id == id;
+                    let (shown, clean) = (self.nav.view.id == id, self.clean);
                     let Some(view) = self.nav.find(id) else { continue };
                     view.loading_more = false;
                     match result {
-                        Ok(page) => {
+                        Ok(mut page) => {
+                            if clean { page.tracks.retain(|t| !t.explicit); }
                             let before = view.songs().to_vec();
                             view.append(page);
                             let added = view.songs()[before.len()..].to_vec();
@@ -1172,7 +1239,8 @@ impl SkewPlay {
                     // Only while that song is still the one playing at the end of the queue.
                     let Ok(songs) = result else { continue };
                     if self.queue.current().is_none_or(|t| t.id != id) { continue; }
-                    self.queue.extend(songs.into_iter().take(40));
+                    let clean = self.clean;
+                    self.queue.extend(songs.into_iter().filter(|t| !(clean && t.explicit)).take(40));
                     if self.snapshot.finished {
                         if let Some(track) = self.queue.advance(false, true) { self.auto_started = true; self.start(track); }
                     } else {
@@ -1219,7 +1287,12 @@ impl SkewPlay {
                     if id == self.lyrics_key {
                         self.lyrics_loading = false;
                         match result {
-                            Ok(lyrics) => self.lyrics = Some(lyrics),
+                            Ok(lyrics) => {
+                                // A shift set by hand made up for the old timing, not for a new one.
+                                let moved = self.lyrics.as_ref().is_some_and(|old| old.revision < lyrics.revision && timing::compare(&lyrics.lines, &old.lines).is_none_or(|m| m.offset.abs() + m.spread > 0.2));
+                                if moved && self.lyrics_offset != 0. { self.set_lyrics_offset(0.); }
+                                self.lyrics = Some(self.shown(lyrics));
+                            }
                             Err(e) => self.lyrics_error = e,
                         }
                         self.prefetch_lyrics();
@@ -1227,11 +1300,14 @@ impl SkewPlay {
                 }
                 #[cfg(feature = "desktop")]
                 Message::Translated(id, to, result) => match result {
-                    Ok(translation) => if let Some(lyrics) = self.lyrics.as_mut().filter(|_| id == self.lyrics_key) {
-                        // Lyrics looked up anew in the meantime can have other lines.
-                        if lyrics.shown_lines().len() == translation.lines.len() {
-                            lyrics.translation = Some(translation);
-                            lyrics::store::save(&id, lyrics);
+                    Ok(translation) => if id == self.lyrics_key {
+                        // Lyrics looked up anew in the meantime can have other lines. The saved ones
+                        // keep every word, also when some are starred out here.
+                        if let Some(shown) = self.lyrics.clone().filter(|l| l.shown_lines().len() == translation.lines.len()) {
+                            let whole = lyrics::kept(&id).filter(|l| l.shown_lines().len() == translation.lines.len()).unwrap_or(shown);
+                            let whole = lyrics::Lyrics { translation: Some(translation), ..whole };
+                            lyrics::store::save(&id, &whole);
+                            self.lyrics = Some(self.shown(whole));
                         }
                         self.translating = None;
                     },
@@ -1286,6 +1362,8 @@ impl SkewPlay {
         if let Some(desktop)=&mut self.desktop {desktop.update(&self.snapshot);}
         #[cfg(all(windows,feature="desktop"))]
         self.tell_lock_screen();
+        #[cfg(feature = "desktop")]
+        self.tell_others();
         if self.snapshot.connected != self.home_connected {
             self.suggestions.clear_account();
             self.liked.clear();
@@ -1430,6 +1508,32 @@ impl SkewPlay {
     pub(crate) fn position(&self) -> f64 {
         if self.preview_fixture.is_some() { self.snapshot.position } else { self.snapshot.now() }
     }
+    /// Keeps `now.json` in the data folder up to date, for other programs of the person's own (such
+    /// as Skew) that show what plays and its lyrics. Written when something changes, not as the
+    /// song goes on: the position is that of the moment `at`.
+    #[cfg(feature = "desktop")]
+    fn tell_others(&mut self) {
+        if self.preview_path.is_some() { return; }
+        let s = &self.snapshot;
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |t| t.as_secs_f64());
+        let words = self.lyrics.as_ref().filter(|l| l.synced && !l.lines.is_empty()).and_then(|_| lyrics::store::file(&self.lyrics_key));
+        let shift = self.lyrics_offset - self.sound_delay() as f64 / 1000. * s.speed() as f64;
+        let key = format!("{:?} {} {} {:?} {shift} {}", s.current.as_ref().map(|t| &t.id), s.playing, s.speed(), words, s.duration);
+        // Where the song would be if it had simply gone on.
+        let (told, position, when) = &self.told_others;
+        let expected = position + if s.playing { (at - when) * s.speed() as f64 } else { 0. };
+        if *told == key && (self.position() - expected).abs() < 0.5 { return; }
+        let now = serde_json::json!({
+            "version": 1, "at": at, "playing": s.playing, "position": self.position(), "duration": s.duration, "speed": s.speed(),
+            "id": s.current.as_ref().map(|t| &t.id), "title": s.current.as_ref().map(|t| lyrics::clean(t).0), "artist": s.current.as_ref().map(presentation::artist),
+            // Seconds to add to the position to look a line up, and where the lines are.
+            "lyricsOffset": shift, "lyrics": words,
+        });
+        self.told_others = (key, self.position(), at);
+        let path = native::data_dir().join("now.json");
+        let fresh = path.with_extension("json.new");
+        if std::fs::write(&fresh, now.to_string()).is_ok() { let _ = std::fs::rename(&fresh, &path); }
+    }
     /// Hands the lock screen the words of the song that plays, when they are new.
     #[cfg(all(windows, feature = "desktop"))]
     fn tell_lock_screen(&mut self) {
@@ -1437,10 +1541,16 @@ impl SkewPlay {
         let song = self.snapshot.current.as_ref().filter(|_| self.lock_lyrics && !self.lyrics_loading)
             .zip(self.lyrics.as_ref().filter(|l| l.synced && !l.instrumental && !l.lines.is_empty()));
         let offset = self.lyrics_offset - self.sound_delay() as f64 / 1000.;
-        let told = song.map(|(t, l)| format!("{} {} {offset}", t.id, l.lines.len())).unwrap_or_default();
+        let told = song.map(|(t, l)| format!("{} {} {:?} {offset}", t.id, l.lines.len(), l.lines.first().map(|l| (l.time, &l.text)))).unwrap_or_default();
         if told == self.lock_told { return; }
         screen.sing(song.map(|(t, l)| lockscreen::Words { id: t.id.clone(), title: lyrics::clean(t).0, artist: presentation::artist(t), lines: l.lines.clone(), offset }));
         self.lock_told = told;
+    }
+    /// The colours of this song's lyrics.
+    pub(crate) fn lyric_paints(&self) -> theme::Paints {
+        // The other colour has to be another one, so covers of one colour get its neighbour.
+        let second = if self.second_accent() == theme::accent_from(self.secondary) { self.secondary } else { let [r, g, b, _] = self.second_accent().to_array(); [r, g, b].map(|c| c as f32 / 255.) };
+        theme::paints(self.accent, second)
     }
     /// The cover's other colour, as bright as the accent, and never the same.
     pub(crate) fn second_accent(&self) -> egui::Color32 {
@@ -1456,6 +1566,59 @@ impl SkewPlay {
     }
     /// The place in the song that is heard now, by the lyrics' clock.
     pub(crate) fn lyrics_time(&self) -> f64 { self.position() + self.lyrics_offset - self.sound_delay() as f64 / 1000. * self.snapshot.speed() as f64 }
+    /// Whether a click anywhere pauses the song: when the lyrics have the whole screen.
+    pub(crate) fn tap_pauses(&self, ctx: &egui::Context) -> bool { self.full_player && Self::os_fullscreen(ctx) }
+    /// Finds how hard the word that is being sung is stressed, once a frame.
+    pub(crate) fn feel(&mut self, lines: &[lyrics::Line], active: Option<usize>, time: f64, dt: f32) {
+        let now = active.filter(|_| self.live && self.snapshot.playing).and_then(|i| {
+            let line = &lines[i];
+            let singing = singing::Singing::of(line, lines.get(i + 1).map(|n| n.time));
+            let since = (time - line.time) as f32;
+            if since > singing.length + 0.15 { return None; }
+            let reached = singing.reached(since) as usize;
+            let (from, word) = ui::kinetic::words(&line.text).into_iter().rev().find(|w| w.0 <= reached)?;
+            // Its player shares no sound, so what plays there can't be heard.
+            let heard = if self.snapshot.spotify { 0. } else { stress::heard(self.sound_delay() / 1000.) };
+            Some((i, from, heard.max(stress::written(&word, &line.text, singing.holding(from, since)))))
+        });
+        self.stressed.step(now, dt);
+    }
+    /// The stressed words of a line, for `script::paint_swollen`.
+    pub(crate) fn swells(&self, index: usize, text: &str, most: f32) -> Vec<script::Swell> {
+        ui::kinetic::words(text).into_iter().filter_map(|(from, word)| { let s = self.stressed.of(index, from); (s > 0.004).then(|| (from, from + word.chars().count(), 1. + most * s)) }).collect()
+    }
+    /// Pauses or goes on with the song, for a click on its lyrics.
+    pub(crate) fn tap(&mut self, now: f64) {
+        self.tapped = Some((now, !self.snapshot.playing));
+        self.snapshot.position = self.position();
+        self.snapshot.position_at = Some(std::time::Instant::now());
+        self.snapshot.playing = !self.snapshot.playing;
+        #[cfg(feature = "desktop")] if self.preview_path.is_none() { native::toggle(); }
+    }
+    /// A click on the screen at none of `taken`, which have uses of their own.
+    pub(crate) fn tap_on(&mut self, ctx: &egui::Context, screen: egui::Rect, taken: &[egui::Rect]) {
+        // Something open over the view is what the click was for, if only to close it.
+        let over = self.over;
+        self.over = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
+        if over || self.over || self.snapshot.current.is_none() { return; }
+        let at = ctx.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten());
+        let Some(at) = at.filter(|p| screen.contains(*p) && !taken.iter().any(|r| r.contains(*p))) else { return };
+        // A notice or another layer over the lyrics keeps its own clicks.
+        if ctx.layer_id_at(at).is_some_and(|l| l.order > egui::Order::Middle) { return; }
+        self.tap(ctx.input(|i| i.time));
+    }
+    /// The sign that shows for a moment where the song was paused or went on.
+    pub(crate) fn tap_sign(&self, ctx: &egui::Context, middle: egui::Pos2) {
+        let Some((at, playing)) = self.tapped else { return };
+        let t = ((ctx.input(|i| i.time) - at) / 0.65) as f32;
+        if !(0. ..1.).contains(&t) { return; }
+        let fade = 1. - t * t;
+        let r = if self.live { 34. + 12. * (1. - (1. - t).powi(3)) } else { 40. };
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("tap-sign")));
+        painter.circle_filled(middle, r, egui::Color32::from_black_alpha((150. * fade) as u8));
+        icons::paint(&painter, egui::Rect::from_center_size(middle, egui::Vec2::splat(r * 0.95)), if playing { icons::Icon::Play } else { icons::Icon::Pause }, egui::Color32::from_white_alpha((235. * fade) as u8));
+        ctx.request_repaint();
+    }
     /// Goes to where the words timed at `time` are sung.
     pub(crate) fn seek_to_words(&mut self, time: f64) { self.seek(time - self.lyrics_offset); }
     /// How late the output in use sounds, in milliseconds.
@@ -1489,7 +1652,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

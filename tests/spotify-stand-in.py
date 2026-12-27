@@ -96,7 +96,7 @@ def song(i, album="Understudies"):
     uri = f"spotify:track:t{i}"
     names = ["Blinding Lights", "Levitating", "Midnight City", "Starlight", "Electric Feel", "Sweet Disposition", "Instant Crush", "Tongue Tied", "Kids", "Ribs"]
     artists = ["The Weeknd", "Dua Lipa", "M83", "Muse", "MGMT", "The Temper Trap", "Daft Punk", "GROUPLOVE", "MGMT", "Lorde"]
-    return {"uri": uri, "id": f"t{i}", "type": "track", "name": names[i % 10], "duration_ms": 180000 + 7000 * (i % 10), "artists": [{"name": artists[i % 10], "uri": "spotify:artist:ar1"}],
+    return {"uri": uri, "id": f"t{i}", "type": "track", "explicit": i % 5 == 2, "name": names[i % 10], "duration_ms": 180000 + 7000 * (i % 10), "artists": [{"name": artists[i % 10], "uri": "spotify:artist:ar1"}],
             "album": {"uri": "spotify:album:al1", "name": album, "images": [{"url": cover(i), "width": 300}]}}
 def card(kind, i):
     words = {"playlist": ["Late Night Drive", "Focus Flow", "Gym Mix", "Rainy Day", "Road Trip"], "album": ["Discovery", "Currents", "Melodrama", "Absolution", "Oracular Spectacular"], "artist": ["Daft Punk", "Lorde", "Muse", "M83", "MGMT"]}[kind]

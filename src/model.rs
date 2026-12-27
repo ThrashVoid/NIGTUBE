@@ -9,6 +9,9 @@ pub struct Track {
     pub album: String,
     /// Length in seconds, or 0 when the source doesn't say.
     pub seconds: u32,
+    /// Marked as explicit by the service it is from.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub explicit: bool,
     /// Its place in one of the account's playlists, to take it out again.
     #[serde(skip)]
     pub entry: String,

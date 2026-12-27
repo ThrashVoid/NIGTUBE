@@ -441,6 +441,8 @@ impl SkewPlay {
 
     /// Play / pause: toggles the current song, or starts the featured one when nothing plays.
     pub(crate) fn play_pause(&mut self) {
+        let refused = self.snapshot.current.clone().filter(|t| !self.snapshot.playing && !self.allowed(t));
+        if let Some(track) = refused { return self.refuse(&track); }
         if self.snapshot.current.is_some() {
             #[cfg(feature = "desktop")] native::toggle();
         } else if let Some(t) = self.featured() { self.play_selection(t); }

@@ -58,6 +58,9 @@ impl SkewPlay {
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut on, &format!("Translate into {into}")).on_hover_text("Sends the words of the songs you play to Google Translate. The language is in Settings."); });
                         if on != self.translate { self.set_translation(on, None); }
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
+                        let mut censor = self.censor;
+                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut censor, "Censor swear words"); });
+                        if censor != self.censor { self.set_censor(censor); }
                         ui.horizontal(|ui| {
                             ui.add_space(space::S);
                             let mut offset = self.lyrics_offset as f32;
@@ -74,6 +77,10 @@ impl SkewPlay {
                     if let Some(note) = self.translation_note() {
                         ui.label(text(note, Type::Caption));
                         if !self.translate_error.is_empty() && buttons::pill(ui, None, "Try again", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.set_translation(true, None); }
+                        ui.add_space(space::S);
+                    }
+                    if self.lyrics.as_ref().is_some_and(|l| l.loose && !l.unsure) && !self.lyrics_loading {
+                        ui.label(text("Timed for another version", Type::Caption)).on_hover_text("These lyrics were timed for a longer or shorter version of this song, so they may drift. “This song” in the lyrics settings moves them.");
                         ui.add_space(space::S);
                     }
                     if self.lyrics.as_ref().is_some_and(|l| l.unsure) && !self.lyrics_loading {
@@ -137,6 +144,7 @@ impl SkewPlay {
         Self::region(ctx, "full-song-info", info, egui::Margin::ZERO, |ui| {
             self.full_info(ui, &track, info.height(), !fullscreen, !short);
         });
+        if fullscreen { self.tap_on(ctx, screen, &[layout.sidebar, top, info]); self.tap_sign(ctx, screen.center()); }
         // Lyrics: from under the top bar to the window's foot; lines fade out at its edges.
         let words = Rect::from_min_max(Pos2::new(left.right() + gap, top.bottom() + FLOAT_GAP + 8.), Pos2::new(area.right(), bottom));
         // Full screen has no room for the thread's bubbles to matter: large lines take its place.
@@ -155,9 +163,14 @@ impl SkewPlay {
     fn lyrics_stage(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32, fullscreen: bool) {
         self.full_card = None;
         let resting = fullscreen && self.live && self.snapshot.playing && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !egui::Popup::is_any_open(ctx);
+        // A click anywhere but on the bars pauses, and another goes on.
+        let bars = if self.stage_bare { [Rect::NOTHING; 2] } else { [layout.sidebar, layout.top] };
+        self.tap_on(ctx, screen, &bars);
+        self.tap_sign(ctx, screen.center());
         let away = ctx.animate_bool_with_time(egui::Id::new("lyrics-stage-rest"), resting, if self.live { 0.35 } else { 0. });
         let (sidebar, top) = (layout.sidebar, layout.top);
         let gone = away > 0.5;
+        self.stage_bare = gone;
         if gone {
             self.background(ctx, screen, &[(Rect::NOTHING, 0.), (Rect::NOTHING, 0.), (Rect::NOTHING, 0.)]);
             if resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
@@ -210,9 +223,15 @@ impl SkewPlay {
         ui.add_space(space::S);
         let (title, _) = lyrics::clean(track);
         let title_font = if title_type == Type::Hero { theme::hero_for(width, 360.) } else { title_type };
+        if crate::script::needs(&title) { 
+            let laid = crate::script::Laid::new(ui.painter(), &title, &font(title_font), width);
+            let (r, _) = ui.allocate_exact_size(laid.size(), egui::Sense::hover());
+            crate::script::paint(ui.painter(), &laid, r.min, &[], 0., |_| color::TEXT);
+        } else {
         let mut job = egui::text::LayoutJob::simple(title, font(title_font), color::TEXT, width);
         job.wrap.max_rows = 2;
         ui.add(egui::Label::new(job).selectable(false));
+        }
         ui.add_space(space::S);
         ui.add(egui::Label::new(text(presentation::artist(track), artist_type).color(color::TEXT_2).family(egui::FontFamily::Proportional)).truncate().selectable(false));
         self.spotify_line(ui, track);

@@ -7,7 +7,8 @@
 use crate::lyrics::{self, Line};
 use crate::theme::{self, color};
 use crate::{presentation, SkewPlay};
-use super::float_lyrics::{step, sweep, Spring, LEAD};
+use super::float_lyrics::{smoothstep, step, Spring, FEATHER, LEAD};
+use crate::{singing::Singing, script::{self, Laid}};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// Gap between two bubbles from the same side, and the extra gap when the side changes.
@@ -58,9 +59,12 @@ struct Bubble {
     right: bool,
     /// 1 for the line being sung, 0 for history; eases between them.
     lit: f32,
-    galley: std::sync::Arc<egui::Galley>,
+    galley: Laid,
+    /// When its letters are sung, for the line that is.
+    pace: Option<Singing>,
+    widths: Vec<f32>,
     /// The translation, under the words.
-    under: Option<std::sync::Arc<egui::Galley>>,
+    under: Option<Laid>,
     pad: Vec2,
     radius: f32,
     size: Vec2,
@@ -146,14 +150,20 @@ impl SkewPlay {
             let size = small + (big - small) * lit;
             let font = if lit > 0.5 { egui::FontId::new(size, theme::strong()) } else { egui::FontId::proportional(size) };
             let pad = Vec2::new(14. + 6. * lit, 8. + 5. * lit) * scale;
-            let galley = ui.painter().layout(lines[index].text.trim().to_string(), font, Color32::WHITE, max_bubble - 2. * pad.x);
+            let galley = Laid::new(ui.painter(), &lines[index].text, &font, max_bubble - 2. * pad.x);
+            let pace = (lit > 0.01).then(|| Singing::of(&lines[index], lines.get(index + 1).map(|n| n.time)));
+            // A word that is held opens up while the voice stays on it, and its bubble with it.
+            let widths = pace.as_ref().filter(|_| animate).map(|p| p.widths(&lines[index].text, (position - lines[index].time) as f32, smoothstep(lit))).unwrap_or_default();
             let under = self.translation().and_then(|t| t.line(index)).map(|words| {
-                ui.painter().layout(words.to_owned(), egui::FontId::proportional((size * 0.62).max(14. * scale)), Color32::WHITE, max_bubble - 2. * pad.x)
+                Laid::new(ui.painter(), words, &egui::FontId::proportional((size * 0.62).max(14. * scale)), max_bubble - 2. * pad.x)
             });
             let mut size = galley.size();
+            if !widths.is_empty() {
+                size.x = galley.rows(&ctx).iter().map(|r| { let to = script::stretched(r, &widths, max_bubble - 2. * pad.x - r.rect.width()); to(r.rect.right()) - to(r.rect.left()) }).fold(size.x, f32::max);
+            }
             if let Some(u) = &under { size = Vec2::new(size.x.max(u.size().x), size.y + UNDER + u.size().y); }
             let size = size + 2. * pad;
-            Bubble { index, right: side[index], lit, galley, under, pad, radius: (16. + 6. * lit) * scale, size }
+            Bubble { index, right: side[index], lit, galley, pace, widths, under, pad, radius: (16. + 6. * lit) * scale, size }
         }).collect();
         // Keep only what can still be seen (and a little more for scrolling back).
         let mut total = 0.;
@@ -202,6 +212,9 @@ impl SkewPlay {
 
         let painter = ui.painter_at(Rect::from_min_max(Pos2::new(area.left(), body.top()), area.max));
         let accent = theme::accent(&ctx);
+        let paints = self.lyric_paints();
+        self.feel(&lines, active, position, dt);
+        if self.stressed.any() { moving = true; }
         let mut seek = None;
         for (n, b) in bubbles.iter().enumerate() {
             let top = self.thread_springs[b.index].map_or(0., |s| s.offset);
@@ -241,20 +254,16 @@ impl SkewPlay {
             crate::buttons::focus_ring(ui, &response, rect, b.radius);
 
             let at = rect.min + b.pad;
-            // History reads in TEXT_2; the sung line starts in a cool, quieter tone and fills
-            // with white word by word as it is sung.
-            let unsung = theme::mix(color::TEXT_3, Color32::from_rgb(150, 178, 222), 0.55);
-            let resting = theme::mix(color::TEXT_2, unsung, b.lit).gamma_multiply(alpha);
-            painter.galley_with_override_text_color(at, b.galley.clone(), resting);
+            // Old lines rest in a pale shade of the song's colour; the sung one starts quieter and
+            // fills with the colour itself, letter by letter.
+            let resting = theme::mix(paints.text.gamma_multiply(0.82), paints.rest, b.lit).gamma_multiply(alpha);
+            let reached = match &b.pace { Some(p) if animate && active == Some(b.index) => { let since = (position - lines[b.index].time) as f32; if since < p.length { moving = true; } p.reached(since) } _ => f32::MAX };
+            let side = |l: &Laid| if l.rtl() { rect.right() - b.pad.x - l.size().x } else { at.x };
+            let full = paints.sung.gamma_multiply(alpha);
+            script::paint_swollen(&painter, &b.galley, Pos2::new(side(&b.galley), at.y), &b.widths, max_bubble - 2. * b.pad.x, &self.swells(b.index, &lines[b.index].text, 0.10), |letter| theme::mix(resting, full, b.lit * smoothstep((reached - letter) / FEATHER + 0.5)));
             if let Some(under) = &b.under {
                 let tone = theme::mix(color::TEXT_3, color::TEXT_2, b.lit).gamma_multiply(alpha);
-                painter.galley_with_override_text_color(at + Vec2::new(0., b.galley.size().y + UNDER), under.clone(), tone);
-            }
-            if b.lit > 0.01 {
-                let chars = lines[b.index].text.chars().count();
-                let filled = if animate && active == Some(b.index) { sweep(position, lines[b.index].time, lines.get(b.index + 1).map(|n| n.time), chars) } else { 1. };
-                if filled < 1. { moving = true; }
-                super::float_lyrics::paint_fill(&painter, &b.galley, at, filled, color::TEXT.gamma_multiply(alpha * b.lit));
+                script::paint(&painter, under, Pos2::new(side(under), at.y + b.galley.size().y + UNDER), &[], 0., |_| tone);
             }
         }
 
@@ -292,7 +301,7 @@ fn smooth(t: f32) -> f32 {
 mod tests {
     use super::*;
 
-    fn line(text: &str) -> Line { Line { time: 0., text: text.into() } }
+    fn line(text: &str) -> Line { Line { text: text.into(), ..Default::default() } }
 
     #[test]
     fn lines_take_turns_in_pairs_and_ad_libs_answer_from_the_other_side() {

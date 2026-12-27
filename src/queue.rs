@@ -73,6 +73,8 @@ impl Queue {
  }
  pub fn add(&mut self,track:Track,next:bool){let at=if next{self.cursor.map(|i|i+1).unwrap_or(0)}else{self.tracks.len()};self.tracks.insert(at,track);if next{self.play_next=true;}self.bag.clear();self.history.clear();self.shuffle_started=false;}
  pub fn remove(&mut self,index:usize){if index>=self.tracks.len(){return;}self.tracks.remove(index);self.play_next=false;self.shuffle_started=false;self.cursor=match self.cursor{Some(c) if c==index=>index.checked_sub(1),Some(c) if c>index=>Some(c-1),c=>c};self.bag.clear();self.history.clear();self.shuffle_started=false;}
+ /// Drops the songs that `keep` turns down, except the current one.
+ pub fn retain(&mut self,keep:impl Fn(&Track)->bool){for i in (0..self.tracks.len()).rev(){if Some(i)!=self.cursor&&!keep(&self.tracks[i]){self.remove(i);}}}
  pub fn reorder(&mut self,from:usize,to:usize){if from>=self.tracks.len()||to>=self.tracks.len()||from==to{return;}self.play_next=false;let cursor=self.cursor;let track=self.tracks.remove(from);self.tracks.insert(to,track);self.cursor=cursor.map(|c|if c==from{to}else if from<c&&c<=to{c-1}else if to<=c&&c<from{c+1}else{c});self.bag.clear();self.history.clear();self.shuffle_started=false;}
  fn fill_bag(&mut self){self.shuffle_started=true;self.bag=(0..self.tracks.len()).filter(|i|Some(*i)!=self.cursor).collect();for i in (1..self.bag.len()).rev(){let j=random(i+1);self.bag.swap(i,j);}}
  pub fn toggle_shuffle(&mut self){self.shuffle=!self.shuffle;self.bag.clear();self.history.clear();self.shuffle_started=false;}
@@ -116,6 +118,11 @@ impl Queue {
 }
 #[cfg(test)] mod tests{
  use super::*;fn t(n:usize)->Track{Track{id:n.to_string(),..Default::default()}}fn q()->Queue{let mut q=Queue::default();q.seed((0..4).map(t).collect(),&t(0));q}
+ #[test]fn explicit_songs_leave_the_queue_but_not_the_one_that_plays(){
+  let mut q=Queue::default();let songs:Vec<_>=(0..5).map(|n|Track{id:n.to_string(),explicit:n%2==0,..Default::default()}).collect();
+  q.seed(songs.clone(),&songs[2]);q.retain(|t|!t.explicit);
+  assert_eq!(q.tracks.iter().map(|t|t.id.as_str()).collect::<Vec<_>>(),["1","2","3"]);assert_eq!(q.current().unwrap().id,"2");
+ }
  #[test]
  fn a_player_of_its_own_is_followed() {
   let t=|id:&str|Track{id:id.into(),..Default::default()};

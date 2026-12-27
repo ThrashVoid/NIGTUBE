@@ -56,6 +56,11 @@ impl SkewPlay {
         note(ui, "While the PC is locked, the player on the lock screen shows the line being sung as it is sung. Songs without timed lyrics show their name.");
 
         ui.add_space(space::M);
+        let mut censor = self.censor;
+        buttons::switch(ui, &mut censor, "Censor swear words in lyrics");
+        if censor != self.censor { self.set_censor(censor); }
+        note(ui, "Shows them as f***. The song itself is not changed.");
+        ui.add_space(space::M);
         let mut on = self.translate;
         buttons::switch(ui, &mut on, "Translate lyrics");
         if on != self.translate { self.set_translation(on, None); }
@@ -74,6 +79,11 @@ impl SkewPlay {
         }
 
         section(ui, "Playback");
+        let mut clean = self.clean;
+        buttons::switch(ui, &mut clean, "Hide explicit songs");
+        if clean != self.clean { self.set_clean(clean); }
+        note(ui, "Leaves out songs that YouTube Music or Spotify marks as explicit, in lists, the queue and similar songs, and doesn't play them. Songs without that mark, such as your own files, stay.");
+        ui.add_space(space::M);
         let autoplay = self.autoplay;
         buttons::switch(ui, &mut self.autoplay, "Keep playing similar songs");
         note(ui, "When the queue runs out, go on with songs like the last one.");
