@@ -23,6 +23,7 @@ mod stream_audio;
 #[cfg(feature="desktop")]
 mod player_api;
 mod trace;
+mod translate;
 mod pace;
 mod palette;
 mod presentation;
@@ -52,6 +53,10 @@ mod signin;
 mod crash;
 #[cfg(feature="desktop")]
 mod ytdlp;
+#[cfg(feature="desktop")]
+mod discord;
+#[cfg(feature="desktop")]
+mod lastfm;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
@@ -122,6 +127,9 @@ enum Message {
     Home(u64, Result<HomeFeed, music::MusicError>, bool),
     Login(Result<(), String>),
     Lyrics(String, Result<lyrics::Lyrics, String>),
+    /// A song's words in another language, by track id and language.
+    #[cfg(feature = "desktop")]
+    Translated(String, String, Result<translate::Translation, String>),
     /// A cover's colours and backdrop, by track id; `None` if the picture can't be read.
     Art(String, Option<cover_loader::Art>),
     /// The smudged cover of a song, for the backdrop while it plays.
@@ -177,6 +185,8 @@ pub(crate) struct PlaylistPicker {
     pub error: String,
 }
 struct Nigtube {
+    #[cfg(feature = "desktop")]
+    services: ui::services::Services,
     sleep: Option<Sleep>,
     /// The volume, in percent, to go back to after muting.
     unmuted: f32,
@@ -211,6 +221,12 @@ struct Nigtube {
     lyric_motion_key: String,
     /// Lyrics shown as a text thread (default) or as the floating, Apple Music-style column.
     lyrics_thread: bool,
+    /// The translation is shown under the lyrics, in this language.
+    translate: bool,
+    translate_to: String,
+    /// The song and language being translated or last tried, and what went wrong.
+    translating: Option<(String, String)>,
+    translate_error: String,
     /// Text-thread lyrics: per-line springs, the reader's scroll back through history, and the
     /// lyrics they belong to.
     thread_springs: Vec<Option<ui::float_lyrics::Spring>>,
@@ -404,7 +420,11 @@ impl Nigtube {
         };
         #[cfg(not(feature = "desktop"))]
         let restored = queue::Queue::default();
+        #[cfg(feature = "desktop")]
+        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") { lastfm::start(); }
         Self {
+            #[cfg(feature = "desktop")]
+            services: ui::services::Services::load(&preferences),
             sleep: None,
             unmuted: 50.,
             mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
@@ -428,6 +448,10 @@ impl Nigtube {
             lyric_springs: Vec::new(),
             lyric_scroll: 0.,
             lyrics_thread: preferences["lyricsThread"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-floating-lyrics"),
+            translate: preferences["translate"].as_bool().unwrap_or(false),
+            translate_to: preferences["translateTo"].as_str().filter(|c| translate::name(c).is_some()).unwrap_or("en").into(),
+            translating: None,
+            translate_error: String::new(),
             thread_springs: Vec::new(),
             thread_scroll: 0.,
             thread_key: String::new(),
@@ -928,6 +952,39 @@ impl Nigtube {
         let duration = if self.snapshot.duration > 0. { self.snapshot.duration } else { presentation::seconds(&track) };
         lyrics::fetch(track, duration, move |result| { let _ = tx.send(Message::Lyrics(id, result)); });
     }
+    /// Has the current lyrics translated, once, when that is wanted and Now Playing shows them.
+    fn translate_lyrics(&mut self) {
+        #[cfg(feature = "desktop")]
+        {
+            if !self.translate || !self.full_player || self.preview_path.is_some() || !translate::has_key() { return; }
+            let Some(lyrics) = self.lyrics.as_ref().filter(|l| !l.instrumental && (l.synced || !l.plain.is_empty())) else { return };
+            if lyrics.translation.as_ref().is_some_and(|t| t.to == self.translate_to) { return; }
+            let wanted = (self.lyrics_key.clone(), self.translate_to.clone());
+            if self.translating.as_ref() == Some(&wanted) { return; }
+            self.translating = Some(wanted.clone());
+            self.translate_error.clear();
+            let (tx, (id, to)) = (self.tx.clone(), wanted);
+            let lines: Vec<String> = lyrics.shown_lines().into_iter().map(str::to_owned).collect();
+            std::thread::spawn(move || {
+                let result = translate::translate(&lines.iter().map(String::as_str).collect::<Vec<_>>(), &to);
+                let _ = tx.send(Message::Translated(id, to, result));
+            });
+        }
+    }
+    /// The translation to show under the lyrics.
+    pub(crate) fn translation(&self) -> Option<&translate::Translation> {
+        self.lyrics.as_ref()?.translation.as_ref().filter(|t| self.translate && t.to == self.translate_to)
+    }
+    /// What there is to say about the translation while it isn't on screen.
+    pub(crate) fn translation_note(&self) -> Option<String> {
+        if !self.translate || self.lyrics_loading || self.lyrics.as_ref().is_none_or(|l| l.instrumental || (!l.synced && l.plain.is_empty())) { return None; }
+        let language = translate::name(&self.translate_to).unwrap_or_default();
+        if let Some(t) = self.translation() { return t.nothing_new().then(|| format!("Already in {language}")); }
+        if !self.translate_error.is_empty() { return Some(self.translate_error.clone()); }
+        #[cfg(feature = "desktop")]
+        if !translate::has_key() { return Some("Translation needs a key: see Settings".into()); }
+        self.translating.is_some().then(|| "Translating…".to_owned())
+    }
     /// Looks up the next song's lyrics once this song's are here.
     fn prefetch_lyrics(&mut self) {
         if self.preview_path.is_some() { return; }
@@ -1085,6 +1142,18 @@ impl Nigtube {
                         self.prefetch_lyrics();
                     }
                 }
+                #[cfg(feature = "desktop")]
+                Message::Translated(id, to, result) => match result {
+                    Ok(translation) => if let Some(lyrics) = self.lyrics.as_mut().filter(|_| id == self.lyrics_key) {
+                        // Lyrics looked up anew in the meantime can have other lines.
+                        if lyrics.shown_lines().len() == translation.lines.len() {
+                            lyrics.translation = Some(translation);
+                            lyrics::store::save(&id, lyrics);
+                        }
+                        self.translating = None;
+                    },
+                    Err(e) => if self.translating.as_ref().is_some_and(|t| *t == (id, to)) { self.translate_error = e; },
+                },
                 Message::UpdateInstalling => {
                     self.quit(ctx);
                 }
@@ -1152,6 +1221,8 @@ impl Nigtube {
             self.lyrics_offset = 0.;
             self.lyrics_manual_until=0.;
             self.lyrics_key.clear();
+            self.translating = None;
+            self.translate_error.clear();
             if let Some(track) = self.snapshot.current.clone() {
                 self.select_art(&track);
                 self.check_liked(&track);
@@ -1192,6 +1263,9 @@ impl Nigtube {
         if self.lyrics_key.is_empty() && self.snapshot.current.is_some() && (self.full_player || self.snapshot.audio.loaded_track == id) {
             self.fetch_lyrics(false);
         }
+        self.translate_lyrics();
+        #[cfg(feature = "desktop")]
+        self.tell_services();
         let blend = if self.live {
             1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
         } else {
@@ -1293,7 +1367,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsThread":self.lyrics_thread,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.
@@ -1545,6 +1619,7 @@ impl eframe::App for Nigtube {
                 if self.queue.tracks.is_empty(){let tracks=serde_json::from_value(fixture["queue"].clone()).unwrap_or_else(|_|vec![track.clone()]);self.queue.seed(tracks,&track);}
             }
             self.lyrics=serde_json::from_value(fixture["lyrics"].clone()).ok();
+            if let Some(to)=self.lyrics.as_ref().and_then(|l|l.translation.as_ref()).map(|t|t.to.clone()){self.translate=true;self.translate_to=to;}
             self.library=fixture["library"].as_bool().unwrap_or(false);
             if fixture["own"].as_bool()==Some(true){self.nav.view.own=true;for (i,t) in self.nav.view.tracks.iter_mut().enumerate(){t.entry=i.to_string();}}
             if let Some(on)=fixture["keep"].as_bool(){self.nav.view.keep=Some(Keep{id:self.nav.view.focus.as_ref().map(|f|f.id.trim_start_matches("browse:").to_owned()).unwrap_or_default(),on});}

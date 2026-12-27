@@ -506,13 +506,21 @@ impl Nigtube {
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
                 if response.clicked() { to = Some(line.time - self.lyrics_offset); }
+                if let Some(words) = self.translation().and_then(|t| t.line(index)) { ui.add(egui::Label::new(egui::RichText::new(words).size(size * 0.55).color(theme::mix(base, color::TEXT_2, amount))).wrap()); }
                 ui.add_space(if immersive { 18. } else { 12. });
             }
             if let Some(to) = to { self.seek(to); }
         } else if !lyrics.plain.is_empty() {
             ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);
-            ui.label(text(lyrics.plain.as_str(), Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.)));
+            let words = |words: &str| text(words, Type::Title).family(egui::FontFamily::Proportional).color(color::TEXT).line_height(Some(30.));
+            match self.translation().filter(|t| !t.nothing_new()) {
+                None => { ui.label(words(&lyrics.plain)); }
+                Some(translation) => for (index, line) in lyrics.plain.lines().enumerate() {
+                    ui.label(words(line));
+                    if let Some(under) = translation.line(index) { ui.label(text(under, Type::Label)); ui.add_space(space::XS); }
+                },
+            }
         } else {
             ui.label(text("Lyrics are unavailable for this recording.", Type::Label));
         }

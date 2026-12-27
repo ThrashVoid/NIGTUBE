@@ -40,6 +40,24 @@ impl Nigtube {
         buttons::switch(ui, &mut self.lyrics_thread, "Show lyrics as a text thread");
         note(ui, "Off, lyrics float in large lines that follow the song. Full screen always uses the large lines.");
 
+        ui.add_space(space::M);
+        let mut on = self.translate;
+        buttons::switch(ui, &mut on, "Translate lyrics");
+        if on != self.translate { self.set_translation(on, None); }
+        note(ui, "Shows each line in your language under the original. The words of the songs you play are sent to Google Translate.");
+        if self.translate {
+            ui.add_space(space::S);
+            let mut chosen = None;
+            buttons::select(ui, 240., crate::translate::name(&self.translate_to).unwrap_or_default(), "Language", |ui| {
+                let mut all = crate::translate::LANGUAGES;
+                all.sort_by_key(|(_, name)| *name);
+                for (code, name) in all { if buttons::select_option(ui, code == self.translate_to, name).clicked() { chosen = Some(code); } }
+            });
+            if chosen.is_some() { self.set_translation(true, chosen); }
+            #[cfg(feature = "desktop")]
+            self.translation_key(ui);
+        }
+
         section(ui, "Playback");
         let autoplay = self.autoplay;
         buttons::switch(ui, &mut self.autoplay, "Keep playing similar songs");
@@ -95,6 +113,12 @@ impl Nigtube {
             note(ui, "When you sign in, NIGTUBE waits by the clock without opening its window.");
             ui.add_space(space::M);
             if buttons::pill(ui, None, "Quit NIGTUBE", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.quit(ui.ctx()); }
+        }
+
+        #[cfg(feature = "desktop")]
+        {
+            section(ui, "Discord and Last.fm");
+            self.services_section(ui);
         }
 
         section(ui, "Keyboard shortcuts");
@@ -167,6 +191,15 @@ impl Nigtube {
     pub(crate) fn install_update(&mut self, release: crate::update::Release) {
         let tx = self.tx.clone();
         std::thread::spawn(move || { if crate::update::install(release) { let _ = tx.send(crate::Message::UpdateInstalling); } });
+    }
+
+    /// Turns the lyrics' translation on or off, or picks its language; also tries again after an error.
+    pub(crate) fn set_translation(&mut self, on: bool, language: Option<&str>) {
+        self.translate = on;
+        if let Some(language) = language { self.translate_to = language.to_owned(); }
+        self.translating = None;
+        self.translate_error.clear();
+        self.save_preferences();
     }
 
     /// Opens the system folder picker off the UI thread; the choice arrives as a message.

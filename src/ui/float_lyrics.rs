@@ -101,10 +101,16 @@ impl Nigtube {
             let words = if line.text.trim().is_empty() { "\u{2022}\u{2022}\u{2022}".to_string() } else { line.text.clone() };
             ui.painter().layout(words, font.clone(), Color32::WHITE, inner.width())
         }).collect();
+        // The translation, smaller, under its line.
+        let under: Vec<Option<Arc<egui::Galley>>> = (0..lines.len()).map(|i| {
+            let words = self.translation()?.line(i)?;
+            Some(ui.painter().layout(words.to_owned(), egui::FontId::proportional(size * 0.52), Color32::WHITE, inner.width()))
+        }).collect();
+        let below = size * 0.12;
         let gap = size * 0.7;
         let mut tops = Vec::with_capacity(lines.len());
         let mut y = 0.;
-        for g in &galleys { tops.push(y); y += g.size().y + gap; }
+        for (g, u) in galleys.iter().zip(&under) { tops.push(y); y += g.size().y + u.as_ref().map_or(0., |u| u.size().y + below) + gap; }
         let anchor = area.height() * ANCHOR;
         let lowest = -anchor;
         let highest = (y - gap - anchor).max(lowest);
@@ -137,7 +143,8 @@ impl Nigtube {
         let mut seek = None;
         for (index, (line, galley)) in lines.iter().zip(&galleys).enumerate() {
             let top = area.top() + tops[index] - self.lyric_springs[index].offset;
-            let rect = Rect::from_min_size(Pos2::new(inner.left(), top), galley.size());
+            let extra = under[index].as_ref().map_or(0., |u| u.size().y + below);
+            let rect = Rect::from_min_size(Pos2::new(inner.left(), top), galley.size() + Vec2::new(0., extra));
             if rect.bottom() < area.top() - 40. || rect.top() > area.bottom() + 40. { continue; }
             let distance = active.map_or(index + 1, |a| a.abs_diff(index));
             let sung = active == Some(index);
@@ -175,6 +182,13 @@ impl Nigtube {
             let resting = if response.hovered() || response.has_focus() { color::TEXT_2 } else { color::TEXT_3 };
             let base = theme::mix(resting, color::TEXT_2, lit).gamma_multiply(edge);
             let radius = if soft { blur(distance) } else { 0. };
+            if let Some(words) = &under[index] {
+                let at = Pos2::new(rect.left(), rect.top() + galley.size().y + below);
+                let tone = theme::mix(resting, color::TEXT_2, lit).gamma_multiply(edge);
+                if radius > 0. {
+                    for tap in 0..6 { painter.galley_with_override_text_color(at + Vec2::angled(tap as f32 * std::f32::consts::TAU / 6.) * radius * 0.6, words.clone(), tone.gamma_multiply(0.16)); }
+                } else { painter.galley_with_override_text_color(at, words.clone(), tone); }
+            }
             if radius > 0. {
                 // A soft line: the same text drawn as two staggered rings of faint copies, which
                 // reads as a gentle blur rather than a double image.

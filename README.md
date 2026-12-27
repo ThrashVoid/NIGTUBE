@@ -117,6 +117,14 @@ Each song is decoded on a thread of its own, about two seconds ahead of what is 
 
 Set NIGTUBE_TRACE=1 to print phase timings to stderr (release builds have no console, so also set NIGTUBE_TRACE_FILE to a file path, e.g. `$env:NIGTUBE_TRACE=1; $env:NIGTUBE_TRACE_FILE="$PWD\trace.txt"; .\NIGTUBE.exe`). Lines cover Credential Manager reads, each Music request, the configuration page, Home cache hit/miss, first shelves, continuation pages, stream lookup (direct or yt-dlp), stream open/decoder start, and click-to-audible time per song with the winning route. Trace output never includes cookies, headers, tokens or stream URLs.
 
+## Translation, Discord and Last.fm
+
+All three are off until they are set up in Settings, and each needs something only you can make.
+
+- **Lyrics translation** (`src/translate.rs`) shows each line in another language under the original, in every lyrics style. It uses Google's Cloud Translation API with your own API key, kept in Windows Credential Manager. The words of the songs you play are sent to Google. A translation is kept with the saved lyrics, so a song is translated once. The languages offered are those the text renderer draws properly; it doesn't shape scripts such as Hindi, Telugu or Arabic yet.
+- **Discord** (`src/discord.rs`) shows the song, artist, cover and time as "Listening to". It talks to the Discord app over its local pipe and needs an application ID from https://discord.com/developers/applications. Builds made with `NIGTUBE_DISCORD_APP_ID` set have it built in.
+- **Last.fm** (`src/lastfm.rs`) gets the playing song, and adds songs of more than 30 seconds to your history after half their length or four minutes of real listening. Songs heard offline wait in `lastfm-waiting.json` for up to two weeks. It needs an API key and shared secret from https://www.last.fm/api/account/create, kept in Windows Credential Manager with the session. Builds made with `NIGTUBE_LASTFM_KEY` and `NIGTUBE_LASTFM_SECRET` set have them built in.
+
 ## Listening, downloads and upkeep
 
 Search, Home, artists, albums, playlists and radio work without an account; likes and changing playlists need the YouTube Music sign-in. The queue, the song and the place in it are kept in `queue.json` and `last-played.json` in the app's data folder and come back paused at the next start. When the queue runs out, similar songs follow (Settings > Playback, or the switch in the queue). Crossfade is set there too. The player's More menu holds the sleep timer and the mini player (Ctrl+M). Settings lists every keyboard shortcut (`src/ui/keys.rs`).

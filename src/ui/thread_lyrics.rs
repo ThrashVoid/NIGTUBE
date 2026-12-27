@@ -13,6 +13,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 /// Gap between two bubbles from the same side, and the extra gap when the side changes.
 const GAP: f32 = 8.;
 const TURN_GAP: f32 = 14.;
+/// Gap between a line and its translation.
+const UNDER: f32 = 3.;
 /// Faded band under the header where old messages dissolve, in points.
 const TOP_FADE: f32 = 120.;
 
@@ -57,6 +59,8 @@ struct Bubble {
     /// 1 for the line being sung, 0 for history; eases between them.
     lit: f32,
     galley: std::sync::Arc<egui::Galley>,
+    /// The translation, under the words.
+    under: Option<std::sync::Arc<egui::Galley>>,
     pad: Vec2,
     radius: f32,
     size: Vec2,
@@ -143,8 +147,13 @@ impl Nigtube {
             let font = if lit > 0.5 { egui::FontId::new(size, theme::strong()) } else { egui::FontId::proportional(size) };
             let pad = Vec2::new(14. + 6. * lit, 8. + 5. * lit) * scale;
             let galley = ui.painter().layout(lines[index].text.trim().to_string(), font, Color32::WHITE, max_bubble - 2. * pad.x);
-            let size = galley.size() + 2. * pad;
-            Bubble { index, right: side[index], lit, galley, pad, radius: (16. + 6. * lit) * scale, size }
+            let under = self.translation().and_then(|t| t.line(index)).map(|words| {
+                ui.painter().layout(words.to_owned(), egui::FontId::proportional((size * 0.62).max(14. * scale)), Color32::WHITE, max_bubble - 2. * pad.x)
+            });
+            let mut size = galley.size();
+            if let Some(u) = &under { size = Vec2::new(size.x.max(u.size().x), size.y + UNDER + u.size().y); }
+            let size = size + 2. * pad;
+            Bubble { index, right: side[index], lit, galley, under, pad, radius: (16. + 6. * lit) * scale, size }
         }).collect();
         // Keep only what can still be seen (and a little more for scrolling back).
         let mut total = 0.;
@@ -237,6 +246,10 @@ impl Nigtube {
             let unsung = theme::mix(color::TEXT_3, Color32::from_rgb(150, 178, 222), 0.55);
             let resting = theme::mix(color::TEXT_2, unsung, b.lit).gamma_multiply(alpha);
             painter.galley_with_override_text_color(at, b.galley.clone(), resting);
+            if let Some(under) = &b.under {
+                let tone = theme::mix(color::TEXT_3, color::TEXT_2, b.lit).gamma_multiply(alpha);
+                painter.galley_with_override_text_color(at + Vec2::new(0., b.galley.size().y + UNDER), under.clone(), tone);
+            }
             if b.lit > 0.01 {
                 let chars = lines[b.index].text.chars().count();
                 let filled = if animate && active == Some(b.index) { sweep(position, lines[b.index].time, lines.get(b.index + 1).map(|n| n.time), chars) } else { 1. };

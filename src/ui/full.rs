@@ -37,6 +37,10 @@ impl Nigtube {
                         ui.set_min_width(280.);
                         buttons::menu_heading(ui, "Lyrics");
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.lyrics_thread, "Show as a text thread"); });
+                        let into = crate::translate::name(&self.translate_to).unwrap_or_default();
+                        let mut on = self.translate;
+                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut on, &format!("Translate into {into}")).on_hover_text("Sends the words of the songs you play to Google Translate. The language is in Settings."); });
+                        if on != self.translate { self.set_translation(on, None); }
                         ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
                         ui.horizontal(|ui| {
                             ui.add_space(space::S);
@@ -46,6 +50,11 @@ impl Nigtube {
                         buttons::menu_separator(ui);
                         if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(true); ui.close(); }
                     });
+                    if let Some(note) = self.translation_note() {
+                        ui.label(text(note, Type::Caption));
+                        if !self.translate_error.is_empty() && buttons::pill(ui, None, "Try again", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.set_translation(true, None); }
+                        ui.add_space(space::S);
+                    }
                     if self.lyrics.as_ref().is_some_and(|l| l.unsure) && !self.lyrics_loading {
                         ui.label(text("Lyrics matched by title only", Type::Caption)).on_hover_text("No lyrics site lists this song with its artist. These words are from a song with the same name and length, so they may not be this one's.");
                         ui.add_space(space::S);

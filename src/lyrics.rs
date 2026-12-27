@@ -18,6 +18,15 @@ pub struct Lyrics {
     /// Matched by the song's name and length alone, so they may be another song's words.
     #[serde(default)]
     pub unsure: bool,
+    /// The words in the language they were last wanted in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation: Option<crate::translate::Translation>,
+}
+impl Lyrics {
+    /// The lines as they are shown, which a translation follows.
+    pub fn shown_lines(&self) -> Vec<&str> {
+        if self.synced { self.lines.iter().map(|l| l.text.as_str()).collect() } else { self.plain.lines().collect() }
+    }
 }
 pub fn parse_lrc(input: &str) -> Vec<Line> {
     let mut lines = Vec::new();
@@ -167,6 +176,7 @@ fn decode(value: &serde_json::Value) -> Lyrics {
         artist: value["artistName"].as_str().unwrap_or("").into(),
         source: "LRCLIB".into(),
         unsure: false,
+        translation: None,
     }
 }
 
