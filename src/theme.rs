@@ -256,6 +256,10 @@ pub fn accent_from(rgb: [f32; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// White lyrics, whatever the cover.
+pub fn plain_paints() -> Paints {
+    Paints { text: Color32::from_rgb(252, 252, 254), rest: Color32::from_rgb(196, 199, 208), sung: Color32::WHITE, first: Color32::from_gray(142), second: Color32::from_rgb(92, 97, 112) }
+}
 /// The colours a song's lyrics are set in, all from its cover.
 #[derive(Clone, Copy, Debug)]
 pub struct Paints {
@@ -325,7 +329,7 @@ pub fn accent(ctx: &egui::Context) -> Color32 {
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     fonts.families.insert(strong(), fonts.families[&FontFamily::Proportional].clone());
-    for face in ["heavy", "poster", "serif"] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
+    for face in ["heavy", "poster", "serif", "slab", "bubble", "groovy", "brush", "future", "gothic"] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
     #[cfg(feature = "desktop")]
     {
         let first = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
@@ -352,7 +356,9 @@ pub fn install_fonts(ctx: &egui::Context) {
             fallback.insert(0, "UI Semibold".into());
         }
         // The faces of the moving lyrics (assets/fonts), with the usual ones for other scripts.
-        for (face, bytes) in [("heavy", &include_bytes!("../assets/fonts/ArchivoBlack-Regular.ttf")[..]), ("poster", include_bytes!("../assets/fonts/Anton-Regular.ttf")), ("serif", include_bytes!("../assets/fonts/InstrumentSerif-Italic.ttf"))] {
+        for (face, bytes) in [("heavy", &include_bytes!("../assets/fonts/ArchivoBlack-Regular.ttf")[..]), ("poster", include_bytes!("../assets/fonts/Anton-Regular.ttf")), ("serif", include_bytes!("../assets/fonts/InstrumentSerif-Italic.ttf")),
+            ("slab", include_bytes!("../assets/fonts/AlfaSlabOne-Regular.ttf")), ("bubble", include_bytes!("../assets/fonts/TitanOne-Regular.ttf")), ("groovy", include_bytes!("../assets/fonts/Shrikhand-Regular.ttf")),
+            ("brush", include_bytes!("../assets/fonts/CaveatBrush-Regular.ttf")), ("future", include_bytes!("../assets/fonts/Unbounded-ExtraBold.ttf")), ("gothic", include_bytes!("../assets/fonts/PirataOne-Regular.ttf"))] {
             fonts.font_data.insert(face.into(), egui::FontData::from_static(bytes).into());
             fonts.families.insert(FontFamily::Name(face.into()), std::iter::once(face.to_owned()).chain(fallback.iter().cloned()).collect());
         }

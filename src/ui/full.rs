@@ -35,50 +35,54 @@ impl SkewPlay {
                     }
                     let more = icons::button(ui, Icon::More, "Lyrics settings");
                     egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                        ui.set_width(380.);
-                        buttons::menu_heading(ui, "Lyrics style");
-                        let styles: Vec<Style> = Style::all().collect();
-                        ui.columns(2, |sides| for (side, styles) in sides.iter_mut().zip(styles.chunks(styles.len().div_ceil(2))) {
-                            for &style in styles {
-                                if buttons::menu_choice(side, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; self.save_preferences(); }
-                            }
-                        });
-                        if self.lyrics_style.moves() {
-                            buttons::menu_heading(ui, "Type");
-                            let faces: Vec<Face> = Face::all().collect();
-                            ui.columns(2, |sides| for (side, faces) in sides.iter_mut().zip(faces.chunks(2)) {
-                                for &face in faces {
-                                    if buttons::menu_choice(side, self.lyrics_face == face, face.name()).clicked() { self.lyrics_face = face; self.save_preferences(); }
+                        // Small screens can't show all of it at once.
+                        let tall = (ctx.content_rect().bottom() - top.bottom() - space::L).max(160.);
+                        egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
+                            ui.set_width(500.);
+                            buttons::menu_heading(ui, "Lyrics style");
+                            let styles: Vec<Style> = Style::all().collect();
+                            ui.columns(3, |sides| for (side, styles) in sides.iter_mut().zip(styles.chunks(styles.len().div_ceil(3))) {
+                                for &style in styles {
+                                    if buttons::menu_choice(side, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; self.save_preferences(); }
                                 }
                             });
-                        }
-                        buttons::menu_separator(ui);
-                        let into = crate::translate::name(&self.translate_to).unwrap_or_default();
-                        let mut on = self.translate;
-                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut on, &format!("Translate into {into}")).on_hover_text("Sends the words of the songs you play to Google Translate. The language is in Settings."); });
-                        if on != self.translate { self.set_translation(on, None); }
-                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
-                        let deep = self.deep_lyrics;
-                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.deep_lyrics, "3D letters"); });
-                        if deep != self.deep_lyrics { self.save_preferences(); }
-                        let glow = self.glow_lyrics;
-                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.glow_lyrics, "Glow"); });
-                        if glow != self.glow_lyrics { self.save_preferences(); }
-                        let mut censor = self.censor;
-                        ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut censor, "Censor swear words"); });
-                        if censor != self.censor { self.set_censor(censor); }
-                        ui.horizontal(|ui| {
-                            ui.add_space(space::S);
-                            let mut offset = self.lyrics_offset as f32;
-                            if buttons::value_slider_from(ui, "This song", &mut offset, -20.0..=20.0, " s", 300., Some(0.)) { self.set_lyrics_offset((offset as f64 * 10.).round() / 10.); }
-                        }).response.on_hover_text("Moves these lyrics against the song. Remembered for this song.");
-                        ui.horizontal(|ui| {
-                            ui.add_space(space::S);
-                            let mut delay = self.sound_delay();
-                            if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 300.) { self.set_sound_delay((delay / 10.).round() * 10.); }
-                        }).response.on_hover_text("For wireless headphones and speakers, which play a moment late: raise it until the words match. Remembered for this output.");
-                        buttons::menu_separator(ui);
-                        if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(true); ui.close(); }
+                            if self.lyrics_style.moves() {
+                                buttons::menu_heading(ui, "Type");
+                                let faces: Vec<Face> = Face::all().collect();
+                                ui.columns(3, |sides| for (side, faces) in sides.iter_mut().zip(faces.chunks(faces.len().div_ceil(3))) {
+                                    for &face in faces {
+                                        if buttons::menu_choice(side, self.lyrics_face == face, face.name()).clicked() { self.lyrics_face = face; self.save_preferences(); }
+                                    }
+                                });
+                            }
+                            buttons::menu_separator(ui);
+                            let into = crate::translate::name(&self.translate_to).unwrap_or_default();
+                            let mut on = self.translate;
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut on, &format!("Translate into {into}")).on_hover_text("Sends the words of the songs you play to Google Translate. The language is in Settings."); });
+                            if on != self.translate { self.set_translation(on, None); }
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.follow, "Follow playback"); });
+                            let deep = self.deep_lyrics;
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.deep_lyrics, "3D letters"); });
+                            if deep != self.deep_lyrics { self.save_preferences(); }
+                            let glow = self.glow_lyrics;
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.glow_lyrics, "Glow"); });
+                            if glow != self.glow_lyrics { self.save_preferences(); }
+                            let mut censor = self.censor;
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut censor, "Censor swear words"); });
+                            if censor != self.censor { self.set_censor(censor); }
+                            ui.horizontal(|ui| {
+                                ui.add_space(space::S);
+                                let mut offset = self.lyrics_offset as f32;
+                                if buttons::value_slider_from(ui, "This song", &mut offset, -20.0..=20.0, " s", 300., Some(0.)) { self.set_lyrics_offset((offset as f64 * 10.).round() / 10.); }
+                            }).response.on_hover_text("Moves these lyrics against the song. Remembered for this song.");
+                            ui.horizontal(|ui| {
+                                ui.add_space(space::S);
+                                let mut delay = self.sound_delay();
+                                if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 300.) { self.set_sound_delay((delay / 10.).round() * 10.); }
+                            }).response.on_hover_text("For wireless headphones and speakers, which play a moment late: raise it until the words match. Remembered for this output.");
+                            buttons::menu_separator(ui);
+                            if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(true); ui.close(); }
+                        });
                     });
                     if let Some(note) = self.translation_note() {
                         ui.label(text(note, Type::Caption));

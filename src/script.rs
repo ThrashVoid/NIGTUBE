@@ -27,6 +27,28 @@ pub struct Cell { pub letter: usize, pub from: f32, pub to: f32 }
 #[derive(Clone)]
 pub struct Row { pub rect: Rect, pub quads: Vec<Quad>, pub cells: Vec<Cell>, pub rtl: bool }
 
+impl Row {
+    /// Lets each picture reach half a pixel into the empty margin around it, so that its edges fade out
+    /// when it is enlarged instead of being cut off. Parts of a word that meet stay as they are.
+    pub fn soften(&mut self, ctx: &egui::Context, joined: bool) {
+        let [w, h] = ctx.fonts(|f| f.font_image_size());
+        let (first, last) = self.quads.iter().fold((f32::MAX, f32::MIN), |(l, r), q| (l.min(q.rect.left()), r.max(q.rect.right())));
+        for q in &mut self.quads {
+            let page = if q.texture == TextureId::default() { Vec2::new(w as f32, h as f32) } else { Vec2::splat(PAGE as f32) };
+            if q.uv.width() <= 0. || q.uv.height() <= 0. { continue; }
+            let more = Vec2::splat(0.5) / page;
+            let real = more * q.rect.size() / q.uv.size();
+            let (left, right) = (!joined || q.rect.left() <= first, !joined || q.rect.right() >= last);
+            if left { q.rect.min.x -= real.x; q.uv.min.x -= more.x; }
+            if right { q.rect.max.x += real.x; q.uv.max.x += more.x; }
+            q.rect.min.y -= real.y; q.uv.min.y -= more.y;
+            q.rect.max.y += real.y; q.uv.max.y += more.y;
+        }
+    }
+}
+/// Side of a texture page for shaped text, in pixels.
+const PAGE: usize = 1024;
+
 /// A text shaped here, with the textures its letters are in.
 pub struct Shaped { rows: Vec<Row>, size: Vec2, joined: bool, wide: bool, baseline: f32, _pages: Vec<TextureHandle> }
 
@@ -50,9 +72,26 @@ impl Laid {
         #[cfg(feature = "desktop")]
         if needs(text) {
             let bold = font.family != egui::FontFamily::Proportional;
-            if let Some(shaped) = shaper::lay(painter.ctx(), text, font.size, bold, width) { return Self(Kind::Shaped(shaped)); }
+            if let Some(shaped) = shaper::lay(painter.ctx(), text, font.size, bold, width, false) { return Self(Kind::Shaped(shaped)); }
         }
         Self(Kind::Ui(painter.layout(text.to_owned(), font.clone(), Color32::WHITE, width)))
+    }
+    /// The light around a text: its letters where `new` puts them, each as a blurred picture that
+    /// reaches past its edges.
+    pub fn light(painter: &egui::Painter, text: &str, font: &egui::FontId, width: f32) -> Vec<Row> {
+        #[cfg(feature = "desktop")]
+        {
+            if needs(text) {
+                let bold = font.family != egui::FontFamily::Proportional;
+                if let Some(shaped) = shaper::lay(painter.ctx(), text, font.size, bold, width, true) { return shaped.rows.clone(); }
+            }
+            let galley = painter.layout(text.to_owned(), font.clone(), Color32::WHITE, width);
+            let mut rows = Self(Kind::Ui(galley.clone())).rows(painter.ctx()).into_owned();
+            shaper::light(painter.ctx(), &galley, font, &mut rows);
+            rows
+        }
+        #[cfg(not(feature = "desktop"))]
+        Self::new(painter, text, font, width).rows(painter.ctx()).into_owned()
     }
     pub fn size(&self) -> Vec2 { match &self.0 { Kind::Ui(g) => g.size(), Kind::Shaped(s) => s.size } }
     pub fn joined(&self) -> bool { matches!(&self.0, Kind::Shaped(s) if s.joined) }
@@ -137,9 +176,12 @@ pub fn opened(widths: &Widths, forces: &[f32], most: f32) -> Vec<f32> {
 pub fn paint(painter: &egui::Painter, laid: &Laid, at: Pos2, widths: &Widths, room: f32, tint: impl Fn(f32) -> Color32) { paint_swollen(painter, laid, at, widths, room, Swell { forces: &[], most: 0. }, tint) }
 /// `paint`, with some letters larger. They stand on their line and push their neighbours aside.
 pub fn paint_swollen(painter: &egui::Painter, laid: &Laid, at: Pos2, widths: &Widths, room: f32, swell: Swell, tint: impl Fn(f32) -> Color32) {
+    paint_rows(painter, &laid.rows(painter.ctx()), at, widths, room, swell, tint)
+}
+pub fn paint_rows(painter: &egui::Painter, rows: &[Row], at: Pos2, widths: &Widths, room: f32, swell: Swell, tint: impl Fn(f32) -> Color32) {
     let mut ink = Ink::default();
     let widths = opened(widths, swell.forces, swell.most * 0.7);
-    for row in laid.rows(painter.ctx()).iter() {
+    for row in rows {
         let to = stretched(row, &widths, room - row.rect.width());
         let foot = row.rect.top() + row.rect.height() * 0.74;
         for q in &row.quads {
@@ -206,7 +248,7 @@ pub use shaper::warm;
 
 #[cfg(feature = "desktop")]
 mod shaper {
-    use super::{joined, square, Cell, Quad, Row, Shaped};
+    use super::{joined, square, PAGE, Cell, Quad, Row, Shaped};
     use cosmic_text::{Attrs, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap};
     use eframe::egui::{self, Color32, ColorImage, Pos2, Rect, TextureHandle, TextureOptions, Vec2};
     use std::{collections::HashMap, path::PathBuf, sync::{Arc, Mutex}};
@@ -220,10 +262,14 @@ mod shaper {
     pub fn dir() -> PathBuf {
         if cfg!(windows) { std::env::var_os("WINDIR").map_or_else(|| "C:/Windows".into(), PathBuf::from).join("Fonts") } else { "/usr/share/fonts".into() }
     }
-    /// Side of a texture page, in pixels.
-    const PAGE: usize = 1024;
     /// Pages in use before starting afresh: 16 MB of graphics memory.
     const PAGES: usize = 4;
+
+    /// Light is made from letters of this size, in pixels, however large it is shown: it has no
+    /// edges to lose. Other pictures are never of this size, see `build`.
+    const SOFT: f32 = 32.;
+    /// How far light reaches past a letter, in the same pixels.
+    const REACH: usize = 12;
 
     #[derive(Clone, Copy)]
     struct Glyph { page: usize, uv: Rect, offset: Vec2, size: Vec2, painted: bool }
@@ -236,7 +282,10 @@ mod shaper {
         glyphs: HashMap<CacheKey, Option<Glyph>>,
         /// Whole words of writing whose letters join, with where each stands from its start.
         words: HashMap<Vec<(CacheKey, i32, i32)>, Option<Glyph>>,
-        laid: HashMap<(String, u32, u32, bool), (Arc<Shaped>, u64)>,
+        laid: HashMap<(String, u32, u32, bool, bool), (Arc<Shaped>, u64)>,
+        /// The light of letters of the interface's own fonts, and those fonts, to draw them with.
+        lights: HashMap<(egui::FontFamily, char), Option<Glyph>>,
+        own: Option<egui::epaint::text::Fonts>,
         scale: f32,
         turn: u64,
     }
@@ -286,7 +335,48 @@ mod shaper {
     /// Light text on dark looks thin without a little more weight at its edges.
     fn weigh(a: u8) -> Color32 { let a = a as f32 / 255.; Color32::from_white_alpha(((2. * a - a * a) * 255.).round() as u8) }
 
+    /// Blurs a letter. It grows by `REACH` on every side.
+    pub(super) fn blur(from: &[u8], [w, h]: [usize; 2]) -> (Vec<u8>, [usize; 2]) {
+        let [wide, tall] = [w + 2 * REACH, h + 2 * REACH];
+        let mut to = vec![0f32; wide * tall];
+        for (y, line) in from.chunks_exact(w.max(1)).enumerate() { for (x, a) in line.iter().enumerate() { to[(y + REACH) * wide + x + REACH] = *a as f32; } }
+        // Three even blurs, one after the other, come very close to a round one.
+        let r = REACH / 3;
+        let mut line = vec![0f32; wide.max(tall)];
+        let mut run = |to: &mut [f32], start: usize, step: usize, n: usize| {
+            for (i, slot) in line[..n].iter_mut().enumerate() { *slot = to[start + i * step]; }
+            for i in 0..n { to[start + i * step] = line[i.saturating_sub(r)..(i + r + 1).min(n)].iter().sum::<f32>() / (2 * r + 1) as f32; }
+        };
+        for _ in 0..3 {
+            for y in 0..tall { run(&mut to, y * wide, 1, wide); }
+            for x in 0..wide { run(&mut to, x, wide, tall); }
+        }
+        // Thin letters give off nearly as much as heavy ones.
+        (to.into_iter().map(|a| ((1. - (-2.2 * a / 255.).exp()) * 255.).round() as u8).collect(), [wide, tall])
+    }
+
     impl Atlas {
+        /// `keep`, for the light of a letter.
+        fn keep_light(&mut self, ctx: &egui::Context, size: [usize; 2], alpha: &[u8], offset: Vec2) -> Option<Glyph> {
+            if size[0] == 0 || size[1] == 0 || alpha.len() != size[0] * size[1] { return None; }
+            let (soft, size) = blur(alpha, size);
+            self.keep(ctx, size, soft.into_iter().map(Color32::from_white_alpha).collect(), offset - Vec2::splat(REACH as f32), false)
+        }
+        /// The light of a letter of the interface's own fonts.
+        fn light(&mut self, ctx: &egui::Context, family: &egui::FontFamily, letter: char) -> Option<Glyph> {
+            let key = (family.clone(), letter);
+            if let Some(known) = self.lights.get(&key) { return *known; }
+            let fonts = self.own.get_or_insert_with(|| egui::epaint::text::Fonts::new(1024, egui::epaint::AlphaFromCoverage::Linear, ctx.fonts(|f| f.definitions().clone())));
+            let galley = fonts.with_pixels_per_point(1.).layout_no_wrap(letter.to_string(), egui::FontId::new(SOFT, family.clone()), Color32::WHITE);
+            let image = fonts.image();
+            let made = galley.rows.first().and_then(|r| r.glyphs.first()).filter(|g| !g.uv_rect.is_nothing()).and_then(|g| {
+                let [from, to] = [g.uv_rect.min, g.uv_rect.max].map(|p| p.map(usize::from));
+                let alpha: Vec<u8> = (from[1]..to[1]).flat_map(|y| (from[0]..to[0]).map(move |x| (x, y))).map(|at| image[at].a()).collect();
+                self.keep_light(ctx, [to[0] - from[0], to[1] - from[1]], &alpha, g.uv_rect.offset)
+            });
+            self.lights.insert(key, made);
+            made
+        }
         /// The picture of a glyph, drawn into a page the first time.
         fn glyph(&mut self, ctx: &egui::Context, fonts: &mut Fonts, key: CacheKey) -> Option<Glyph> {
             if let Some(known) = self.glyphs.get(&key) { return *known; }
@@ -298,11 +388,16 @@ mod shaper {
             let image = fonts.swash.get_image_uncached(&mut fonts.system, key)?;
             let (w, h) = (image.placement.width as usize, image.placement.height as usize);
             let painted = image.content == SwashContent::Color;
+            let offset = Vec2::new(image.placement.left as f32, -image.placement.top as f32);
+            if key.font_size_bits == SOFT.to_bits() {
+                let alpha: Vec<u8> = if image.content == SwashContent::Mask { image.data } else { image.data.chunks_exact(4).map(|p| p[3]).collect() };
+                return self.keep_light(ctx, [w, h], &alpha, offset);
+            }
             let pixels: Vec<Color32> = match image.content {
                 SwashContent::Mask => image.data.iter().map(|&a| weigh(a)).collect(),
                 _ => image.data.chunks_exact(4).map(|p| Color32::from_rgba_premultiplied(p[0], p[1], p[2], p[3])).collect(),
             };
-            self.keep(ctx, [w, h], pixels, Vec2::new(image.placement.left as f32, -image.placement.top as f32), painted)
+            self.keep(ctx, [w, h], pixels, offset, painted)
         }
         /// A word whose letters join, drawn as one picture so that no seams show between them.
         fn word(&mut self, ctx: &egui::Context, fonts: &mut Fonts, parts: Vec<(CacheKey, i32, i32)>) -> Option<Glyph> {
@@ -321,6 +416,7 @@ mod shaper {
                         for (to, from) in whole[(top + row) * w + left..][..wide].iter_mut().zip(line) { *to = (*to).max(*from); }
                     }
                 }
+                if parts.iter().any(|p| p.0.font_size_bits == SOFT.to_bits()) { return self.keep_light(ctx, [w, h], &whole, Vec2::new(l as f32, t as f32)); }
                 self.keep(ctx, [w, h], whole.into_iter().map(weigh).collect(), Vec2::new(l as f32, t as f32), false)
             });
             self.words.insert(parts, made);
@@ -343,21 +439,38 @@ mod shaper {
         }
     }
 
-    pub fn lay(ctx: &egui::Context, text: &str, size: f32, bold: bool, width: f32) -> Option<Arc<Shaped>> {
-        let mut atlas = ATLAS.lock().unwrap_or_else(|e| e.into_inner());
+    /// The pictures of letters, afresh if those there are were drawn for another scale, or there
+    /// are too many. What is still shown keeps its own pages until it is laid out again.
+    fn atlas<'a>(kept: &'a mut Option<Atlas>, ctx: &egui::Context) -> &'a mut Atlas {
         let scale = ctx.pixels_per_point();
-        // Letters drawn for another scale, or too many of them: start afresh. What is still shown
-        // keeps its own pages until it is laid out again.
-        if atlas.as_ref().is_none_or(|a| a.scale != scale || a.pages.len() > PAGES) { *atlas = Some(Atlas { scale, ..Default::default() }); }
-        let atlas = atlas.as_mut()?;
+        if kept.as_ref().is_some_and(|a| a.scale != scale || a.pages.len() > PAGES) { *kept = None; }
+        kept.get_or_insert_with(|| Atlas { scale, ..Default::default() })
+    }
+    /// Puts light in the place of the letters in `rows`, which are those of `galley`.
+    pub fn light(ctx: &egui::Context, galley: &egui::Galley, font: &egui::FontId, rows: &mut [Row]) {
+        let mut kept = ATLAS.lock().unwrap_or_else(|e| e.into_inner());
+        let atlas = atlas(&mut kept, ctx);
+        let back = font.size / SOFT;
+        for (row, from) in rows.iter_mut().zip(&galley.rows) {
+            let mut quads = std::mem::take(&mut row.quads).into_iter();
+            for g in from.glyphs.iter().filter(|g| !g.uv_rect.is_nothing()) {
+                let (Some(quad), Some(light)) = (quads.next(), atlas.light(ctx, &font.family, g.chr)) else { continue };
+                row.quads.push(Quad { rect: Rect::from_min_size(g.pos + from.pos.to_vec2() + light.offset * back, light.size * back), uv: light.uv, texture: atlas.pages[light.page].id(), ..quad });
+            }
+        }
+    }
+    /// Lays out a text, or with `light` what surrounds it.
+    pub fn lay(ctx: &egui::Context, text: &str, size: f32, bold: bool, width: f32, light: bool) -> Option<Arc<Shaped>> {
+        let mut kept = ATLAS.lock().unwrap_or_else(|e| e.into_inner());
+        let atlas = atlas(&mut kept, ctx);
         atlas.turn += 1;
         // Sizes in between, as while something grows, are drawn from the nearest larger one.
-        let key = (text.to_owned(), size.to_bits(), width.to_bits(), bold);
+        let key = (text.to_owned(), size.to_bits(), width.to_bits(), bold, light);
         if let Some((laid, used)) = atlas.laid.get_mut(&key) { *used = atlas.turn; return Some(laid.clone()); }
         if atlas.laid.len() > 600 { let old = atlas.turn.saturating_sub(300); atlas.laid.retain(|_, (_, used)| *used > old); }
         let laid = Arc::new(fonts(|fonts| {
             let buffer = shape(fonts, text, size, bold, width);
-            build(ctx, atlas, fonts, &buffer, text, size)
+            build(ctx, atlas, fonts, &buffer, text, size, light)
         }));
         atlas.laid.insert(key, (laid.clone(), atlas.turn));
         Some(laid)
@@ -382,7 +495,8 @@ mod shaper {
         let rect = Rect::from_min_size(((start + whole.offset) * back).to_pos2(), whole.size * back);
         let cells = &row.cells[word.1..];
         // Letters that share a glyph's place can have no width of their own.
-        let wide: Vec<Cell> = cells.iter().copied().filter(|c| c.to - c.from > 0.01).collect();
+        let mut wide: Vec<Cell> = cells.iter().copied().filter(|c| c.to - c.from > 0.01).collect();
+        wide.sort_by(|a, b| a.from.total_cmp(&b.from));
         for (i, c) in wide.iter().enumerate() {
             let (l, r) = (if i == 0 { rect.left() } else { c.from.clamp(rect.left(), rect.right()) }, if i + 1 == wide.len() { rect.right() } else { c.to.clamp(rect.left(), rect.right()) });
             if r <= l { continue; }
@@ -392,10 +506,10 @@ mod shaper {
         }
     }
 
-    fn build(ctx: &egui::Context, atlas: &mut Atlas, fonts: &mut Fonts, buffer: &Buffer, text: &str, size: f32) -> Shaped {
+    fn build(ctx: &egui::Context, atlas: &mut Atlas, fonts: &mut Fonts, buffer: &Buffer, text: &str, size: f32, light: bool) -> Shaped {
         let scale = atlas.scale;
         // The pictures are of a few fixed sizes, so that growing text doesn't fill the pages.
-        let drawn = (size * scale / 6.).ceil() * 6.;
+        let drawn = if light { SOFT } else { (size * scale / 6.).ceil() * 6. };
         let back = size / drawn;
         // Each line of the text starts this many letters and bytes into it.
         let starts: Vec<(usize, usize)> = std::iter::once((0, 0)).chain(text.char_indices().enumerate().filter(|(_, (_, c))| *c == '\n').map(|(n, (byte, _))| (n + 1, byte + 1))).collect();
@@ -469,6 +583,24 @@ mod tests {
     fn scripts_are_told_apart() {
         assert!(!needs("Señorita, it's über—naïve… 🎵 Привет Γειά tiếng Việt"));
         for s in ["तुम ही हो", "君の名は", "사랑", "حبيبي", "ฉันรัก", "你好", "நீ", "తెలుగు", "שלום"] { assert!(needs(s), "{s}"); }
+    }
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn light_is_soft_and_lies_around_its_letters() {
+        let (soft, [w, h]) = shaper::blur(&[255; 20 * 20], [20, 20]);
+        let middle = &soft[h / 2 * w..][..w];
+        assert!(middle[..w / 2].windows(2).all(|p| p[0] <= p[1] && p[1] - p[0] < 40) && middle[0] < 3 && middle[w / 2] > 200, "{middle:?}");
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            for text in ["Hold on", "तुम ही", "君の名", "حبيبي"] {
+                let font = egui::FontId::proportional(60.);
+                let bounds = |rows: &[Row]| rows.iter().flat_map(|r| &r.quads).fold(Rect::NOTHING, |b, q| b.union(q.rect));
+                let (sharp, light) = (bounds(&Laid::new(&painter, text, &font, f32::INFINITY).rows(ctx)), bounds(&Laid::light(&painter, text, &font, f32::INFINITY)));
+                let reach = 60. * 12. / 32.;
+                assert!(light.contains_rect(sharp.expand(reach - 5.)) && (light.center() - sharp.center()).length() < 4. && light.width() < sharp.width() + reach * 2. + 6., "{text}: {sharp:?} {light:?}");
+            }
+        });
     }
     #[cfg(feature = "desktop")]
     #[test]

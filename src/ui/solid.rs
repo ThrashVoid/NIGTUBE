@@ -22,8 +22,7 @@ pub(super) enum Kind {
     Flat,
     /// Just as it is: shadows and mist.
     Plain,
-    /// Light, behind everything it stands with. Its letters are laid out small, so that they are
-    /// soft at the edges when they are drawn large.
+    /// Light, behind everything it stands with.
     Glow,
 }
 pub(super) struct Mark { pub quad: Quad, pub at: [Pos2; 4], pub tint: Color32,
@@ -51,7 +50,6 @@ impl<'a> Brush<'a> {
     pub fn new(painter: &egui::Painter, page: &'a Page) -> Self { Self { painter: painter.clone(), page, kind: Kind::Solid, alone: false, depth: DEPTH, rise: 0.32, way: Vec2::new(0.45, 0.9) } }
     pub fn of(&self, kind: Kind) -> Self { Self { kind, ..self.clone() } }
     pub fn with_clip_rect(&self, clip: Rect) -> Self { Self { painter: self.painter.with_clip_rect(clip), ..self.clone() } }
-    pub fn ctx(&self) -> &egui::Context { self.painter.ctx() }
     pub fn sheet(&self, rect: Rect, radius: f32, tint: Color32) { self.page.borrow_mut().push(Drawn::Sheet(rect, radius, tint)); }
     /// `glow` is how much light it gives off, from 0 to 1.
     pub fn word(&self, id: usize, tall: f32, glow: f32, marks: Vec<Mark>) {
@@ -63,12 +61,6 @@ impl<'a> Brush<'a> {
 fn smooth(t: f32) -> f32 { let t = t.clamp(0., 1.); t * t * (3. - 2. * t) }
 /// Light of a colour: added to what is behind it, which it doesn't cover.
 pub(super) fn light(c: Color32, k: f32) -> Color32 { let f = |v: u8| (v as f32 * k).round().clamp(0., 255.) as u8; Color32::from_rgba_premultiplied(f(c.r()), f(c.g()), f(c.b()), 0) }
-/// Where copies of a letter go to light up what is around it, up to `radius` away, and the share
-/// of the light each has. They are closer together towards the middle, so it fades outwards.
-pub(super) fn halo(radius: f32) -> impl Iterator<Item = (Vec2, f32)> {
-    const TAPS: usize = 30;
-    (0..TAPS).map(move |tap| (Vec2::angled(tap as f32 * 2.399_963) * ((tap as f32 + 0.5) / TAPS as f32).powf(0.85) * radius, 1.25 / TAPS as f32))
-}
 /// The furthest any corner of a word has moved.
 fn moved(now: &Word, then: &Word) -> f32 {
     now.marks.iter().zip(&then.marks).flat_map(|(a, b)| a.at.iter().zip(b.at)).map(|(a, b)| (*a - b).length_sq()).fold(0., f32::max).sqrt()
@@ -135,9 +127,7 @@ fn words(painter: &egui::Painter, stage: Rect, paints: Paints, deep: bool, glow:
     // What is being sung gives off light in the song's colour, more where the voice leans on it.
     if glow {
         for word in group.iter().filter(|w| w.kind == Kind::Glow) {
-            for (out, share) in halo(word.tall * 0.42) {
-                press.word(word, |m, c| m.at[c] + out * (0.8 + 0.4 * hard(m, c)), |m, c| light(paints.first, share * m.tint.a() as f32 / 255. * (word.glow * 0.75 + hard(m, c) * 0.55)));
-            }
+            press.word(word, |m, c| m.at[c], |m, c| light(paints.first, m.tint.a() as f32 / 255. * (word.glow * 0.75 + hard(m, c) * 0.55)));
         }
     }
 
@@ -193,8 +183,7 @@ mod tests {
         Drawn::Word(Word { id, kind: Kind::Solid, alone: false, depth: DEPTH, way: Vec2::ZERO, clip: Rect::EVERYTHING, tall: 10., glow: 0., marks: vec![Mark { quad: Quad::blank(), at: [Pos2::new(x, 0.); 4], tint: Color32::WHITE, force: [0.; 2] }] })
     }
     #[test]
-    fn light_fades_outwards_and_covers_nothing() {
-        assert!(halo(10.).all(|(at, _)| at.length() <= 10.) && halo(10.).filter(|(at, _)| at.length() < 5.).count() * 3 > 30);
+    fn light_covers_nothing() {
         assert_eq!((light(Color32::WHITE, 0.5).a(), light(Color32::WHITE, 0.)), (0, Color32::TRANSPARENT));
     }
     #[test]

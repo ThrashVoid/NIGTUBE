@@ -216,10 +216,10 @@ impl SkewPlay {
                 // Light around the letters the voice is at.
                 if self.glow_lyrics && animate && sung && since < pace.length + 0.8 {
                     let fade = lit * edge * (1. - smoothstep((since - pace.length) / 0.8));
-                    let at = reached.min(line.text.chars().count() as f32);
-                    for (out, share) in super::solid::halo(size * 0.40) {
-                        put(out, &|l| { let near = if l > at { (at + 1.5 - l) / 1.5 } else { (l - at + 9.) / 9. }; super::solid::light(paints.first, share * 0.8 * fade * smoothstep(near)) });
-                    }
+                    let voice = reached.min(line.text.chars().count() as f32);
+                    let near = |l: f32| if l > voice { (voice + 1.5 - l) / 1.5 } else { (l - voice + 9.) / 9. };
+                    let light = Laid::light(&painter, &line.text, &font, inner.width());
+                    script::paint_rows(&painter, &light, at, &widths, inner.width() + 12., script::Swell { forces: &forces, most: 0.30 }, |l| super::solid::light(paints.first, 0.8 * fade * smoothstep(near(l))));
                     moving = true;
                 }
                 if self.deep_lyrics {

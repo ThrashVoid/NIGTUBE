@@ -47,6 +47,7 @@ mod feed;
 mod levels;
 #[cfg(feature = "desktop")]
 mod tempo;
+mod vibe;
 mod theme;
 mod ui;
 #[cfg(all(windows,feature="desktop"))]
@@ -238,6 +239,8 @@ struct SkewPlay {
     lyrics_style: ui::kinetic::Style,
     /// The type the moving styles are set in.
     lyrics_face: ui::kinetic::Face,
+    /// What the playing song looks like, by its id.
+    song_look: Option<(String, vibe::Look)>,
     /// The translation is shown under the lyrics, in this language.
     translate: bool,
     translate_to: String,
@@ -496,13 +499,14 @@ impl SkewPlay {
             lyric_springs: Vec::new(),
             lyric_scroll: 0.,
             lyrics_face: launch_args.iter().position(|a| a == "--preview-lyrics-face").and_then(|i| launch_args.get(i + 1)).map(String::as_str)
-                .or(preferences["lyricsFace"].as_str()).and_then(ui::kinetic::Face::from_key).unwrap_or(ui::kinetic::Face::Heavy),
+                // Builds before songs had looks of their own always saved these, chosen or not.
+                .or(preferences["lyricsFace"].as_str().filter(|f| preferences["songLooks"] == true || *f != "heavy")).and_then(ui::kinetic::Face::from_key).unwrap_or(ui::kinetic::Face::Match),
+            song_look: None,
             lyrics_style: {
                 use ui::kinetic::Style;
                 let asked = launch_args.iter().position(|a| a == "--preview-lyrics-style").and_then(|i| launch_args.get(i + 1));
                 if launch_args.iter().any(|a| a == "--preview-floating-lyrics") { Style::Floating }
-                // Builds before the moving styles saved none: those start with a bit of each.
-                else { asked.map(String::as_str).or(preferences["lyricsStyle"].as_str()).and_then(Style::from_key).unwrap_or(Style::Mix) }
+                else { asked.map(String::as_str).or(preferences["lyricsStyle"].as_str().filter(|s| preferences["songLooks"] == true || *s != "mix")).and_then(Style::from_key).unwrap_or(Style::Match) }
             },
             translate: preferences["translate"].as_bool().unwrap_or(false),
             translate_to: preferences["translateTo"].as_str().filter(|c| translate::name(c).is_some()).unwrap_or("en").into(),
@@ -1660,7 +1664,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

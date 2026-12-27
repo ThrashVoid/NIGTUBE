@@ -50,6 +50,7 @@ impl SkewPlay {
                 for face in super::kinetic::Face::all() { if buttons::select_option(ui, self.lyrics_face == face, face.name()).clicked() { self.lyrics_face = face; } }
             });
             if before != self.lyrics_face { self.save_preferences(); }
+            note(ui, "Match the song picks a font and movements that suit what a song says and how fast it is sung. The same song always looks the same.");
         }
         ui.add_space(space::M);
         if buttons::switch(ui, &mut self.lock_lyrics, "Lyrics on the lock screen").changed() { self.save_preferences(); }
