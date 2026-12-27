@@ -3,7 +3,7 @@ use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
-use crate::{Sleep, lyrics, presentation, queue, Nigtube};
+use crate::{Sleep, lyrics, presentation, queue, SkewPlay};
 #[cfg(all(windows, feature = "desktop"))]
 use crate::embedded;
 #[cfg(feature = "desktop")]
@@ -95,7 +95,7 @@ fn centred(ui: &mut egui::Ui, salt: impl std::hash::Hash, centre: Pos2, side: f3
     ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(Rect::from_center_size(centre, Vec2::splat(side))).layout(Layout::left_to_right(Align::Center)))
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// Opens Now Playing in the window; full screen only if Settings asks for it.
     pub(crate) fn open_full_player(&mut self, ctx: &egui::Context) {
         self.full_lyrics = false;
@@ -203,7 +203,7 @@ impl Nigtube {
             if labels {
                 egui::Image::new(&self.logo).paint_at(ui, logo);
                 let mut job = egui::text::LayoutJob::default();
-                job.append("NIGTUBE", 0., egui::TextFormat { font_id: egui::FontId::new(15., theme::strong()), color: color::TEXT.gamma_multiply(fade), extra_letter_spacing: 2.4, ..Default::default() });
+                job.append("SkewPlay", 0., egui::TextFormat { font_id: egui::FontId::new(15., theme::strong()), color: color::TEXT.gamma_multiply(fade), extra_letter_spacing: 2.4, ..Default::default() });
                 let galley = ui.painter().layout_job(job);
                 ui.painter().galley(Pos2::new(logo.right() + space::M, head.center().y - galley.size().y * 0.5), galley, color::TEXT);
                 let mut end = centred(ui, "sidebar-fold", Pos2::new(head.right() - size::HIT * 0.5, head.center().y), size::HIT);
@@ -667,7 +667,7 @@ pub(crate) fn compact_row(ui: &mut egui::Ui, track: &Track, height: f32, active:
     buttons::surface(ui, r.expand2(Vec2::new(6., 0.)), &response, active, radius::M);
     let c = Rect::from_min_size(Pos2::new(r.left(), r.center().y - size::ROW_COVER * 0.5), Vec2::splat(size::ROW_COVER));
     ui.painter().rect_filled(c, radius::S, color::SKELETON);
-    Nigtube::cover(track, c.size()).corner_radius(radius::S).paint_at(ui, c);
+    SkewPlay::cover(track, c.size()).corner_radius(radius::S).paint_at(ui, c);
     let x = c.right() + space::M;
     let max_w = r.right() - x - space::S;
     let (title, _) = lyrics::clean(track);

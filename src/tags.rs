@@ -1,5 +1,5 @@
 //! Writes a song's title, artist, album and cover into a saved M4A, in the iTunes layout every
-//! player reads (`moov/udta/meta/ilst`), so downloads show properly outside NIGTUBE.
+//! player reads (`moov/udta/meta/ilst`), so downloads show properly outside SkewPlay.
 
 #[derive(Default)]
 pub struct Tags<'a> {
@@ -138,12 +138,12 @@ mod tests {
         }
         assert!(!twice.windows(5).any(|w| w == b"First"));
     }
-    /// Files made by ffmpeg, read back by ffprobe and by the decoder NIGTUBE plays with.
+    /// Files made by ffmpeg, read back by ffprobe and by the decoder SkewPlay plays with.
     #[test]
     #[ignore = "needs ffmpeg"]
     fn other_programs_read_the_tags_and_the_audio_is_unchanged() {
         use std::process::Command;
-        let dir = std::env::temp_dir().join(format!("nigtube-tags-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skewplay-tags-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut cover = Vec::new();
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(300, 300, image::Rgb([200, 40, 90]))).write_to(&mut std::io::Cursor::new(&mut cover), image::ImageFormat::Jpeg).unwrap();

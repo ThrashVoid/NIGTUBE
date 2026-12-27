@@ -11,7 +11,7 @@
 //! gives, for good. With a good one everything works, and the odd refusal ("confirm you're not
 //! a bot") is gone on the next try. So one good ID is kept, also for the next start, and a bad
 //! one is replaced as soon as the audio server refuses it.
-//! Set `NIGTUBE_DIRECT_STREAMS=0` to always use yt-dlp.
+//! Set `SKEWPLAY_DIRECT_STREAMS=0` to always use yt-dlp.
 use crate::hold::Hold;
 use serde_json::{json, Value};
 use std::{
@@ -79,7 +79,7 @@ fn now() -> u64 {
 }
 
 pub fn enabled() -> bool {
-    std::env::var("NIGTUBE_DIRECT_STREAMS").map_or(true, |v| v != "0")
+    std::env::var("SKEWPLAY_DIRECT_STREAMS").map_or(true, |v| v != "0")
         && PAUSED_UNTIL.load(Ordering::Relaxed) <= now()
 }
 pub fn note_success() {

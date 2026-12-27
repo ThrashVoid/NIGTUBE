@@ -2,7 +2,7 @@
 //! person turns it on with a key of their own: the words of the songs they play then go to Google.
 use serde::{Deserialize, Serialize};
 
-/// Languages NIGTUBE's text drawing shows properly. Scripts that join or stack their letters
+/// Languages SkewPlay's text drawing shows properly. Scripts that join or stack their letters
 /// (Arabic, Hindi, Telugu, Thai and others) would come out broken.
 pub const LANGUAGES: [(&str, &str); 24] = [
     ("cs", "Czech"), ("da", "Danish"), ("de", "German"), ("el", "Greek"), ("en", "English"), ("es", "Spanish"),
@@ -82,7 +82,7 @@ mod service {
     }
     pub(super) fn ask(api: &str, key: &str, words: &[&str], to: &str) -> Result<Vec<String>, String> {
         static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-        let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("NIGTUBE").timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default());
+        let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("SkewPlay").timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default());
         let fields: Vec<(&str, &str)> = [("target", to), ("format", "text")].into_iter().chain(words.iter().map(|w| ("q", *w))).collect();
         let answer = client.post(api).header("X-goog-api-key", key).form(&fields).send().map_err(|_| "Couldn't reach Google Translate.")?;
         let code = answer.status().as_u16();

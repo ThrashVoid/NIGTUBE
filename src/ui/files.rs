@@ -4,7 +4,7 @@ use crate::buttons::{self, Kind};
 use crate::files;
 use crate::icons::{self, Icon};
 use crate::theme::{color, size, space, text, Type};
-use crate::Nigtube;
+use crate::SkewPlay;
 use eframe::egui::{self, Align, Layout, Vec2};
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use std::path::Path;
 pub(crate) struct Shown { find: String, sort: Sort, made_from: Option<(u64, u64, String, Sort)> }
 impl Default for Shown { fn default() -> Self { Self { find: String::new(), sort: Sort::Artist, made_from: None } } }
 
-impl Nigtube {
+impl SkewPlay {
     pub(crate) fn open_files(&mut self) {
         self.show_page("files");
         self.look_for_files();
@@ -73,12 +73,12 @@ impl Nigtube {
         if count > 0 { self.view_tracks(ui); }
         else if !some {
             ui.add_space(space::XXXL);
-            super::shell::empty_note(ui, Icon::Folder, "Play the music you already have", "Pick a folder with MP3, M4A, FLAC, OGG or WAV files. NIGTUBE plays them where they are, and leaves the files as they are.");
+            super::shell::empty_note(ui, Icon::Folder, "Play the music you already have", "Pick a folder with MP3, M4A, FLAC, OGG or WAV files. SkewPlay plays them where they are, and leaves the files as they are.");
             ui.add_space(space::L);
             self.folder_buttons(ui);
         } else if !all.looking {
             ui.add_space(space::XXXL);
-            if self.files.find.trim().is_empty() { super::shell::empty_note(ui, Icon::Music, "No music in these folders", "NIGTUBE plays MP3, M4A, FLAC, OGG and WAV files. Try another folder."); }
+            if self.files.find.trim().is_empty() { super::shell::empty_note(ui, Icon::Music, "No music in these folders", "SkewPlay plays MP3, M4A, FLAC, OGG and WAV files. Try another folder."); }
             else { super::shell::empty_note(ui, Icon::Search, "No songs found", "Try other words."); }
         }
         if let Some(shuffle) = start {

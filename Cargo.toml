@@ -1,6 +1,6 @@
 [package]
-name = "nigtube"
-version = "4.5.0"
+name = "skewplay"
+version = "4.6.0"
 edition = "2021"
 
 [build-dependencies]

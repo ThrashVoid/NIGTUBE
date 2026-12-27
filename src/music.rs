@@ -1433,7 +1433,7 @@ mod tests {
         let feed=home().expect("authenticated YouTube Music Home requires a live Music session");
         assert!(!feed.profile.is_empty());assert!(!feed.shelves.is_empty());
         println!("Verified signed-in profile and {} Home shelves",feed.shelves.len());
-        if let Ok(path)=std::env::var("NIGTUBE_HOME_REPORT"){
+        if let Ok(path)=std::env::var("SKEWPLAY_HOME_REPORT"){
             std::fs::write(path,json!({"page":"home","snapshot":{"connected":true,"volume":0.37},"home":feed.shelves,"home_profile":feed.profile}).to_string()).unwrap();
         }
     }

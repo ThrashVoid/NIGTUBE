@@ -4,7 +4,7 @@ use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
-use crate::{lyrics, presentation, Nigtube};
+use crate::{lyrics, presentation, SkewPlay};
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
 /// What happened in a Home shelf this frame (applied after all shelves are drawn).
@@ -32,7 +32,7 @@ pub(crate) enum CardAction {
     AddToPlaylist,
 }
 
-impl Nigtube {
+impl SkewPlay {
     pub(crate) fn home_page(&mut self, ui: &mut egui::Ui) {
         let expired = self.snapshot.connected && !self.home_error.is_empty();
         let guest = !self.snapshot.connected || expired || self.home_guest;

@@ -1,7 +1,7 @@
 //! Discord and Last.fm: their part of Settings, and what they are told about the music.
 use crate::buttons::{self, Kind};
 use crate::theme::{color, font, size, space, text, Type};
-use crate::{discord, lastfm, lyrics, presentation, translate, Nigtube};
+use crate::{discord, lastfm, lyrics, presentation, translate, SkewPlay};
 use eframe::egui::{self, Vec2};
 
 /// The connections as the person set them up. The Last.fm key and secret are here only until
@@ -26,7 +26,7 @@ impl Services {
     }
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// Tells Discord and Last.fm about the song, when there is something new.
     pub(crate) fn tell_services(&mut self) {
         if self.preview_path.is_some() || crate::trace::flag("--online-check") || crate::trace::flag("--bridge-check") { return; }
@@ -65,7 +65,7 @@ impl Nigtube {
             });
             return;
         }
-        note(ui, "Google asks for a key of your own, from a Google Cloud project with the Cloud Translation API turned on. NIGTUBE keeps it in Windows Credential Manager.");
+        note(ui, "Google asks for a key of your own, from a Google Cloud project with the Cloud Translation API turned on. SkewPlay keeps it in Windows Credential Manager.");
         ui.add_space(space::S);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
@@ -89,7 +89,7 @@ impl Nigtube {
         if self.services.discord {
             if discord::BUILT_IN.is_empty() {
                 ui.add_space(space::S);
-                note(ui, "Discord needs an application ID. Make an application named NIGTUBE on Discord's page, then copy its Application ID here.");
+                note(ui, "Discord needs an application ID. Make an application named SkewPlay on Discord's page, then copy its Application ID here.");
                 ui.add_space(space::S);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S;
@@ -127,13 +127,13 @@ impl Nigtube {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::M;
                     ui.add(egui::Spinner::new().size(14.).color(color::TEXT_3));
-                    ui.label(text("Allow NIGTUBE on the Last.fm page in your browser…", Type::Label));
+                    ui.label(text("Allow SkewPlay on the Last.fm page in your browser…", Type::Label));
                     if buttons::pill(ui, None, "Cancel", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { lastfm::cancel(); }
                 });
             }
             lastfm::State::Off | lastfm::State::Failed(_) => {
                 if !lastfm::built_in() {
-                    note(ui, "Last.fm needs an API key and a shared secret. Its page gives you both once you name an application. NIGTUBE keeps them in Windows Credential Manager.");
+                    note(ui, "Last.fm needs an API key and a shared secret. Its page gives you both once you name an application. SkewPlay keeps them in Windows Credential Manager.");
                     ui.add_space(space::S);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = space::S;

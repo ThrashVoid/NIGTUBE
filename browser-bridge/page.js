@@ -45,7 +45,7 @@ async function musicPageCommand(action, value) {
   if (!context.client?.clientVersion) throw new Error('Wait for Music to finish loading.');
   const cookies = document.cookie.split(';').map(s => s.trim().split(/=(.*)/s));
   const sid = cookies.find(([k]) => k === 'SAPISID')?.[1] || cookies.find(([k]) => k === '__Secure-3PAPISID')?.[1];
-  if (!sid) throw new Error('Sign in to YouTube Music in this browser, then reconnect NIGTUBE.');
+  if (!sid) throw new Error('Sign in to YouTube Music in this browser, then reconnect SkewPlay.');
   const now = Math.floor(Date.now() / 1000);
   const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(`${now} ${sid} https://music.youtube.com`));
   const hash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, '0')).join('');

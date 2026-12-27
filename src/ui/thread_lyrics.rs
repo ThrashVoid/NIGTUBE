@@ -6,7 +6,7 @@
 //! instrumental break a typing bubble shows on the side that sings next.
 use crate::lyrics::{self, Line};
 use crate::theme::{self, color};
-use crate::{presentation, Nigtube};
+use crate::{presentation, SkewPlay};
 use super::float_lyrics::{step, sweep, Spring, LEAD};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -66,7 +66,7 @@ struct Bubble {
     size: Vec2,
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// Header with the cover, artist and song, then the thread. Falls back to the plain list
     /// for unsynced, missing or loading lyrics.
     /// `header`: draw the song's cover and name above the thread (off when Now Playing

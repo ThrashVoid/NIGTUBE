@@ -5,7 +5,7 @@
 //! speed need no special care. With Animations off each line simply appears, whole and still.
 use super::float_lyrics::sung_for;
 use crate::theme::{self, color};
-use crate::{lyrics, Nigtube};
+use crate::{lyrics, SkewPlay};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Vec2};
 use std::sync::Arc;
 
@@ -131,6 +131,13 @@ struct Turn { pivot: Pos2, grow: f32, angle: f32, shift: Vec2 }
 impl Turn {
     const NONE: Self = Self { pivot: Pos2::ZERO, grow: 1., angle: 0., shift: Vec2::ZERO };
     fn grown(pivot: Pos2, grow: f32) -> Self { Self { pivot, grow, ..Self::NONE } }
+    /// The same turn, moved as little as it takes for `what` to end up inside `room`, or in its
+    /// middle where it is too large.
+    fn kept_in(self, what: Rect, room: Rect) -> Self {
+        let seen = Rect::from_points(&[what.left_top(), what.right_top(), what.left_bottom(), what.right_bottom()].map(|p| self.apply(p)));
+        let nudge = |low: f32, high: f32, from: f32, to: f32| if high - low > to - from { (from + to - low - high) * 0.5 } else { (from - low).max(0.) + (to - high).min(0.) };
+        Self { shift: self.shift + Vec2::new(nudge(seen.left(), seen.right(), room.left(), room.right()), nudge(seen.top(), seen.bottom(), room.top(), room.bottom())), ..self }
+    }
     fn apply(&self, p: Pos2) -> Pos2 {
         let d = (p - self.pivot) * self.grow;
         let (sin, cos) = self.angle.sin_cos();
@@ -316,7 +323,7 @@ impl Line<'_> {
 
     /// Words lock into one tight block while the view leans in on each as it is sung.
     fn clusters(&self) {
-        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.07, 0.09)), 6);
+        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.1, 0.1)), 6);
         let now = self.now();
         let spot = |i: usize| self.stage.center() + (set[i].0.center() - self.stage.center()) * 0.6;
         let t = ease(self.age(now) / 0.5);
@@ -324,7 +331,8 @@ impl Line<'_> {
         let closer = if self.still { 0. } else { smooth(1. - (self.since - self.length) / 0.7) };
         let lean = chance(self.index * 7 + 3) * 0.035;
         let view = Turn { pivot: look, grow: between(1., 1.10, closer) + 0.012 * self.since.min(6.), angle: if self.still { 0. } else { lean * closer }, shift: (self.stage.center() - look) * 0.45 * closer };
-        let view = if self.still { Turn::NONE } else { view };
+        let whole = set.iter().fold(Rect::NOTHING, |all, w| all.union(w.0));
+        let view = if self.still { Turn::NONE } else { view.kept_in(whole, self.stage.shrink(self.stage.height() * 0.02)) };
         for (i, (rect, row)) in set.iter().enumerate() {
             let age = self.age(i);
             if age <= 0. { continue; }
@@ -640,7 +648,7 @@ fn ink(painter: &egui::Painter, s: &str, font: &egui::FontId) -> Ink {
     Ink { cell: Rect::from_min_max(Pos2::new(own.left(), tall.top()), Pos2::new(own.right(), tall.bottom())), galley }
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// Draws the lyrics into `area` in one of the moving styles. Without timed lyrics there is
     /// nothing to move with, so those are left to the floating view.
     pub(crate) fn moving_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, style: Style) {
@@ -811,6 +819,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_turn_can_be_kept_inside_its_space() {
+        let room = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000., 600.));
+        let what = Rect::from_min_size(Pos2::new(100., 60.), Vec2::new(800., 480.));
+        for (x, y) in [(300., 0.), (-300., 200.), (0., -250.), (0., 0.)] {
+            let turn = Turn { pivot: Pos2::new(200., 100.), grow: 1.1, angle: 0.03, shift: Vec2::new(x, y) }.kept_in(what, room);
+            for corner in [what.left_top(), what.right_top(), what.left_bottom(), what.right_bottom()] { assert!(room.expand(0.1).contains(turn.apply(corner)), "{x} {y}"); }
+        }
+    }
     #[test]
     fn springs_settle_and_turns_keep_their_middle() {
         assert_eq!((spring(-1.), spring(0.)), (0., 0.));

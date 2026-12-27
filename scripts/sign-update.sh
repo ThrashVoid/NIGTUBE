@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Signs updates, so NIGTUBE installs only builds made by whoever holds the key, even if the
+# Signs updates, so SkewPlay installs only builds made by whoever holds the key, even if the
 # download site were taken over. Needs OpenSSL 3 (Git for Windows includes it).
 #
 #   scripts/sign-update.sh new-key <private-key-file>

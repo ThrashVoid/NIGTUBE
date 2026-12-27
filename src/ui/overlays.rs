@@ -2,7 +2,7 @@
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, text, Type};
-use crate::{audio, lyrics, presentation, queue, Nigtube};
+use crate::{audio, lyrics, presentation, queue, SkewPlay};
 #[cfg(all(windows, feature = "desktop"))]
 use crate::embedded;
 #[cfg(feature = "desktop")]
@@ -63,7 +63,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(space::S);
 }
 
-impl Nigtube {
+impl SkewPlay {
     pub(crate) fn suggestions_popup(&mut self, ctx: &egui::Context, bounds: Rect) {
         if !self.suggestions.open { return; }
         let mut chosen = None;
@@ -309,7 +309,7 @@ impl Nigtube {
                 dialog_title(ui, "Online audio", "Streaming uses the embedded player", &mut open);
                 ui.label("Streaming uses your browser player and its Windows sound output.");
                 ui.add_space(space::S);
-                ui.label(text("NIGTUBE's equalizer and device selector remain available for downloaded songs.", Type::Label));
+                ui.label(text("SkewPlay's equalizer and device selector remain available for downloaded songs.", Type::Label));
                 ui.add_space(space::M);
                 self.speed_slider(ui, 320.);
                 ui.add_space(space::L);
@@ -482,11 +482,11 @@ impl Nigtube {
         let mut open = true;
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(500.);
-            dialog_title(ui, "Connect YouTube Music", "Sign in once; NIGTUBE remembers you", &mut open);
+            dialog_title(ui, "Connect YouTube Music", "Sign in once; SkewPlay remembers you", &mut open);
             egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
             let in_app = cfg!(all(windows, feature = "desktop"));
             let google = crate::google_sign_in_available() && !in_app;
-            ui.add(egui::Label::new(text("Sign in with your Google account on Google's own page, inside NIGTUBE. Your password goes only to Google; NIGTUBE keeps the resulting YouTube Music session in Windows Credential Manager.", Type::Body)).wrap());
+            ui.add(egui::Label::new(text("Sign in with your Google account on Google's own page, inside SkewPlay. Your password goes only to Google; SkewPlay keeps the resulting YouTube Music session in Windows Credential Manager.", Type::Body)).wrap());
             ui.add_space(space::L);
             ui.horizontal(|ui| {
                 if in_app && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Sign in with Google", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.sign_in(false); }
@@ -509,7 +509,7 @@ impl Nigtube {
                 if buttons::link(ui, "Open YouTube Music ↗").clicked() { let _ = webbrowser_open("https://music.youtube.com/"); }
                 ui.label("1. Sign in to the right account at music.youtube.com.\n2. Press F12, open Network, filter for browse, then reload Home.\n3. Select a browse request: right-click → Copy → Copy as cURL (bash).\n4. Paste the headers below. Don't send them in chat.");
                 ui.add_space(space::S);
-                ui.add(egui::Label::new(text("These headers are login credentials. They are validated against YouTube Music and saved only in Windows Credential Manager. NIGTUBE sends them only to music.youtube.com; it does not read your browser's cookie database.", Type::Caption)).wrap());
+                ui.add(egui::Label::new(text("These headers are login credentials. They are validated against YouTube Music and saved only in Windows Credential Manager. SkewPlay sends them only to music.youtube.com; it does not read your browser's cookie database.", Type::Caption)).wrap());
                 ui.add_space(space::S);
                 egui::ScrollArea::vertical().id_salt("session_input").max_height(90.).show(ui, |ui| { crate::music_session_input(ui, &mut self.browser_headers, &mut self.browser_focus); });
                 ui.add_space(space::M);

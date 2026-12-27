@@ -13,8 +13,8 @@ pub const NEW_KEY: &str = "https://www.last.fm/api/account/create";
 const API: &str = "https://ws.audioscrobbler.com/2.0/";
 /// The key and secret built into this copy, if any: set these when building.
 const BUILT_IN: (&str, &str) = (
-    match option_env!("NIGTUBE_LASTFM_KEY") { Some(k) => k, None => "" },
-    match option_env!("NIGTUBE_LASTFM_SECRET") { Some(s) => s, None => "" },
+    match option_env!("SKEWPLAY_LASTFM_KEY") { Some(k) => k, None => "" },
+    match option_env!("SKEWPLAY_LASTFM_SECRET") { Some(s) => s, None => "" },
 );
 /// Last.fm takes nothing older than two weeks.
 const OLDEST: u64 = 14 * 86400;
@@ -37,7 +37,7 @@ struct Account { key: String, secret: String, session: String, name: String }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum State {
     #[default] Off,
-    /// The browser is open for the person to allow NIGTUBE.
+    /// The browser is open for the person to allow SkewPlay.
     Waiting,
     Connected(String),
     Failed(String),
@@ -56,7 +56,7 @@ pub fn plausible(key: &str) -> bool { key.len() == 32 && key.bytes().all(|b| b.i
 enum Trouble {
     /// No connection, or Last.fm is having a bad day: worth another try later.
     Later,
-    /// The person took NIGTUBE's permission away.
+    /// The person took SkewPlay's permission away.
     Session,
     Refused(i64, String),
 }
@@ -64,7 +64,7 @@ impl Trouble {
     fn words(self) -> String {
         match self {
             Self::Later => "Couldn't reach Last.fm. Try again in a while.".into(),
-            Self::Session => "Last.fm no longer lets NIGTUBE in. Connect it again.".into(),
+            Self::Session => "Last.fm no longer lets SkewPlay in. Connect it again.".into(),
             Self::Refused(10 | 13 | 26, _) => "Last.fm doesn't accept this API key and secret. Check both.".into(),
             Self::Refused(_, words) => format!("Last.fm says: {words}"),
         }
@@ -82,7 +82,7 @@ fn sign(fields: &[(String, String)], secret: &str) -> String {
 }
 fn call(api: &str, account: &Account, method: &str, fields: &[(String, String)]) -> Result<Value, Trouble> {
     static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("NIGTUBE").timeout(Duration::from_secs(20)).build().unwrap_or_default());
+    let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("SkewPlay").timeout(Duration::from_secs(20)).build().unwrap_or_default());
     let mut all = fields.to_vec();
     all.push(("method".into(), method.into()));
     all.push(("api_key".into(), account.key.clone()));
@@ -123,7 +123,7 @@ pub fn start() {
         tell(News::Waiting);
     });
 }
-/// Opens Last.fm in the browser and waits up to five minutes for the person to allow NIGTUBE.
+/// Opens Last.fm in the browser and waits up to five minutes for the person to allow SkewPlay.
 pub fn connect(key: &str, secret: &str, done: impl Fn() + Send + 'static) {
     let (key, secret) = if built_in() { BUILT_IN } else { (key.trim(), secret.trim()) };
     let mut account = Account { key: key.to_owned(), secret: secret.to_owned(), ..Default::default() };
@@ -144,7 +144,7 @@ pub fn connect(key: &str, secret: &str, done: impl Fn() + Send + 'static) {
 }
 fn ask(api: &str, account: &mut Account, attempt: u64) -> Result<(), String> {
     let answer = call(api, account, "auth.getToken", &[]).map_err(Trouble::words)?;
-    let token = answer["token"].as_str().ok_or("Last.fm sent an answer NIGTUBE can't read.")?.to_owned();
+    let token = answer["token"].as_str().ok_or("Last.fm sent an answer SkewPlay can't read.")?.to_owned();
     let page = url::Url::parse_with_params("https://www.last.fm/api/auth/", [("api_key", account.key.as_str()), ("token", &token)]).map_err(|e| e.to_string())?;
     webbrowser::open(page.as_str()).map_err(|_| "Couldn't open the browser.")?;
     for _ in 0..100 {
@@ -152,13 +152,13 @@ fn ask(api: &str, account: &mut Account, attempt: u64) -> Result<(), String> {
         if ATTEMPT.load(std::sync::atomic::Ordering::SeqCst) != attempt { return Err(String::new()); }
         if session(api, account, &token)? { return Ok(()); }
     }
-    Err("NIGTUBE wasn't allowed on Last.fm in time. Try again.".into())
+    Err("SkewPlay wasn't allowed on Last.fm in time. Try again.".into())
 }
 /// Turns an allowed token into a session; false while the person hasn't allowed it yet.
 fn session(api: &str, account: &mut Account, token: &str) -> Result<bool, String> {
     match call(api, account, "auth.getSession", &[("token".into(), token.to_owned())]) {
         Ok(answer) => {
-            account.session = answer["session"]["key"].as_str().ok_or("Last.fm sent an answer NIGTUBE can't read.")?.to_owned();
+            account.session = answer["session"]["key"].as_str().ok_or("Last.fm sent an answer SkewPlay can't read.")?.to_owned();
             account.name = answer["session"]["name"].as_str().unwrap_or("your account").to_owned();
             Ok(true)
         }
@@ -166,7 +166,7 @@ fn session(api: &str, account: &mut Account, token: &str) -> Result<bool, String
         Err(e) => Err(e.words()),
     }
 }
-/// Stops waiting for the person to allow NIGTUBE.
+/// Stops waiting for the person to allow SkewPlay.
 pub fn cancel() {
     ATTEMPT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     *STATE.hold() = State::Off;
@@ -346,7 +346,7 @@ mod tests {
     }
     #[test]
     fn songs_wait_until_last_fm_takes_them() {
-        let file = std::env::temp_dir().join(format!("nigtube-lastfm-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("skewplay-lastfm-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&file);
         let day = 86400;
         // Nobody answers there.
@@ -366,7 +366,7 @@ mod tests {
     }
     #[test]
     fn a_withdrawn_permission_keeps_the_songs() {
-        let file = std::env::temp_dir().join(format!("nigtube-lastfm-no-{}.json", std::process::id()));
+        let file = std::env::temp_dir().join(format!("skewplay-lastfm-no-{}.json", std::process::id()));
         let api = pretend(|_| serde_json::json!({"error": 9, "message": "Invalid session key"}));
         assert_eq!(deliver(&api, &account(), News::Heard(song("One", 100)), &file, 200), Err(Trouble::Session));
         assert!(std::fs::read_to_string(&file).unwrap().contains("One"));

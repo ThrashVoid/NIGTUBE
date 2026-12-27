@@ -1,12 +1,12 @@
 //! Opt-in phase timings for measuring load and playback latency.
 //!
-//! Set `NIGTUBE_TRACE=1` before starting NIGTUBE to print lines such as
-//! `[nigtube-trace +1234.5ms] home.page1: 412.3ms` to stderr. Only phase names,
+//! Set `SKEWPLAY_TRACE=1` before starting SkewPlay to print lines such as
+//! `[skewplay-trace +1234.5ms] home.page1: 412.3ms` to stderr. Only phase names,
 //! durations, routes and public video IDs are printed: never cookies, headers,
 //! tokens or stream URLs. Release builds on Windows have no console; set
-//! `NIGTUBE_TRACE_FILE=C:\path\trace.txt` as well to append lines to a file.
-//! Starting `NIGTUBE.exe --trace` (the installer's "NIGTUBE (timing log)"
-//! shortcut) writes "NIGTUBE trace.txt" to the Desktop instead.
+//! `SKEWPLAY_TRACE_FILE=C:\path\trace.txt` as well to append lines to a file.
+//! Starting `SkewPlay.exe --trace` (the installer's "SkewPlay (timing log)"
+//! shortcut) writes "SkewPlay trace.txt" to the Desktop instead.
 use crate::hold::Hold;
 use std::{
     collections::HashMap,
@@ -30,8 +30,8 @@ pub fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
         origin();
-        std::env::var("NIGTUBE_TRACE").is_ok_and(|v| !v.is_empty() && v != "0")
-            || std::env::var_os("NIGTUBE_TRACE_FILE").is_some_and(|v| !v.is_empty())
+        std::env::var("SKEWPLAY_TRACE").is_ok_and(|v| !v.is_empty() && v != "0")
+            || std::env::var_os("SKEWPLAY_TRACE_FILE").is_some_and(|v| !v.is_empty())
             || flag_file().is_some()
     })
 }
@@ -44,15 +44,15 @@ fn flag_file() -> Option<std::path::PathBuf> {
     }
     let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(std::path::PathBuf::from);
     let desktop = home.map(|h| h.join("Desktop")).filter(|d| d.is_dir());
-    Some(desktop.unwrap_or_default().join("NIGTUBE trace.txt"))
+    Some(desktop.unwrap_or_default().join("SkewPlay trace.txt"))
 }
 
-/// Print one trace line (no-op unless `NIGTUBE_TRACE` is set).
+/// Print one trace line (no-op unless `SKEWPLAY_TRACE` is set).
 pub fn log(phase: &str, detail: impl Display) {
     if enabled() {
-        let line = format!("[nigtube-trace +{:.1}ms] {phase}: {detail}", origin().elapsed().as_secs_f64() * 1000.);
+        let line = format!("[skewplay-trace +{:.1}ms] {phase}: {detail}", origin().elapsed().as_secs_f64() * 1000.);
         eprintln!("{line}");
-        if let Some(path) = std::env::var_os("NIGTUBE_TRACE_FILE").map(std::path::PathBuf::from).or_else(flag_file) {
+        if let Some(path) = std::env::var_os("SKEWPLAY_TRACE_FILE").map(std::path::PathBuf::from).or_else(flag_file) {
             use std::io::Write;
             static FILE: Mutex<()> = Mutex::new(());
             let _lock = FILE.lock();

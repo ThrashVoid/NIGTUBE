@@ -1,6 +1,6 @@
 //! Keeps yt-dlp, the program that finds songs when the direct lookup can't, up to date without
 //! an app update: YouTube changes often, and an old yt-dlp stops working. (The unpacked yt-dlp
-//! NIGTUBE comes with starts fastest, but can't update itself.)
+//! SkewPlay comes with starts fastest, but can't update itself.)
 //!
 //! New versions come from yt-dlp's own GitHub releases, are compared with the checksums
 //! published there, and are tried once before they are used. They live in the data folder, next
@@ -58,7 +58,7 @@ pub fn refresh(failing: bool) {
 /// starts the program and says which version it reports.
 fn fetch(releases: &str, folder: &Path, current: Option<&str>, try_out: &dyn Fn(&Path) -> Option<String>) -> Result<Option<String>, String> {
     use sha2::Digest;
-    let client = reqwest::blocking::Client::builder().https_only(!cfg!(test)).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(300)).user_agent("NIGTUBE").build().map_err(|e| e.to_string())?;
+    let client = reqwest::blocking::Client::builder().https_only(!cfg!(test)).connect_timeout(Duration::from_secs(10)).timeout(Duration::from_secs(300)).user_agent("SkewPlay").build().map_err(|e| e.to_string())?;
     let get = |url: String| client.get(url).send().and_then(|r| r.error_for_status()).map_err(|e| e.to_string());
     // The "latest" page leads to the newest release, whose address ends in its version.
     let page = get(format!("{releases}/latest"))?;
@@ -123,7 +123,7 @@ mod tests {
     }
     #[test]
     fn new_versions_are_checked_tried_and_kept() {
-        let dir = std::env::temp_dir().join(format!("nigtube-ytdlp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skewplay-ytdlp-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let good = package(&[("yt-dlp.exe", "2026.12.20"), ("_internal/python.dll", "x")]);
         let sum = |p: &[u8]| format!("{:x}", sha2::Sha256::digest(p));

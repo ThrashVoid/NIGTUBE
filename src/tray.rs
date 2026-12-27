@@ -1,4 +1,4 @@
-//! The icon by the clock: keeps NIGTUBE playing with its window closed, one copy at a time,
+//! The icon by the clock: keeps SkewPlay playing with its window closed, one copy at a time,
 //! and starting with Windows.
 use crate::desktop::Action;
 use crate::model::Snapshot;
@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
-use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
+use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_BINARY, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
 use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -84,7 +84,7 @@ impl Hook {
             data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
             data.uCallbackMessage = CALLBACK;
             data.hIcon = self.icon;
-            wide(&mut data.szTip, if look.tip.is_empty() { "NIGTUBE" } else { &look.tip });
+            wide(&mut data.szTip, if look.tip.is_empty() { "SkewPlay" } else { &look.tip });
             if look.added && Shell_NotifyIconW(NIM_MODIFY, &data).as_bool() { return; }
             // Right after signing in, the taskbar may not be there yet: `tick` tries again.
             self.tried.set(Instant::now());
@@ -169,8 +169,8 @@ impl Hook {
         add(2, "Next song", some);
         add(3, "Previous song", some);
         line();
-        add(4, "Open NIGTUBE", true);
-        add(5, "Quit NIGTUBE", true);
+        add(4, "Open SkewPlay", true);
+        add(5, "Quit SkewPlay", true);
         let chosen = unsafe {
             let _ = SetMenuDefaultItem(menu, 4, 0);
             let mut at = POINT::default();
@@ -273,7 +273,7 @@ impl Tray {
         let mut data = self.0.data();
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_NONE;
-        wide(&mut data.szInfoTitle, "NIGTUBE is still here");
+        wide(&mut data.szInfoTitle, "SkewPlay is still here");
         wide(&mut data.szInfo, "Click this icon to open it again, or right-click it to quit. Settings has a switch for this.");
         unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &data); }
     }
@@ -307,7 +307,7 @@ pub fn only_copy(quiet: bool) -> bool {
 }
 
 const RUN: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: PCWSTR = w!("NIGTUBE");
+const NAME: PCWSTR = w!("SkewPlay");
 fn command() -> Option<String> { Some(format!("\"{}\" --hidden", std::env::current_exe().ok()?.display())) }
 fn registered() -> Option<String> {
     let mut text = [0u16; 1024];
@@ -322,11 +322,32 @@ pub fn start_with_windows(on: bool) -> Result<(), String> {
         let gone = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, NAME) };
         return if gone == ERROR_FILE_NOT_FOUND { Ok(()) } else { gone.ok().map_err(|e| e.message()) };
     }
-    let text = zero_ended(&command().ok_or("NIGTUBE can't tell where it is installed")?);
+    let text = zero_ended(&command().ok_or("SkewPlay can't tell where it is installed")?);
     unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, RUN, NAME, REG_SZ.0, Some(text.as_ptr() as *const _), (text.len() * 2) as u32) }.ok().map_err(|e| e.message())
+}
+/// Carries "start with Windows" over from the app's old name, NIGTUBE, together with whether
+/// Task Manager has it switched off.
+fn adopt_old_start() {
+    const OLD: PCWSTR = w!("NIGTUBE");
+    const APPROVED: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+    unsafe {
+        if RegGetValueW(HKEY_CURRENT_USER, RUN, OLD, RRF_RT_REG_SZ, None, None, None).is_err() { return; }
+        if registered().is_none() {
+            let mut state = [0u8; 64];
+            let mut size = state.len() as u32;
+            if RegGetValueW(HKEY_CURRENT_USER, APPROVED, OLD, RRF_RT_REG_BINARY, None, Some(state.as_mut_ptr() as *mut _), Some(&mut size)).is_ok() {
+                let _ = RegSetKeyValueW(HKEY_CURRENT_USER, APPROVED, NAME, REG_BINARY.0, Some(state.as_ptr() as *const _), size);
+            }
+            // Kept under the old name if this fails, to try again next time.
+            if start_with_windows(true).is_err() { return; }
+        }
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN, OLD);
+        let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, OLD);
+    }
 }
 /// After an update went to another folder, Windows has to start that one.
 pub fn refresh_start() {
+    adopt_old_start();
     if registered().is_some_and(|now| Some(now) != command()) { let _ = start_with_windows(true); }
 }
 
@@ -351,5 +372,30 @@ mod tests {
         start_with_windows(false).unwrap();
         assert!(!starts_with_windows());
         if before.is_some() { start_with_windows(true).unwrap(); }
+    }
+    #[test]
+    #[ignore = "changes what Windows starts at sign-in: for a test machine only"]
+    fn starting_with_windows_survives_the_new_name() {
+        let approved = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+        let old = w!("NIGTUBE");
+        start_with_windows(false).unwrap();
+        let text = zero_ended("\"C:\\old\\NIGTUBE.exe\" --hidden");
+        let off = [3u8, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+        unsafe {
+            RegSetKeyValueW(HKEY_CURRENT_USER, RUN, old, REG_SZ.0, Some(text.as_ptr() as *const _), (text.len() * 2) as u32).ok().unwrap();
+            RegSetKeyValueW(HKEY_CURRENT_USER, approved, old, REG_BINARY.0, Some(off.as_ptr() as *const _), 12).ok().unwrap();
+        }
+        refresh_start();
+        assert_eq!(registered(), command());
+        let mut kept = [0u8; 12];
+        let mut size = 12;
+        unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, approved, NAME, RRF_RT_REG_BINARY, None, Some(kept.as_mut_ptr() as *mut _), Some(&mut size)).ok().unwrap();
+            assert!(RegGetValueW(HKEY_CURRENT_USER, RUN, old, RRF_RT_REG_SZ, None, None, None).is_err());
+        }
+        assert_eq!(kept, off, "still switched off in Task Manager");
+        start_with_windows(false).unwrap();
+        refresh_start();
+        assert!(!starts_with_windows(), "nothing to carry over, nothing added");
     }
 }

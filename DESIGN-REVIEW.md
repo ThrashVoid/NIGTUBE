@@ -1,4 +1,4 @@
-# NIGTUBE visual refinement
+# SkewPlay visual refinement
 
 ## References reviewed
 

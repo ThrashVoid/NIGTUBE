@@ -232,7 +232,7 @@ pub fn art_shadow(painter: &egui::Painter, rect: egui::Rect, rounding: f32, dept
     painter.add(contact.as_shape(rect.shrink(2.), rounding));
 }
 
-const ACCENT_ID: &str = "nigtube-ui-accent";
+const ACCENT_ID: &str = "skewplay-ui-accent";
 
 /// Derives a legible UI accent from the artwork palette: same hue, controlled saturation and brightness.
 pub fn accent_from(rgb: [f32; 3]) -> Color32 {

@@ -1,12 +1,12 @@
-//! "Listening to NIGTUBE" on Discord. Talks to the Discord app on this computer over its local
+//! "Listening to SkewPlay" on Discord. Talks to the Discord app on this computer over its local
 //! pipe; nothing goes over the network from here. Discord shows an application's name, so it
 //! needs an application ID, which only a person with a Discord account can make.
 use crate::hold::Hold;
 use serde_json::{json, Value};
 use std::{io::{Read, Write}, sync::{mpsc, Mutex, OnceLock}, time::{Duration, Instant}};
 
-/// The ID built into this copy, if any: set NIGTUBE_DISCORD_APP_ID when building.
-pub const BUILT_IN: &str = match option_env!("NIGTUBE_DISCORD_APP_ID") { Some(id) => id, None => "" };
+/// The ID built into this copy, if any: set SKEWPLAY_DISCORD_APP_ID when building.
+pub const BUILT_IN: &str = match option_env!("SKEWPLAY_DISCORD_APP_ID") { Some(id) => id, None => "" };
 pub const NEW_APP: &str = "https://discord.com/developers/applications";
 /// Discord takes five changes in twenty seconds.
 const PACE: Duration = Duration::from_secs(4);

@@ -6,12 +6,12 @@ use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::model::Kind as SearchKind;
-use crate::{lyrics, presentation, Nigtube};
+use crate::{lyrics, presentation, SkewPlay};
 #[cfg(feature = "desktop")]
 use crate::native;
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
-impl Nigtube {
+impl SkewPlay {
     pub(crate) fn search_page(&mut self, ui: &mut egui::Ui) {
         // The words searched for, not what is being typed for the next search.
         let words = self.nav.view.query.clone();

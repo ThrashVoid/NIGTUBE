@@ -4,7 +4,7 @@ use crate::buttons::{self, Accessory, Kind};
 use crate::icons::{self, Icon};
 use crate::model::{Keep, Track};
 use crate::theme::{color, font, size, space, text, Type};
-use crate::{nav, Message, Nigtube};
+use crate::{nav, Message, SkewPlay};
 use eframe::egui::{self, Vec2};
 
 /// Something to confirm, or to name, before it is done.
@@ -23,7 +23,7 @@ pub(crate) enum Edited {
     Removed(String),
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// Opens the page of a song's artist, or of its album.
     pub(crate) fn go_to_credits(&mut self, track: Track, album: bool) {
         self.full_player = false;
@@ -147,7 +147,7 @@ impl Nigtube {
             let (title, words, button) = match &ask {
                 Ask::Rename { .. } => ("Rename playlist", String::new(), "Rename"),
                 Ask::Delete { name, .. } => ("Delete playlist?", format!("“{name}” will be deleted from your YouTube account, on every device. The songs themselves stay on YouTube Music."), "Delete"),
-                Ask::ClearHistory => ("Clear listening history?", "NIGTUBE forgets the songs you played on this computer. The history in your YouTube account is not changed.".into(), "Clear"),
+                Ask::ClearHistory => ("Clear listening history?", "SkewPlay forgets the songs you played on this computer. The history in your YouTube account is not changed.".into(), "Clear"),
             };
             super::overlays::dialog_title(ui, title, "", &mut open);
             let mut ready = true;

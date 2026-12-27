@@ -73,14 +73,14 @@ const HISTORY: usize = 200;
 fn main() -> eframe::Result {
     crash::install();
     let preview=std::env::args().any(|a|a=="--render-preview");
-    // Windows starts NIGTUBE this way when someone signs in: playing is a click away, but no window.
+    // Windows starts SkewPlay this way when someone signs in: playing is a click away, but no window.
     let hidden=cfg!(windows)&&trace::flag("--hidden");
     #[cfg(all(windows,feature="desktop"))]
     if !["--render-preview","--online-check","--bridge-check","--integration-report"].iter().any(|a|trace::flag(a)) && !tray::only_copy(hidden) { return Ok(()); }
     native::init();
     let size=std::env::args().position(|a|a=="--preview-size").and_then(|i|std::env::args().nth(i+1)).and_then(|v|v.split_once('x').and_then(|(w,h)|Some([w.parse::<f32>().ok()?,h.parse::<f32>().ok()?]))).unwrap_or([1460.,960.]);
     let mut viewport = egui::ViewportBuilder::default()
-            .with_title("NIGTUBE")
+            .with_title("SkewPlay")
             .with_icon(brand::icon())
             .with_maximized(!preview && !hidden)
             .with_visible(!preview)
@@ -97,9 +97,9 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "NIGTUBE",
+        "SkewPlay",
         options,
-        Box::new(|cc| Ok(Box::new(Nigtube::new(cc)))),
+        Box::new(|cc| Ok(Box::new(SkewPlay::new(cc)))),
     )
 }
 #[cfg(target_arch = "wasm32")]
@@ -108,7 +108,7 @@ fn main() {
     wasm_bindgen_futures::spawn_local(async {
         let document = web_sys::window().unwrap().document().unwrap();
         let canvas = document
-            .get_element_by_id("nigtube-canvas")
+            .get_element_by_id("skewplay-canvas")
             .unwrap()
             .dyn_into::<web_sys::HtmlCanvasElement>()
             .unwrap();
@@ -116,10 +116,10 @@ fn main() {
             .start(
                 canvas,
                 eframe::WebOptions::default(),
-                Box::new(|cc| Ok(Box::new(Nigtube::new(cc)))),
+                Box::new(|cc| Ok(Box::new(SkewPlay::new(cc)))),
             )
             .await
-            .expect("NIGTUBE web renderer");
+            .expect("SkewPlay web renderer");
     });
 }
 enum Message {
@@ -159,7 +159,7 @@ enum Message {
     /// A folder with the person's own music, chosen in the system picker.
     #[cfg(feature = "desktop")]
     MusicFolder(Option<std::path::PathBuf>),
-    /// The update installer is running: close so it can replace NIGTUBE.
+    /// The update installer is running: close so it can replace SkewPlay.
     UpdateInstalling,
 }
 /// Sends a message to the window and wakes it to read it.
@@ -187,7 +187,7 @@ pub(crate) struct PlaylistPicker {
     pub busy: bool,
     pub error: String,
 }
-struct Nigtube {
+struct SkewPlay {
     #[cfg(feature = "desktop")]
     services: ui::services::Services,
     sleep: Option<Sleep>,
@@ -252,11 +252,11 @@ struct Nigtube {
     /// Started without a window, which goes away once eframe has shown it (see `main`).
     #[cfg_attr(not(all(windows,feature="desktop")),allow(dead_code))]
     hide_first: bool,
-    /// Closing the window keeps NIGTUBE by the clock, playing.
+    /// Closing the window keeps SkewPlay by the clock, playing.
     background: bool,
     /// Where the window goes was explained once.
     background_told: bool,
-    /// NIGTUBE starts when the person signs in to Windows.
+    /// SkewPlay starts when the person signs in to Windows.
     with_windows: bool,
     /// Really close this time.
     quitting: bool,
@@ -371,7 +371,7 @@ struct Nigtube {
     /// The page each card row is turned to, by view and row.
     shelf_offsets: std::collections::HashMap<(u64, usize), usize>,
 }
-impl Nigtube {
+impl SkewPlay {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         egui_extras::install_image_loaders(&cc.egui_ctx);
         // Tried before egui's HTTP loader: bounded, retrying cover downloads.
@@ -524,7 +524,7 @@ impl Nigtube {
             busy: false,
             error: String::new(),
             hidden_audio_error: String::new(),
-            notice: if launch_args.iter().all(|a| a != "--render-preview") && crash::take_crashed() { "NIGTUBE closed unexpectedly last time. Settings has the crash log.".into() } else { String::new() },
+            notice: if launch_args.iter().all(|a| a != "--render-preview") && crash::take_crashed() { "SkewPlay closed unexpectedly last time. Settings has the crash log.".into() } else { String::new() },
             notice_action: None,
             notice_since: std::time::Instant::now(),
             tx,
@@ -734,7 +734,7 @@ impl Nigtube {
         #[cfg(feature="desktop")]{let tx=self.tx.clone();std::thread::spawn(move||{let _=tx.send(Message::Login(native::login()));});}
         #[cfg(not(feature="desktop"))]{self.busy=false;self.error="Use the Windows app to sign in.".into();}
     }
-    /// Opens Google's sign-in page inside NIGTUBE. Elsewhere (or if WebView2 is missing)
+    /// Opens Google's sign-in page inside SkewPlay. Elsewhere (or if WebView2 is missing)
     /// the manual connection dialog is shown instead.
     pub(crate) fn sign_in(&mut self, fresh: bool) {
         self.music_consent = false;
@@ -1443,7 +1443,7 @@ impl Nigtube {
         self.save_preferences();
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
-    /// The window is closed, and NIGTUBE goes on by the clock.
+    /// The window is closed, and SkewPlay goes on by the clock.
     fn hidden(&self) -> bool {
         #[cfg(all(windows, feature = "desktop"))] { self.tray.as_ref().is_some_and(|t| t.hidden()) }
         #[cfg(not(all(windows, feature = "desktop")))] { false }
@@ -1473,7 +1473,7 @@ impl Nigtube {
         self.show_notice(&format!("Skipped “{}”: it couldn't be played", lyrics::clean(&failed).0), Some(NoticeAction::Queue));
         self.start(next);
     }
-    /// Keeps the queue and the place in the song on disk, for the next time NIGTUBE opens.
+    /// Keeps the queue and the place in the song on disk, for the next time SkewPlay opens.
     fn save_session(&mut self, now: bool) {
         if self.preview_path.is_some() || (!now && self.saved_at.elapsed() < std::time::Duration::from_secs(5)) { return; }
         self.saved_at = std::time::Instant::now();
@@ -1652,7 +1652,7 @@ impl Nigtube {
         #[cfg(feature="desktop")] if self.preview_path.is_none(){native::warm(self.queue.upcoming());}
     }
 }
-impl eframe::App for Nigtube {
+impl eframe::App for SkewPlay {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.012, 0.012, 0.016, 1.]
     }
@@ -1823,7 +1823,7 @@ fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui:
             let mut input=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(1280.,840.))),time:Some(frame as f64/30.),..Default::default()};
             if frame==2{input.events.push(egui::Event::Paste("connection-probe".into()));}
             let _=ctx.run(input,|ctx|{
-                Nigtube::region(ctx,"main",Rect::from_min_size(Pos2::new(250.,78.),Vec2::new(700.,620.)),crate::ui::margins::DEFAULT,|ui|{ui.button("Home content").clicked();});
+                SkewPlay::region(ctx,"main",Rect::from_min_size(Pos2::new(250.,78.),Vec2::new(700.,620.)),crate::ui::margins::DEFAULT,|ui|{ui.button("Home content").clicked();});
                 egui::Window::new("Connect your music library").order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{music_session_input(ui,&mut text,&mut focus);});
             });
         }
@@ -1849,7 +1849,7 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
             input.events.push(egui::Event::PointerMoved(Pos2::new(500.,300.)));
             if frame==3 {input.events.push(egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,delta:Vec2::new(0.,-260.),modifiers:egui::Modifiers::NONE});}
             let _=ctx.run(input,|ctx|{
-                Nigtube::region(ctx,"main",main,crate::ui::margins::DEFAULT,|ui|{
+                SkewPlay::region(ctx,"main",main,crate::ui::margins::DEFAULT,|ui|{
                     let out=main_scroll(ui,main,"home",|ui|{
                         let y=ui.cursor().top();
                         for _ in 0..12{ui.allocate_exact_size(Vec2::new(600.,180.),egui::Sense::hover());}
@@ -1859,7 +1859,7 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
                     assert!(out.content_size.y>out.inner_rect.height());
                     if frame==2{first=out.inner;}if frame==7{last=out.inner;offset=out.state.offset.y;}
                 });
-                Nigtube::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),crate::ui::margins::TOOLBAR,|ui|{ui.label("Search");});
+                SkewPlay::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),crate::ui::margins::TOOLBAR,|ui|{ui.label("Search");});
             });
         }
         assert!(offset>100.,"wheel did not move Home: {offset}");

@@ -3,7 +3,7 @@
 use super::shell::{loading_ring, transport};
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, Type};
-use crate::{lyrics, presentation, Nigtube, MIN_WINDOW};
+use crate::{lyrics, presentation, SkewPlay, MIN_WINDOW};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2, ViewportCommand, WindowLevel};
 
 pub const MINI: [f32; 2] = [380., 128.];
@@ -12,7 +12,7 @@ pub const MINI: [f32; 2] = [380., 128.];
 #[derive(Clone, Copy, Default)]
 pub struct Before { size: Option<Vec2>, at: Option<Pos2>, maximized: bool }
 
-impl Nigtube {
+impl SkewPlay {
     pub(crate) fn toggle_mini(&mut self, ctx: &egui::Context) {
         let send = |command| ctx.send_viewport_cmd(command);
         if let Some(before) = self.mini.take() {

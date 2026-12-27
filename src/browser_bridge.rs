@@ -72,7 +72,7 @@ pub fn disconnect(){
 pub fn profile()->String{state().profile.hold().clone()}
 pub fn active()->bool{state().active.load(Ordering::SeqCst)}
 pub fn set_active(value:bool){state().active.store(value,Ordering::SeqCst);}
-fn send(value:Value)->Result<(),String>{state().tx.hold().as_ref().ok_or("Open your Music tab and connect the NIGTUBE extension.")?.send(value).map_err(|_|"Music browser disconnected.".into())}
+fn send(value:Value)->Result<(),String>{state().tx.hold().as_ref().ok_or("Open your Music tab and connect the SkewPlay extension.")?.send(value).map_err(|_|"Music browser disconnected.".into())}
 pub fn control(action:&str,value:Value)->Result<(),String>{send(json!({"kind":"command","action":action,"value":value}))}
 pub fn request(route:&str,body:Value)->Result<Value,String>{
  if !connected(){return Err("Music browser is not connected.".into());}
@@ -119,7 +119,7 @@ pub fn start_check(){
    let second_id=second.id.clone();track.title="Browser bridge check".into();second.title="Browser bridge check".into();
    let wait=|test:&dyn Fn(&crate::model::Snapshot)->bool|->Result<(),String>{let t=Instant::now();loop{let snapshot=crate::native::snapshot();if test(&snapshot){return Ok(());}if !snapshot.error.is_empty(){return Err(snapshot.error);}if t.elapsed()>Duration::from_secs(25){return Err("Browser playback check timed out".into());}std::thread::sleep(Duration::from_millis(50));}};
    let started=Instant::now();
-   // Mute before requesting a track, without changing the saved NIGTUBE gain.
+   // Mute before requesting a track, without changing the saved SkewPlay gain.
    control("volume",json!(0))?;
    crate::native::play(track,None);
    control("volume",json!(0))?;

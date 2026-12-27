@@ -1,6 +1,6 @@
 # Making Google sign-in work for everyone
 
-NIGTUBE's YouTube Music features (Home, search, playlists, playback) use each person's own
+SkewPlay's YouTube Music features (Home, search, playlists, playback) use each person's own
 browser-session connection and need nothing from Google Cloud. This guide is only for the
 optional **Google sign-in** (YouTube Data API search and playlists).
 
@@ -20,10 +20,10 @@ Everything that could be prepared in advance is already done (see "Prepared for 
 
 ## 1. Create the OAuth client (5 minutes)
 
-1. Go to https://console.cloud.google.com/ and select (or create) the NIGTUBE project.
+1. Go to https://console.cloud.google.com/ and select (or create) the SkewPlay project.
 2. **APIs & Services → Library →** enable **YouTube Data API v3**.
 3. **APIs & Services → Credentials → Create credentials → OAuth client ID**.
-   Application type: **Desktop app**. Name: `NIGTUBE desktop`.
+   Application type: **Desktop app**. Name: `SkewPlay desktop`.
 4. Click **Download JSON**. Rename it to `oauth-client.json` and put it in the root of the
    `nigtube` repo on your PC (it is gitignored; never commit it).
    For a desktop app the client ID is embedded in the `.exe`; Google treats desktop clients
@@ -59,7 +59,7 @@ Google Auth Platform → **Data Access → Add or remove scopes** → add only
 
 **Justification text** (paste into the form):
 
-> NIGTUBE is a desktop music player for Windows. When the user chooses "Sign in with Google",
+> SkewPlay is a desktop music player for Windows. When the user chooses "Sign in with Google",
 > the app uses youtube.readonly to search YouTube and list the user's own playlists so they can
 > browse and play them inside the app. Data is requested directly from the user's computer and
 > displayed locally; it is never sent to or stored on any server operated by the developer, and
@@ -71,10 +71,10 @@ Google Auth Platform → **Data Access → Add or remove scopes** → add only
 Upload as an **unlisted** YouTube video and paste the link. 2–3 minutes, screen recording:
 
 1. Show the app name in the window title and the homepage URL in a browser.
-2. In NIGTUBE click the account card → **Sign in with Google**.
+2. In SkewPlay click the account card → **Sign in with Google**.
 3. Show the full Google consent screen, with the **browser address bar visible** so the
    `client_id` in the URL can be read, and the app name and the "View your YouTube account" permission.
-4. Approve; back in NIGTUBE show playlists loading and a search returning results.
+4. Approve; back in SkewPlay show playlists loading and a search returning results.
 5. Show **Disconnect** and mention revocation at https://myaccount.google.com/permissions.
 
 ## 6. Publish and submit

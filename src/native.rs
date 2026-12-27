@@ -147,7 +147,7 @@ fn pick_folder(title: &str, start: &Path) -> Option<PathBuf> {
 }
 #[cfg(not(windows))]
 fn pick_folder(_title: &str, _start: &Path) -> Option<PathBuf> { None }
-pub fn pick_download_folder() -> Option<PathBuf> { pick_folder("Choose where NIGTUBE saves downloads", &downloads_dir()) }
+pub fn pick_download_folder() -> Option<PathBuf> { pick_folder("Choose where SkewPlay saves downloads", &downloads_dir()) }
 pub fn pick_music_folder() -> Option<PathBuf> { pick_folder("Choose a folder with music", &music_dir().unwrap_or_default()) }
 /// The computer's own Music folder.
 pub fn music_dir() -> Option<PathBuf> { dirs::audio_dir().filter(|d| d.is_dir()) }
@@ -277,7 +277,7 @@ fn login_with_scope() -> Result<()> {
                 Some(code) => code.clone(),
                 None => {
                     let _ = request.respond(tiny_http::Response::from_string(
-                        "Sign-in cancelled. Return to NIGTUBE.",
+                        "Sign-in cancelled. Return to SkewPlay.",
                     ));
                     return Err("Google sign-in was cancelled".into());
                 }
@@ -291,7 +291,7 @@ fn login_with_scope() -> Result<()> {
             save_tokens(&value)?;
             crate::music::clear_browser_session();
             let _ = request.respond(tiny_http::Response::from_string(
-                "NIGTUBE connected. You can close this tab and return to the app.",
+                "SkewPlay connected. You can close this tab and return to the app.",
             ));
             app().data.hold().connected = true;
             return Ok(());
@@ -852,7 +852,7 @@ fn process_download(state: Arc<State>, key: String) {
     *state.active_key.hold() = None;
     save_jobs(&state);
 }
-/// Plays with NIGTUBE's own audio engine. The online (WebView2) player is only a fallback
+/// Plays with SkewPlay's own audio engine. The online (WebView2) player is only a fallback
 /// for songs the engine cannot open, since keeping a browser page alive for every song costs
 /// far more memory than the song itself.
 pub fn play(track: Track, file: Option<String>) { crate::trace::play_requested(&track.id); play_route(track,file,false); }
@@ -2034,7 +2034,7 @@ mod tests {
         use std::sync::atomic::Ordering::SeqCst;
         let commands=crate::embedded::test_commands();
         init();
-        let path=std::env::temp_dir().join(format!("nigtube-race-{}.wav",std::process::id()));
+        let path=std::env::temp_dir().join(format!("skewplay-race-{}.wav",std::process::id()));
         let bytes=48000u32*2*5;
         let mut wav=Vec::new();wav.extend(b"RIFF");wav.extend((36+bytes).to_le_bytes());wav.extend(b"WAVEfmt ");wav.extend(16u32.to_le_bytes());wav.extend(1u16.to_le_bytes());wav.extend(1u16.to_le_bytes());wav.extend(48000u32.to_le_bytes());wav.extend(96000u32.to_le_bytes());wav.extend(2u16.to_le_bytes());wav.extend(16u16.to_le_bytes());wav.extend(b"data");wav.extend(bytes.to_le_bytes());wav.resize(44+bytes as usize,0);fs::write(&path,wav).unwrap();
         let media=Media::File(path.clone());let track=favourites()[0].clone();
@@ -2071,7 +2071,7 @@ mod tests {
         use super::*;
         fn wait_for(check:impl Fn(&Snapshot)->bool){let started=std::time::Instant::now();loop{let s=snapshot();if check(&s){return;}assert!(started.elapsed()<Duration::from_secs(6),"audio state timeout: {:?}",s);std::thread::sleep(Duration::from_millis(30));}}
         fn wav(path:&Path){let frames=22050u32*16;let bytes=frames*2;let mut data=Vec::new();data.extend(b"RIFF");data.extend((36+bytes).to_le_bytes());data.extend(b"WAVEfmt ");data.extend(16u32.to_le_bytes());data.extend(1u16.to_le_bytes());data.extend(1u16.to_le_bytes());data.extend(22050u32.to_le_bytes());data.extend(44100u32.to_le_bytes());data.extend(2u16.to_le_bytes());data.extend(16u16.to_le_bytes());data.extend(b"data");data.extend(bytes.to_le_bytes());data.resize(data.len()+bytes as usize,0);fs::write(path,data).unwrap();}
-        let base=std::env::temp_dir().join(format!("nigtube-handoff-{}",std::process::id()));let first=base.with_extension("first.wav");let second=base.with_extension("second.wav");wav(&first);wav(&second);
+        let base=std::env::temp_dir().join(format!("skewplay-handoff-{}",std::process::id()));let first=base.with_extension("first.wav");let second=base.with_extension("second.wav");wav(&first);wav(&second);
         init();let tracks=favourites();
         let media=Media::File(first.clone());let prepared=prepare_audio(&media).unwrap();let state=app().clone();let id=tracks[0].id.clone();
         state.warming.hold().insert(id.clone());
@@ -2115,9 +2115,9 @@ mod tests {
         assert_eq!(steady(None, 20.), 20.);
     }
     #[test]
-    #[ignore = "plays NIGTUBE_CLICKS and prints when each second of it is shown, to compare with a recording"]
+    #[ignore = "plays SKEWPLAY_CLICKS and prints when each second of it is shown, to compare with a recording"]
     fn shown_seconds() {
-        let file = std::env::var("NIGTUBE_CLICKS").unwrap();
+        let file = std::env::var("SKEWPLAY_CLICKS").unwrap();
         init();
         play(favourites()[0].clone(), Some(file));
         // Like the window: the player is asked five times a second, and time is added in between.
@@ -2138,7 +2138,7 @@ mod tests {
     fn songs_fade_into_each_other_and_resume_where_they_were() {
         let wait = |what: &str, check: &dyn Fn(&Snapshot) -> bool| { let t = std::time::Instant::now(); loop { let s = snapshot(); if check(&s) { return s; } assert!(t.elapsed() < Duration::from_secs(12), "{what}: {s:?}"); std::thread::sleep(Duration::from_millis(10)); } };
         let tone = |name: &str, hz: f32| {
-            let path = std::env::temp_dir().join(format!("nigtube-{name}-{}.wav", std::process::id()));
+            let path = std::env::temp_dir().join(format!("skewplay-{name}-{}.wav", std::process::id()));
             let samples: Vec<u8> = (0..48000 * 24).flat_map(|i| (((i as f32 * hz * std::f32::consts::TAU / 48000.).sin() * 8000.) as i16).to_le_bytes()).collect();
             let mut wav = Vec::new();
             wav.extend(b"RIFF"); wav.extend((36 + samples.len() as u32).to_le_bytes()); wav.extend(b"WAVEfmt "); wav.extend(16u32.to_le_bytes()); wav.extend(1u16.to_le_bytes()); wav.extend(1u16.to_le_bytes());
@@ -2180,7 +2180,7 @@ mod tests {
         init();
         let state = app();
         let stream = get_stream(state, "JGwWNGJdvx8", None).expect("resolve public audio");
-        let path = std::env::temp_dir().join(format!("nigtube-download-{}.m4a", std::process::id()));
+        let path = std::env::temp_dir().join(format!("skewplay-download-{}.m4a", std::process::id()));
         let last = std::sync::Mutex::new(0f32);
         let started = std::time::Instant::now();
         save_stream(&stream, &path, &|p| *last.hold() = p, &|| false).expect("save stream");
@@ -2276,11 +2276,11 @@ mod tests {
         assert!(audio.feed.error().is_some_and(|e| e.contains("403")), "{:?}", audio.feed.error());
     }
     #[test]
-    #[ignore = "needs NIGTUBE_TEST_M4A, a DASH-style M4A (ffmpeg -movflags +dash+global_sidx)"]
+    #[ignore = "needs SKEWPLAY_TEST_M4A, a DASH-style M4A (ffmpeg -movflags +dash+global_sidx)"]
     fn download_saves_ranges_into_a_playable_m4a() {
-        let bytes = fs::read(std::env::var("NIGTUBE_TEST_M4A").expect("NIGTUBE_TEST_M4A")).expect("read NIGTUBE_TEST_M4A");
+        let bytes = fs::read(std::env::var("SKEWPLAY_TEST_M4A").expect("SKEWPLAY_TEST_M4A")).expect("read SKEWPLAY_TEST_M4A");
         let stream = test_stream(range_server(bytes.clone(), |_| Act::Whole));
-        let path = std::env::temp_dir().join(format!("nigtube-range-{}.m4a", std::process::id()));
+        let path = std::env::temp_dir().join(format!("skewplay-range-{}.m4a", std::process::id()));
         let seen = Mutex::new(Vec::new());
         save_stream(&stream, &path, &|p| seen.hold().push(p), &|| false).expect("save");
         assert_eq!(fs::read(&path).unwrap(), bytes, "saved file matches byte for byte");
@@ -2338,7 +2338,7 @@ mod tests {
             default
         };
         let path =
-            std::env::temp_dir().join(format!("nigtube-audio-test-{}.wav", std::process::id()));
+            std::env::temp_dir().join(format!("skewplay-audio-test-{}.wav", std::process::id()));
         struct Cleanup(PathBuf);
         impl Drop for Cleanup {
             fn drop(&mut self) {
@@ -2437,7 +2437,7 @@ pub fn history() -> Vec<Recent> {
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default()
 }
-/// What was playing when NIGTUBE was last open.
+/// What was playing when SkewPlay was last open.
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 #[serde(default)]
 pub struct LastPlayed { pub id: String, pub position: f64, pub duration: f64 }
@@ -2459,7 +2459,7 @@ mod session_cookie_tests {
     use super::*;
     #[test]
     fn writes_youtube_cookie_file_and_removes_it() {
-        let dir = std::env::temp_dir().join(format!("nigtube-cookie-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skewplay-cookie-test-{}", std::process::id()));
         let file = SessionCookies::write_header("SAPISID=abc/1; __Secure-3PAPISID=x=y; bad\tname=1; PREF=f6=40; novalue", &dir).unwrap();
         let path = file.0.clone();
         let text = fs::read_to_string(&path).unwrap();

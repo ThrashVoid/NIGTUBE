@@ -1,6 +1,6 @@
 //! In-app Google sign-in for YouTube Music, hosted by WebView2.
 //!
-//! The user signs in on Google's own pages inside a NIGTUBE window; NIGTUBE never
+//! The user signs in on Google's own pages inside a SkewPlay window; SkewPlay never
 //! sees the password. Once music.youtube.com is reached with a signed-in session,
 //! the session cookies are read from this window's own WebView2 profile (never
 //! from the user's browser), validated against YouTube Music, and kept in Windows

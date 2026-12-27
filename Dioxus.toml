@@ -1,6 +1,6 @@
 [application]
-name = "NIGTUBE"
+name = "SkewPlay"
 default_platform = "desktop"
 [web.app]
-title = "NIGTUBE — Music, your way"
+title = "SkewPlay — Music, your way"
 

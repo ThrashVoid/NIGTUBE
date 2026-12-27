@@ -1,5 +1,5 @@
 //! Drawing code for the desktop UI. State handling stays in `main.rs`; these modules only
-//! lay out and paint, then call the existing `Nigtube` actions (play, search, download …).
+//! lay out and paint, then call the existing `SkewPlay` actions (play, search, download …).
 #[cfg(feature = "desktop")]
 pub mod files;
 pub mod float_lyrics;
@@ -20,7 +20,7 @@ pub mod thread_lyrics;
 use crate::buttons;
 use crate::icons::{self, Icon};
 use crate::theme::{color, radius, space, text, Type};
-use crate::Nigtube;
+use crate::SkewPlay;
 use eframe::egui::{self, Align, Color32, Layout, Rect, Vec2};
 
 /// Inner margins for the fixed window regions.
@@ -31,7 +31,7 @@ pub(crate) mod margins {
     pub const NOW: Margin = Margin { left: 20, right: 20, top: 12, bottom: 16 };
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// A fixed-position, clipped region of the window.
     pub(crate) fn region(ctx: &egui::Context, id: &str, rect: Rect, margin: egui::Margin, content: impl FnOnce(&mut egui::Ui)) {
         egui::Area::new(egui::Id::new(id))

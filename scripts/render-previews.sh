@@ -28,7 +28,7 @@ variant preview-home.json preview-queue-hover.json '{"pointer":[1200,460]}'
 variant preview-home.json preview-audio-select.json '{"click":[600,273]}'
 variant preview-home.json preview-appearance.json '{"click":[1054,36]}' 
 sleep 1
-BIN="$ROOT/target/debug/nigtube"
+BIN="$ROOT/target/debug/skewplay"
 FX="$TMP"
 render() { # name fixture size [extra flags]
   local name=$1 fixture=$2 size=$3; shift 3

@@ -32,7 +32,7 @@ impl Integration{
   let com_owned=ComGuard(unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED).is_ok()});
   let raw=cc.window_handle().map_err(|e|e.to_string())?.as_raw();
   let RawWindowHandle::Win32(handle)=raw else{return Err("Not a Windows window".into());};let hwnd=HWND(handle.hwnd.get() as *mut _);
-  let mut controls=MediaControls::new(PlatformConfig{dbus_name:"nigtube",display_name:"NIGTUBE",hwnd:Some(hwnd.0)}).map_err(|e|e.to_string())?;
+  let mut controls=MediaControls::new(PlatformConfig{dbus_name:"skewplay",display_name:"SkewPlay",hwnd:Some(hwnd.0)}).map_err(|e|e.to_string())?;
   let callback:Callback=Arc::new(callback);let events=callback.clone();
   controls.attach(move|event|{let action=match event{
    MediaControlEvent::Play=>Some(Action::Play),MediaControlEvent::Pause=>Some(Action::Pause),MediaControlEvent::Toggle=>Some(Action::Toggle),MediaControlEvent::Next=>Some(Action::Next),MediaControlEvent::Previous=>Some(Action::Previous),MediaControlEvent::Stop=>Some(Action::Stop),MediaControlEvent::SetPosition(p)=>Some(Action::Seek(p.0.as_secs_f64())),MediaControlEvent::Seek(d)=>Some(Action::SeekBy(if d==SeekDirection::Forward{10.}else{-10.})),MediaControlEvent::SeekBy(d,t)=>Some(Action::SeekBy(t.as_secs_f64()*if d==SeekDirection::Forward{1.}else{-1.})),_=>None};if let Some(a)=action{events(a);}}).map_err(|e|e.to_string())?;

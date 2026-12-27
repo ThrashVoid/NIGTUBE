@@ -105,7 +105,7 @@ pub fn fetch(
     let mut request = ehttp::Request::get(url.as_str());
     request.headers.insert(
         "User-Agent",
-        "NIGTUBE/4.0 (Rust desktop; https://nigtube-music.pellampaglu.chatgpt.site)",
+        "SkewPlay/4.0 (Rust desktop; https://skewplay-music.pellampaglu.chatgpt.site)",
     );
     ehttp::fetch(request, move |result| {
         if result.as_ref().map(|r| r.status == 404).unwrap_or(false) {
@@ -207,7 +207,7 @@ pub mod store {
     static MEMORY: Mutex<Option<HashMap<String, Lyrics>>> = Mutex::new(None);
 
     fn dir() -> PathBuf {
-        if cfg!(test) { std::env::temp_dir().join(format!("nigtube-lyrics-{}", std::process::id())) } else { crate::native::data_dir().join("lyrics") }
+        if cfg!(test) { std::env::temp_dir().join(format!("skewplay-lyrics-{}", std::process::id())) } else { crate::native::data_dir().join("lyrics") }
     }
     fn file(id: &str) -> Option<PathBuf> {
         (crate::native::valid_id(id)).then(|| dir().join(format!("{id}.json")))
@@ -456,7 +456,7 @@ fn lrclib(path: &str, params: &[(&str, &str)]) -> Option<serde_json::Value> {
     None
 }
 
-const AGENT: &str = "NIGTUBE/4.0 (Rust desktop; https://nigtube.vercel.app)";
+const AGENT: &str = "SkewPlay/4.0 (Rust desktop; https://skewplay.vercel.app)";
 
 /// One shared client that also trusts the system's certificates (for antivirus or company
 /// proxies that inspect HTTPS).

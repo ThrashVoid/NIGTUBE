@@ -30,7 +30,7 @@ function connect() {
   try {
     port = chrome.runtime.connectNative('com.nigtube.bridge');
     port.onMessage.addListener(message => handle(message));
-    port.onDisconnect.addListener(() => { lastError = chrome.runtime.lastError?.message || 'NIGTUBE disconnected'; port = null; if (managed) { execute('pause').catch(() => {}); managed = false; } setTimeout(connect, 4000); });
+    port.onDisconnect.addListener(() => { lastError = chrome.runtime.lastError?.message || 'SkewPlay disconnected'; port = null; if (managed) { execute('pause').catch(() => {}); managed = false; } setTimeout(connect, 4000); });
     lastError = ''; poll();
   } catch (e) { port = null; lastError = e.message; }
 }

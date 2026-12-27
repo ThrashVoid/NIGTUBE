@@ -1,6 +1,6 @@
 //! Keyboard and mouse shortcuts, and the list of them shown in Settings.
 use crate::theme::{color, font, size, space, Type};
-use crate::{buttons, Nigtube};
+use crate::{buttons, SkewPlay};
 use eframe::egui::{self, Key, Modifiers, PointerButton, Vec2};
 
 pub const SHORTCUTS: [(&str, &str); 16] = [
@@ -22,7 +22,7 @@ pub const SHORTCUTS: [(&str, &str); 16] = [
     ("Back or forward a page", "Alt ← →"),
 ];
 
-impl Nigtube {
+impl SkewPlay {
     /// Shortcuts that work from anywhere. Those that would get in the way of typing, or of
     /// moving between controls with the arrow keys, wait until nothing has the focus.
     pub(crate) fn shortcuts(&mut self, ctx: &egui::Context) {

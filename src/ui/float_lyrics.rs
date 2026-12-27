@@ -8,7 +8,7 @@
 //! blurs and the sweep is replaced by the whole line in full brightness. Scrolling or hovering
 //! also sharpens every line, so reading ahead is never hampered.
 use crate::theme::{self, color};
-use crate::{lyrics, Nigtube};
+use crate::{lyrics, SkewPlay};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use std::sync::Arc;
 
@@ -72,7 +72,7 @@ pub(crate) fn sweep(position: f64, start: f64, next: Option<f64>, chars: usize) 
     ((position - start) / sung_for(start, next, chars)).clamp(0., 1.) as f32
 }
 
-impl Nigtube {
+impl SkewPlay {
     /// Draws the floating lyrics into `area`. Falls back to the plain list for unsynced,
     /// missing or loading lyrics.
     pub(crate) fn floating_lyrics(&mut self, ui: &mut egui::Ui, area: Rect) {

@@ -1,4 +1,4 @@
-//! Keeps a note of what went wrong when part of NIGTUBE panics, since a Windows app has no
+//! Keeps a note of what went wrong when part of SkewPlay panics, since a Windows app has no
 //! console to print it to. The log stays on this computer.
 use std::{io::Write, path::PathBuf};
 
@@ -28,12 +28,12 @@ pub fn install() {
         // Starts over once it is long: the newest problem matters most.
         let fresh = std::fs::metadata(&path).is_ok_and(|m| m.len() > KEEP);
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(&path) { let _ = file.write_all(text.as_bytes()); }
-        // Only the window's own thread takes NIGTUBE down with it.
+        // Only the window's own thread takes SkewPlay down with it.
         if name == "main" { let _ = std::fs::write(marker(), when.to_string()); }
     }));
 }
 
-/// Whether NIGTUBE crashed the last time it was open. Asks once.
+/// Whether SkewPlay crashed the last time it was open. Asks once.
 pub fn take_crashed() -> bool { std::fs::remove_file(marker()).is_ok() }
 
 #[cfg(test)]

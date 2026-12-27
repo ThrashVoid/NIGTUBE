@@ -2,17 +2,17 @@
 use crate::buttons::{self, Kind};
 use crate::icons::Icon;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
-use crate::Nigtube;
+use crate::SkewPlay;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 
-impl Nigtube {
+impl SkewPlay {
     pub(crate) fn settings_page(&mut self, ui: &mut egui::Ui) {
         super::page_header(ui, "Settings", Some("Look, playback and downloads"), false);
         let before = (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_style);
 
         section(ui, "Glass style");
         if self.shader.is_none() {
-            note(ui, "Glass needs OpenGL 3.3 graphics, so NIGTUBE is using solid panels on this computer.");
+            note(ui, "Glass needs OpenGL 3.3 graphics, so SkewPlay is using solid panels on this computer.");
         } else {
             note(ui, "How the floating panels look. While a song plays, its cover, blurred, lights the backdrop behind them.");
             ui.add_space(space::M);
@@ -112,14 +112,14 @@ impl Nigtube {
                 self.snapshot = crate::native::snapshot();
             }
         });
-        note(ui, "Songs are saved as M4A (AAC audio), which NIGTUBE and most music players open. Songs already saved stay where they are.");
+        note(ui, "Songs are saved as M4A (AAC audio), which SkewPlay and most music players open. Songs already saved stay where they are.");
 
         if cfg!(windows) || self.preview_path.is_some() {
             section(ui, "Windows");
             let before = self.background;
             buttons::switch(ui, &mut self.background, "Keep playing when the window is closed");
             if before != self.background { self.save_preferences(); }
-            note(ui, "Closing the window then leaves NIGTUBE as an icon by the clock. Click the icon to open it again, or right-click it to pause, skip or quit.");
+            note(ui, "Closing the window then leaves SkewPlay as an icon by the clock. Click the icon to open it again, or right-click it to pause, skip or quit.");
             ui.add_space(space::M);
             let mut start = self.with_windows;
             if buttons::switch(ui, &mut start, "Start with Windows").changed() {
@@ -129,9 +129,9 @@ impl Nigtube {
                     Err(e) => self.error = format!("Couldn't change what starts with Windows: {e}"),
                 }
             }
-            note(ui, "When you sign in, NIGTUBE waits by the clock without opening its window.");
+            note(ui, "When you sign in, SkewPlay waits by the clock without opening its window.");
             ui.add_space(space::M);
-            if buttons::pill(ui, None, "Quit NIGTUBE", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.quit(ui.ctx()); }
+            if buttons::pill(ui, None, "Quit SkewPlay", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.quit(ui.ctx()); }
         }
 
         #[cfg(feature = "desktop")]
@@ -154,13 +154,13 @@ impl Nigtube {
         use crate::update::{self, State};
         section(ui, "Updates");
         let build = update::BUILD;
-        ui.label(text(if build == "dev" { "Development build".to_string() } else { format!("NIGTUBE build {build}") }, Type::BodyStrong));
+        ui.label(text(if build == "dev" { "Development build".to_string() } else { format!("SkewPlay build {build}") }, Type::BodyStrong));
         ui.add_space(space::XS);
         let state = update::state();
         let busy = matches!(state, State::Checking | State::Downloading(..) | State::Installing(_));
         if busy { ui.ctx().request_repaint_after(std::time::Duration::from_millis(150)); }
         match &state {
-            State::Idle => note(ui, "NIGTUBE looks for a newer build at start and every few hours."),
+            State::Idle => note(ui, "SkewPlay looks for a newer build at start and every few hours."),
             State::Checking => note(ui, "Checking for updates…"),
             State::UpToDate => note(ui, "You have the newest build."),
             State::Available(r) => {
@@ -174,14 +174,14 @@ impl Nigtube {
                 ui.painter().rect_filled(bar, 3., color::SURFACE_STRONG);
                 ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * p, bar.height())), 3., theme::accent(ui.ctx()));
             }
-            State::Installing(r) => note(ui, &format!("Installing build {}. NIGTUBE closes and opens again in a moment.", r.build)),
+            State::Installing(r) => note(ui, &format!("Installing build {}. SkewPlay closes and opens again in a moment.", r.build)),
             State::Failed(e) => { ui.add(egui::Label::new(text(e.clone(), Type::Caption).color(color::DANGER)).wrap()); }
         }
         ui.add_space(space::M);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
             if let State::Available(release) = &state {
-                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).on_hover_text("Downloads the update, then restarts NIGTUBE. Settings, history and downloads are kept.").clicked() {
+                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).on_hover_text("Downloads the update, then restarts SkewPlay. Settings, history and downloads are kept.").clicked() {
                     self.install_update(release.clone());
                 }
             }
@@ -200,12 +200,12 @@ impl Nigtube {
         }
         if crate::crash::log_file().is_file() {
             ui.add_space(space::S);
-            if buttons::pill(ui, Some(Icon::Folder), "Show crash log", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("What went wrong when NIGTUBE last had a problem. It stays on this computer.").clicked() { crate::native::reveal(crate::crash::log_file().to_string_lossy().into()); }
+            if buttons::pill(ui, Some(Icon::Folder), "Show crash log", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("What went wrong when SkewPlay last had a problem. It stays on this computer.").clicked() { crate::native::reveal(crate::crash::log_file().to_string_lossy().into()); }
         }
-        note(ui, "Updates come from nigtube.vercel.app. Each one is checked against its SHA-256 before it runs, installs into the same folder, and keeps your settings, history and downloads. The song finder, yt-dlp, is kept current from its makers' GitHub page.");
+        note(ui, "Updates come from skewplay.vercel.app. Each one is checked against its SHA-256 before it runs, and keeps your settings, history and downloads. The song finder, yt-dlp, is kept current from its makers' GitHub page.");
     }
 
-    /// Downloads and starts an update off the UI thread; NIGTUBE closes once the installer runs.
+    /// Downloads and starts an update off the UI thread; SkewPlay closes once the installer runs.
     #[cfg(feature = "desktop")]
     pub(crate) fn install_update(&mut self, release: crate::update::Release) {
         let tx = self.tx.clone();

@@ -35,7 +35,7 @@ pub fn replace(from: &Path, to: &Path) -> std::io::Result<()> {
 mod tests {
     #[test]
     fn replaces_whole_files_and_keeps_the_old_one_on_failure() {
-        let dir = std::env::temp_dir().join(format!("nigtube-store-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skewplay-store-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.json");
         super::write(&file, b"one").unwrap();

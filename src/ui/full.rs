@@ -7,10 +7,10 @@ use crate::icons::{self, Icon};
 use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use super::shell::{Shell, FLOAT_GAP};
-use crate::{lyrics, presentation, Nigtube};
+use crate::{lyrics, presentation, SkewPlay};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
-impl Nigtube {
+impl SkewPlay {
     /// Whether the window is in operating-system full screen right now.
     pub(crate) fn os_fullscreen(ctx: &egui::Context) -> bool {
         static PREVIEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();

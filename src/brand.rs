@@ -6,7 +6,7 @@ pub fn icon() -> egui::IconData {
     egui::IconData { rgba: pixels::rgba(256), width: 256, height: 256 }
 }
 pub fn texture(ctx: &egui::Context) -> egui::TextureHandle {
-    ctx.load_texture("nigtube-brand", egui::ColorImage::from_rgba_unmultiplied([256, 256], &pixels::rgba(256)), egui::TextureOptions::LINEAR)
+    ctx.load_texture("skewplay-brand", egui::ColorImage::from_rgba_unmultiplied([256, 256], &pixels::rgba(256)), egui::TextureOptions::LINEAR)
 }
 
 // A native, silent logo reveal: no media decoder, browser or external video.
@@ -52,7 +52,7 @@ fn paint(p: &egui::Painter, screen: Rect, t: f32, fade: f32) {
     let word_font = egui::FontId::new(d * 0.36, crate::theme::strong());
     let word = p.layout_job({
         let mut job = egui::text::LayoutJob::default();
-        job.append("NIGTUBE", 0., egui::TextFormat { font_id: word_font, color: tint(INK, fade), extra_letter_spacing: d * 0.045, ..Default::default() });
+        job.append("SkewPlay", 0., egui::TextFormat { font_id: word_font, color: tint(INK, fade), extra_letter_spacing: d * 0.045, ..Default::default() });
         job
     });
     let gap = d * 0.22;

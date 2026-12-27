@@ -111,7 +111,7 @@ impl Player {
         });
         let ctx = egui_ctx.clone();
         let allowed = page.clone();
-        // Keep WebView2's profile in the user's app data, not next to NIGTUBE.exe.
+        // Keep WebView2's profile in the user's app data, not next to SkewPlay.exe.
         let dir = dirs::data_local_dir().unwrap_or_default().join("NIGTUBE-Rust").join("Player");
         let _ = std::fs::create_dir_all(&dir);
         let mut context = wry::WebContext::new(Some(dir));

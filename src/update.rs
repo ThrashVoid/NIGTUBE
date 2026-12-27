@@ -1,18 +1,18 @@
 //! Updates from inside the app. A small manifest on the download site names the newest
-//! build, its installer and the installer's SHA-256. NIGTUBE checks it at start (and every
+//! build, its installer and the installer's SHA-256. SkewPlay checks it at start (and every
 //! six hours), downloads the installer when asked, checks the hash, then runs the installer
-//! silently: it replaces NIGTUBE in the folder it was installed to, keeps every setting and
-//! download, and opens NIGTUBE again.
+//! silently: it replaces SkewPlay in the folder it was installed to, keeps every setting and
+//! download, and opens SkewPlay again.
 use crate::hold::Hold;
 use serde::Deserialize;
 use std::{io::{Read, Write}, path::PathBuf, sync::Mutex, time::Duration};
 
 /// The manifest the download site publishes next to the installer.
-pub const MANIFEST: &str = "https://nigtube.vercel.app/download/latest.json";
-const SITE: &str = "https://nigtube.vercel.app";
+pub const MANIFEST: &str = "https://skewplay.vercel.app/download/latest.json";
+const SITE: &str = "https://skewplay.vercel.app";
 
 /// This build's date-based number (e.g. 2026.12.21), set by the release build; "dev" otherwise.
-pub const BUILD: &str = env!("NIGTUBE_BUILD");
+pub const BUILD: &str = env!("SKEWPLAY_BUILD");
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct Release {
@@ -29,8 +29,8 @@ pub struct Release {
 }
 
 /// The public half of the key updates are signed with, in base64, from `update-key.pub` when
-/// NIGTUBE was built. Empty: updates aren't signed, and only the checksum is compared.
-const KEY: &str = env!("NIGTUBE_UPDATE_KEY");
+/// SkewPlay was built. Empty: updates aren't signed, and only the checksum is compared.
+const KEY: &str = env!("SKEWPLAY_UPDATE_KEY");
 
 fn signed_text(release: &Release) -> String {
     format!("nigtube-update\n{}\n{}\n{}\n", release.build, release.url, release.sha256)
@@ -40,7 +40,7 @@ fn signed_text(release: &Release) -> String {
 fn trusted(release: &Release, key: &str) -> Result<(), String> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     if key.trim().is_empty() { return Ok(()); }
-    let wrong = "This update isn't signed by NIGTUBE's maker, so it won't be installed.";
+    let wrong = "This update isn't signed by SkewPlay's maker, so it won't be installed.";
     let key = STANDARD.decode(key.trim()).map_err(|_| wrong)?;
     let signature = STANDARD.decode(release.signature.trim()).map_err(|_| wrong)?;
     ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key).verify(signed_text(release).as_bytes(), &signature).map_err(|_| wrong.to_string())
@@ -54,7 +54,7 @@ pub enum State {
     UpToDate,
     Available(Release),
     Downloading(Release, f32),
-    /// Downloaded and verified; the installer is starting and NIGTUBE is about to close.
+    /// Downloaded and verified; the installer is starting and SkewPlay is about to close.
     Installing(Release),
     Failed(String),
 }
@@ -79,7 +79,7 @@ pub fn newer(candidate: &str, current: &str) -> bool {
 
 fn client() -> Result<reqwest::blocking::Client, String> {
     reqwest::blocking::Client::builder().https_only(true).connect_timeout(Duration::from_secs(8))
-        .user_agent(format!("NIGTUBE/{BUILD}")).build().map_err(|e| e.to_string())
+        .user_agent(format!("SkewPlay/{BUILD}")).build().map_err(|e| e.to_string())
 }
 
 /// Checks the manifest. Leaves an update that is downloading or installing alone.
@@ -101,7 +101,7 @@ pub fn check() {
 }
 
 /// Downloads the installer, checks its SHA-256, starts it silently and returns true when
-/// NIGTUBE should now close (the installer reopens it when done).
+/// SkewPlay should now close (the installer reopens it when done).
 pub fn install(release: Release) -> bool {
     if let Err(e) = trusted(&release, KEY) { set(State::Failed(e)); return false; }
     set(State::Downloading(release.clone(), 0.));
@@ -121,7 +121,7 @@ fn download(release: &Release) -> Result<PathBuf, String> {
     let dir = crate::native::data_dir().join("update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("NIGTUBE-Setup-{}.exe", release.build.replace(|c: char| !c.is_ascii_alphanumeric() && c != '.', "")));
+    let path = dir.join(format!("SkewPlay-Setup-{}.exe", release.build.replace(|c: char| !c.is_ascii_alphanumeric() && c != '.', "")));
     let mut response = client()?.get(&url).timeout(Duration::from_secs(600)).send().map_err(|e| format!("Download failed: {e}"))?
         .error_for_status().map_err(|e| format!("Download failed: {e}"))?;
     let total = response.content_length().filter(|n| *n > 0).unwrap_or(release.size.max(1));
@@ -149,7 +149,7 @@ fn download(release: &Release) -> Result<PathBuf, String> {
 
 #[cfg(windows)]
 fn launch(path: &std::path::Path) -> Result<(), String> {
-    // /S: no pages. It installs to the folder recorded at the last install, closes NIGTUBE
+    // /S: no pages. It installs to the folder recorded at the last install, closes SkewPlay
     // if it is still open, and opens the new version when it finishes.
     std::process::Command::new(path).arg("/S").spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -186,10 +186,10 @@ mod tests {
     #[test]
     #[ignore = "needs bash, python3 and openssl"]
     fn the_signing_script_makes_signatures_that_pass() {
-        let dir = std::env::temp_dir().join(format!("nigtube-sign-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skewplay-sign-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (private, public, manifest) = (dir.join("key.pem"), dir.join("key.pub"), dir.join("latest.json"));
-        std::fs::write(&manifest, r#"{"build":"2027.1.1","url":"/download/NIGTUBE-Setup.exe","sha256":"ab","size":3,"notes":"Déjà vu"}"#).unwrap();
+        std::fs::write(&manifest, r#"{"build":"2027.1.1","url":"/download/SkewPlay-Setup.exe","sha256":"ab","size":3,"notes":"Déjà vu"}"#).unwrap();
         let run = |args: &[&std::ffi::OsStr]| assert!(std::process::Command::new("bash").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/sign-update.sh")).args(args).env("UPDATE_KEY_PUB", &public).status().unwrap().success());
         run(&["new-key".as_ref(), private.as_ref()]);
         run(&["sign".as_ref(), private.as_ref(), manifest.as_ref()]);
@@ -200,7 +200,7 @@ mod tests {
     }
     #[test]
     fn manifest_parses() {
-        let r: super::Release = serde_json::from_str(r#"{"build":"2026.12.21","url":"/download/NIGTUBE-Setup.exe","sha256":"ab","notes":"Fixes"}"#).unwrap();
+        let r: super::Release = serde_json::from_str(r#"{"build":"2026.12.21","url":"/download/SkewPlay-Setup.exe","sha256":"ab","notes":"Fixes"}"#).unwrap();
         assert_eq!(r.build, "2026.12.21");
         assert_eq!(r.size, 0);
     }

@@ -25,7 +25,7 @@ pub struct Song {
     size: u64,
     /// Its place on the album.
     number: u32,
-    /// False for files NIGTUBE can't play, kept so they aren't read again.
+    /// False for files SkewPlay can't play, kept so they aren't read again.
     plays: bool,
 }
 #[derive(Clone, Default)]
@@ -212,7 +212,7 @@ mod tests {
     use super::*;
     #[test]
     fn songs_are_found_with_their_names_and_covers() {
-        let root = std::env::temp_dir().join(format!("nigtube-files-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("skewplay-files-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let album = root.join("One/Two");
         std::fs::create_dir_all(&album).unwrap();
@@ -250,10 +250,10 @@ mod tests {
         assert_eq!(again.len(), 3);
         std::fs::remove_dir_all(&root).unwrap();
     }
-    /// Plays every song in the folder named by NIGTUBE_MUSIC, from its start and from its middle.
+    /// Plays every song in the folder named by SKEWPLAY_MUSIC, from its start and from its middle.
     #[test] #[ignore]
     fn songs_in_a_real_folder_play() {
-        let songs = search(&[std::env::var("NIGTUBE_MUSIC").unwrap()], Vec::new());
+        let songs = search(&[std::env::var("SKEWPLAY_MUSIC").unwrap()], Vec::new());
         for s in &songs {
             println!("{} {:?}", if s.plays { "plays" } else { "SKIPPED" }, s.track);
             if !s.plays { continue; }
