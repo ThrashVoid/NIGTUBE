@@ -92,6 +92,9 @@ pub struct Snapshot {
     pub current: Option<Track>,
     pub playing: bool,
     pub position: f64,
+    /// When the song was at `position`.
+    #[serde(skip)]
+    pub position_at: Option<std::time::Instant>,
     pub duration: f64,
     pub volume: f32,
     pub error: String,
@@ -104,6 +107,15 @@ pub struct Snapshot {
     pub failed: u64,
     pub finished: bool,
     pub audio: crate::audio::Status,
+}
+impl Snapshot {
+    /// Where the song is now, going on from the last time the player was heard from. A song that
+    /// got stuck can't run ahead for long.
+    pub fn now(&self) -> f64 {
+        let Some(at) = self.position_at.filter(|_| self.playing && !self.waiting) else { return self.position };
+        let now = self.position + at.elapsed().as_secs_f64().min(0.6) * self.audio.shape.speed as f64;
+        if self.duration > 0. { now.min(self.duration) } else { now }
+    }
 }
 #[cfg(test)]
 pub fn favourites() -> Vec<Track> {

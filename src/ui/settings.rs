@@ -76,6 +76,10 @@ impl Nigtube {
         }
         note(ui, "How long one song fades into the next. At 0 they play one after the other.");
         ui.add_space(space::M);
+        let mut delay = self.sound_delay();
+        if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 360.) { self.set_sound_delay((delay / 10.).round() * 10.); }
+        note(ui, "Wireless headphones and speakers play a moment late, so lyrics can run ahead of them. Raise this until the words match; it is remembered for each output.");
+        ui.add_space(space::M);
         let mut even = self.snapshot.audio.shape.even;
         if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
         note(ui, "Turns loud songs down, and quiet ones up a little, so you needn't reach for the volume at every song. Off, each song plays as loud as it was released.");

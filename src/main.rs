@@ -323,6 +323,10 @@ struct Nigtube {
     last_prefetch: String,
     lyrics_key: String,
     lyrics_offset: f64,
+    /// Offsets set by hand, by song: they are the lyrics' fault, so they stay with the song.
+    lyrics_offsets: std::collections::BTreeMap<String, f64>,
+    /// How late each sound output is, in milliseconds. Wireless headphones can be, and don't say so.
+    sound_delays: std::collections::BTreeMap<String, f32>,
     follow: bool,
     filter: String,
     /// Words typed to narrow the downloads, and their order.
@@ -333,7 +337,6 @@ struct Nigtube {
     started: std::time::Instant,
     last_poll: std::time::Instant,
     /// When `snapshot.position` was last read, so the position can advance smoothly between reads.
-    position_at: std::time::Instant,
     /// Where the seek bar's handle is while it is being dragged.
     seeking: Option<f64>,
     /// Since when the song's sound is on its way.
@@ -546,6 +549,8 @@ impl Nigtube {
             last_prefetch: String::new(),
             lyrics_key: String::new(),
             lyrics_offset: 0.,
+            lyrics_offsets: serde_json::from_value(preferences["lyricsOffsets"].clone()).unwrap_or_default(),
+            sound_delays: serde_json::from_value(preferences["soundDelays"].clone()).unwrap_or_default(),
             follow: true,
             filter: "All".into(),
             find: String::new(),
@@ -554,7 +559,6 @@ impl Nigtube {
             files: Default::default(),
             started: std::time::Instant::now(),
             last_poll: std::time::Instant::now() - std::time::Duration::from_secs(1),
-            position_at: std::time::Instant::now(),
             seeking: None,
             loading_since: None,
             audio_settings: launch_args.iter().any(|a|a=="--preview-audio"),
@@ -1007,7 +1011,6 @@ impl Nigtube {
             {
                 if self.preview_fixture.is_none(){
                     self.snapshot = native::snapshot();
-                    self.position_at = std::time::Instant::now();
                 }
             }
             self.last_poll = std::time::Instant::now();
@@ -1225,7 +1228,7 @@ impl Nigtube {
             self.seeking = None;
             self.lyrics = None;
             self.lyrics_error.clear();
-            self.lyrics_offset = 0.;
+            self.lyrics_offset = self.lyrics_offsets.get(&id).copied().filter(|o| o.is_finite()).unwrap_or(0.);
             self.lyrics_manual_until=0.;
             self.lyrics_key.clear();
             self.translating = None;
@@ -1348,18 +1351,31 @@ impl Nigtube {
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.nav.view.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
         tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
     }
-    /// The playback position now: the last value read from the player, advanced by the time
-    /// since that read while playing (at most one read interval, so a stall can't run ahead).
+    /// The playback position now.
     pub(crate) fn position(&self) -> f64 {
-        let p = self.snapshot.position;
-        if !self.snapshot.playing || self.snapshot.waiting || self.preview_fixture.is_some() { return p; }
-        let ahead = p + self.position_at.elapsed().as_secs_f64().min(0.25) * self.snapshot.audio.shape.speed as f64;
-        if self.snapshot.duration > 0. { ahead.min(self.snapshot.duration) } else { ahead }
+        if self.preview_fixture.is_some() { self.snapshot.position } else { self.snapshot.now() }
+    }
+    /// The place in the song that is heard now, by the lyrics' clock.
+    pub(crate) fn lyrics_time(&self) -> f64 { self.position() + self.lyrics_offset - self.sound_delay() as f64 / 1000. * self.snapshot.audio.shape.speed as f64 }
+    /// Goes to where the words timed at `time` are sung.
+    pub(crate) fn seek_to_words(&mut self, time: f64) { self.seek(time - self.lyrics_offset); }
+    /// How late the output in use sounds, in milliseconds.
+    pub(crate) fn sound_delay(&self) -> f32 { self.sound_delays.get(&self.snapshot.audio.active).copied().filter(|d| d.is_finite()).unwrap_or(0.) }
+    pub(crate) fn set_sound_delay(&mut self, delay: f32) {
+        let output = self.snapshot.audio.active.clone();
+        if delay > 0. { self.sound_delays.insert(output, delay); } else { self.sound_delays.remove(&output); }
+        self.save_preferences();
+    }
+    /// Moves these lyrics against the song, and remembers that for the song.
+    pub(crate) fn set_lyrics_offset(&mut self, offset: f64) {
+        self.lyrics_offset = offset;
+        if offset == 0. { self.lyrics_offsets.remove(&self.last_current); } else { self.lyrics_offsets.insert(self.last_current.clone(), offset); }
+        self.save_preferences();
     }
     /// Moves the song. The player shows the new place at once; the sound follows.
     pub(crate) fn seek(&mut self, to: f64) {
         let to = if self.snapshot.duration > 0. { to.min(self.snapshot.duration) } else { to }.max(0.);
-        (self.snapshot.position, self.position_at) = (to, std::time::Instant::now());
+        (self.snapshot.position, self.snapshot.position_at) = (to, Some(std::time::Instant::now()));
         #[cfg(feature = "desktop")] native::seek(to);
     }
     /// Changes the speed songs play at, or whether they are brought to the same volume.
@@ -1374,7 +1390,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

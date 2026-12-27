@@ -181,7 +181,7 @@ impl Nigtube {
         if !ready { return self.floating_lyrics(ui, area); }
         let ctx = ui.ctx().clone();
         let lines = self.lyrics.as_ref().map(|l| l.lines.clone()).unwrap_or_default();
-        let song = self.position() + self.lyrics_offset;
+        let song = self.lyrics_time();
         let active = lyrics::active_index(&lines, song);
         let animate = self.live;
         let painter = ui.painter_at(area);

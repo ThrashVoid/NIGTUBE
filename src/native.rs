@@ -1272,6 +1272,13 @@ fn resolve_stream_profile(state: &State, id: &str, generation: Option<u64>, cook
     let ttl = stream_ttl(&url, now());
     Ok(ResolvedStream { url, headers, duration: info["duration"].as_f64().unwrap_or(0.), resolved: std::time::Instant::now(), available_at:info["available_at"].as_f64(), ttl, direct: false, visitor: String::new(), video: id.to_owned() })
 }
+/// The online player's place in the song. Its page hears of the place only now and then, so what
+/// it tells is right or late, never early: the furthest report counts, and lets go slowly.
+/// `expected` is where the song should be, going by the reports before.
+#[cfg_attr(not(windows),allow(dead_code))]
+fn steady(expected:Option<f64>,told:f64)->f64{
+    match expected{Some(e) if (e-told).abs()<0.8=>told.max(e-0.01),_=>told}
+}
 #[cfg(windows)]
 pub fn embedded_event(v:Value){
     if !crate::embedded::active(){return;}
@@ -1313,8 +1320,13 @@ pub fn embedded_event(v:Value){
         d.finished=false;d.pending=None;d.error.clear();
         if let Some(t)=&d.current{crate::trace::play_audible(&t.id,"embedded player");}
     }
+    let played=d.playing;
     d.playing=state==1;d.preparing=state==3||state == -1;
-    if let Some(p)=v["position"].as_f64().filter(|p|p.is_finite()&&*p>=0.){d.position=p;}
+    if let Some(p)=v["position"].as_f64().filter(|p|p.is_finite()&&*p>=0.){
+        let now=std::time::Instant::now();
+        let expected=d.position_at.filter(|_|played&&d.playing).map(|at|d.position+now.duration_since(at).as_secs_f64()*d.audio.shape.speed as f64);
+        (d.position,d.position_at)=(steady(expected,p),Some(now));
+    }
     if let Some(t)=v["duration"].as_f64().filter(|t|t.is_finite()&&*t>0.){d.duration=t;}
     if !args.iter().any(|a|a=="--online-check")&&app().volume_edit.hold().elapsed()>Duration::from_millis(400){
         if let Some(percent)=v["volume"].as_f64().filter(|v|v.is_finite()&&*v>=0.&&*v<=100.){let gain=percent as f32/100.;if (d.volume-gain).abs()>0.005{d.volume=gain;let _=app().audio.send(Audio::Volume);}}
@@ -1487,6 +1499,14 @@ impl Song {
     fn position(&self) -> f64 {
         let (moves, place) = self.feed.moved();
         if self.clock.moves() == moves { self.clock.position() } else { place }
+    }
+    /// The position, and when the song was there.
+    fn reading(&self) -> (f64, std::time::Instant) {
+        let now = std::time::Instant::now();
+        let (moves, place) = self.feed.moved();
+        if self.clock.moves() != moves { return (place, now); }
+        let (position, ago) = self.clock.reading();
+        (position, now.checked_sub(Duration::from_secs_f64(ago)).unwrap_or(now))
     }
     fn jump(&self, to: f64) { self.feed.jump(if self.duration > 0. { to.min(self.duration) } else { to }); }
     /// Its sound is still on the way.
@@ -1953,7 +1973,7 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 // With nothing loaded there may still be a song on show from the last session.
                 None => (d.playing, d.waiting) = (false, false),
                 Some(song) => {
-                    let pos = song.position();
+                    let (pos, at) = song.reading();
                     if let Some(r) = &route {
                         if !asked && wanted && !d.preparing && fade.is_none() && fade_ahead(config.crossfade, song.duration).is_some_and(|ahead| song.duration - pos <= ahead * config.shape.speed as f64) {
                             asked = true;
@@ -1974,7 +1994,7 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                     }
                     d.playing = wanted && route.as_ref().is_some_and(|r| !r.sink.is_paused() && !r.sink.empty());
                     d.waiting = d.playing && song.waiting();
-                    d.position = pos;
+                    (d.position, d.position_at) = (pos, Some(at));
                 }
             }
             let now = fingerprint(&d);
@@ -2070,6 +2090,39 @@ mod tests {
         assert_eq!((fade_gains(0.), fade_gains(2.).1), ((1., 0.), 1.));
         assert_eq!(fade_ahead(4., 200.), Some(5.));
         assert_eq!((fade_ahead(0., 200.), fade_ahead(6., 20.), fade_ahead(6., 0.)), (None, None, None));
+    }
+    #[test]
+    fn late_reports_of_the_place_are_evened_out() {
+        // The page asks four times a second, and what it knows is up to a quarter second old.
+        let (mut place, mut last) = (None, 0.);
+        for i in 0..200 {
+            let real = 10. + i as f64 * 0.25;
+            let told = real - [0.02, 0.21, 0.14, 0.08, 0.24, 0.17][i % 6];
+            place = Some(steady(place.map(|p: f64| p + real - last), told));
+            last = real;
+            if i > 6 { let late = real - place.unwrap(); assert!((0.0..0.09).contains(&late), "{late} late at {real}"); }
+        }
+        assert_eq!(steady(Some(50.), 20.), 20., "a jump counts at once");
+        assert_eq!(steady(None, 20.), 20.);
+    }
+    #[test]
+    #[ignore = "plays NIGTUBE_CLICKS and prints when each second of it is shown, to compare with a recording"]
+    fn shown_seconds() {
+        let file = std::env::var("NIGTUBE_CLICKS").unwrap();
+        init();
+        play(favourites()[0].clone(), Some(file));
+        // Like the window: the player is asked five times a second, and time is added in between.
+        let (mut asked, mut s, mut next) = (std::time::Instant::now(), snapshot(), 1.);
+        while next < 20. {
+            if asked.elapsed() > Duration::from_millis(200) { (s, asked) = (snapshot(), std::time::Instant::now()); }
+            let shown = s.now();
+            if shown >= next {
+                println!("SHOWN {next} {:.4}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64());
+                next += 1.;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        stop();
     }
     #[test]
     #[ignore = "opens the real output with quiet generated tones"]

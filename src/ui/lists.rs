@@ -486,7 +486,7 @@ impl Nigtube {
             return;
         }
         if lyrics.synced {
-            let position = self.position() + self.lyrics_offset;
+            let position = self.lyrics_time() + super::float_lyrics::LEAD;
             let active = lyrics::active_index(&lyrics.lines, position);
             let instrumental = lyrics::instrumental_at(&lyrics.lines, position);
             if immersive {
@@ -505,11 +505,11 @@ impl Nigtube {
                 let response = ui.add(egui::Label::new(egui::RichText::new(if line.text.trim().is_empty() { "•••" } else { &line.text }).size(size).family(theme::strong()).color(line_color).line_height(Some(size * 1.25))).wrap().sense(egui::Sense::click()));
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
-                if response.clicked() { to = Some(line.time - self.lyrics_offset); }
+                if response.clicked() { to = Some(line.time); }
                 if let Some(words) = self.translation().and_then(|t| t.line(index)) { ui.add(egui::Label::new(egui::RichText::new(words).size(size * 0.55).color(theme::mix(base, color::TEXT_2, amount))).wrap()); }
                 ui.add_space(if immersive { 18. } else { 12. });
             }
-            if let Some(to) = to { self.seek(to); }
+            if let Some(to) = to { self.seek_to_words(to); }
         } else if !lyrics.plain.is_empty() {
             ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);

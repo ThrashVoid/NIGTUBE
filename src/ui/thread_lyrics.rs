@@ -7,7 +7,7 @@
 use crate::lyrics::{self, Line};
 use crate::theme::{self, color};
 use crate::{presentation, Nigtube};
-use super::float_lyrics::{step, sweep, Spring};
+use super::float_lyrics::{step, sweep, Spring, LEAD};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// Gap between two bubbles from the same side, and the extra gap when the side changes.
@@ -115,8 +115,8 @@ impl Nigtube {
         let dt = ui.input(|i| i.stable_dt).clamp(0., 0.05);
         let animate = self.live;
         let lines = self.lyrics.as_ref().map(|l| l.lines.clone()).unwrap_or_default();
-        let position = self.position() + self.lyrics_offset;
-        let active = lyrics::active_index(&lines, position);
+        let position = self.lyrics_time();
+        let active = lyrics::active_index(&lines, position + LEAD);
         let side = sides(&lines);
         let typing = typing_for(&lines, active);
 
@@ -276,7 +276,7 @@ impl Nigtube {
 
         if let Some(time) = seek {
             self.lyrics_manual_until = 0.;
-            self.seek(time - self.lyrics_offset);
+            self.seek_to_words(time);
         }
         if animate && (moving || typing_lit > 0.01) { ctx.request_repaint(); }
         else { self.wake_for_next_line(&ctx, &lines, active, position); }

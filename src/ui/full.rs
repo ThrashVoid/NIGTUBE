@@ -49,8 +49,13 @@ impl Nigtube {
                         ui.horizontal(|ui| {
                             ui.add_space(space::S);
                             let mut offset = self.lyrics_offset as f32;
-                            if buttons::value_slider(ui, "Timing offset", &mut offset, -90.0..=90.0, " s", 260.) { self.lyrics_offset = (offset as f64 * 10.).round() / 10.; }
-                        });
+                            if buttons::value_slider_from(ui, "This song", &mut offset, -20.0..=20.0, " s", 300., Some(0.)) { self.set_lyrics_offset((offset as f64 * 10.).round() / 10.); }
+                        }).response.on_hover_text("Moves these lyrics against the song. Remembered for this song.");
+                        ui.horizontal(|ui| {
+                            ui.add_space(space::S);
+                            let mut delay = self.sound_delay();
+                            if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 300.) { self.set_sound_delay((delay / 10.).round() * 10.); }
+                        }).response.on_hover_text("For wireless headphones and speakers, which play a moment late: raise it until the words match. Remembered for this output.");
                         buttons::menu_separator(ui);
                         if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(true); ui.close(); }
                     });

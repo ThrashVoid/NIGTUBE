@@ -6,8 +6,8 @@
 use crate::audio::Shape;
 use crate::feed::{Got, Supply};
 use crate::levels::{Level, Loudness};
-use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}}, Arc};
-use std::time::Duration;
+use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}}, Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// How songs are to be played, shared with every song that sounds.
 pub struct Control { speed: AtomicU32, keep_pitch: AtomicBool, even: AtomicBool }
@@ -26,14 +26,28 @@ impl Control {
 }
 /// What a song tells the player: where it is, in its own seconds, and how loud it turned out.
 #[derive(Default)]
-pub struct Clock { position: AtomicU64, moves: AtomicU32, waiting: AtomicBool, lufs: AtomicU32, secs: AtomicU32 }
+pub struct Clock { position: AtomicU64, noted: AtomicU64, moves: AtomicU32, waiting: AtomicBool, lufs: AtomicU32, secs: AtomicU32 }
+/// Nanoseconds since the first look at this clock.
+fn nanos() -> u64 { static START: OnceLock<Instant> = OnceLock::new(); START.get_or_init(Instant::now).elapsed().as_nanos() as u64 }
 impl Clock {
     pub fn position(&self) -> f64 { f64::from_bits(self.position.load(Relaxed)) }
+    /// The position, and how many seconds ago it was right. The sound card takes sound in gulps:
+    /// between two of them `position` stands still, though the song goes on.
+    pub fn reading(&self) -> (f64, f64) {
+        loop {
+            let noted = self.noted.load(Acquire);
+            let position = self.position();
+            if self.noted.load(Acquire) != noted { continue; }
+            // Not heard from for longer than a gulp lasts: it was paused, or never began.
+            let ago = nanos().saturating_sub(noted) as f64 / 1e9;
+            return (position, if noted == 0 || ago > 0.25 { 0. } else { ago });
+        }
+    }
     /// The last move to another place that `position` knows about.
     pub fn moves(&self) -> u32 { self.moves.load(Acquire) }
     /// The song's sound isn't there yet.
     pub fn waiting(&self) -> bool { self.waiting.load(Relaxed) }
-    fn set(&self, position: f64) { self.position.store(position.to_bits(), Relaxed); }
+    fn set(&self, position: f64) { self.position.store(position.to_bits(), Release); self.noted.store(nanos(), Release); }
     pub fn heard(&self) -> Option<Loudness> {
         let secs = f32::from_bits(self.secs.load(Relaxed));
         (secs > 0.).then(|| Loudness { lufs: f32::from_bits(self.lufs.load(Relaxed)), secs })

@@ -57,6 +57,8 @@ pub(crate) fn blur(distance: usize) -> f32 {
     match distance { 0 | 1 => 0., d => ((d - 1) as f32 * 0.8).min(2.2) }
 }
 
+/// Lines set off this much before they are sung, so that they are in place when it happens.
+pub(crate) const LEAD: f64 = 0.12;
 /// Seconds a line of `chars` characters is sung for.
 pub(crate) fn sung_for(start: f64, next: Option<f64>, chars: usize) -> f64 {
     let paced = chars as f64 * CHAR_SECONDS + 0.6;
@@ -86,8 +88,8 @@ impl Nigtube {
         let dt = ui.input(|i| i.stable_dt).clamp(0., 0.05);
         let animate = self.live;
         let lines = self.lyrics.as_ref().map(|l| l.lines.clone()).unwrap_or_default();
-        let position = self.position() + self.lyrics_offset;
-        let active = lyrics::active_index(&lines, position);
+        let position = self.lyrics_time();
+        let active = lyrics::active_index(&lines, position + LEAD);
 
         // Wheel over the column scrolls it by hand and pauses following for a few seconds.
         let hovered = ui.rect_contains_pointer(area);
@@ -215,9 +217,9 @@ impl Nigtube {
         }
         if let Some(time) = seek {
             self.lyrics_manual_until = 0.;
-            self.seek(time - self.lyrics_offset);
+            self.seek_to_words(time);
         }
-        if animate && moving { ctx.request_repaint(); } else { self.wake_for_next_line(&ctx, &lines, active, position); }
+        if animate && moving { ctx.request_repaint(); } else { self.wake_for_next_line(&ctx, &lines, active, position + LEAD); }
     }
 
     /// Between lines nothing moves, so sleep until the next one is due.
