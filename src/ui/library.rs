@@ -42,6 +42,11 @@ impl SkewPlay {
         self.show_notice("Link copied", None);
     }
 
+    pub(crate) fn open_link(&mut self, id: &str) {
+        #[cfg(feature = "desktop")] { let _ = webbrowser::open(&crate::music::link(id)); }
+        #[cfg(not(feature = "desktop"))] { let _ = id; }
+    }
+
     /// Follows the artist shown or saves the album or playlist, or stops doing so.
     fn toggle_keep(&mut self) {
         let Some(keep) = &mut self.nav.view.keep else { return };
@@ -58,9 +63,9 @@ impl SkewPlay {
     /// The buttons after Play and Shuffle: follow or save, and the page's menu.
     pub(crate) fn page_buttons(&mut self, ui: &mut egui::Ui) {
         let height = Vec2::new(0., size::HIT_L + 2.);
-        if let Some(keep) = self.nav.view.keep.clone().filter(|_| self.library) {
+        if let Some(keep) = self.nav.view.keep.clone().filter(|k| self.library || k.id.starts_with("spotify:")) {
             let label = match (keep.artist(), keep.on) { (true, true) => "Following", (true, false) => "Follow", (false, true) => "Saved", (false, false) => "Save" };
-            let tip = if keep.artist() { "Artists you follow are in your library" } else { "Keeps it in your YouTube Music library" };
+            let tip = if keep.artist() { "Artists you follow are in your library" } else { if keep.id.starts_with("spotify:") { "Keeps it in your Spotify library" } else { "Keeps it in your YouTube Music library" } };
             if buttons::pill(ui, Some(if keep.on { Icon::Check } else { Icon::Plus }), label, if keep.on { Kind::Secondary } else { Kind::Ghost }, height).on_hover_text(tip).clicked() { self.toggle_keep(); }
         }
         let view = &self.nav.view;
@@ -74,7 +79,9 @@ impl SkewPlay {
             ui.set_min_width(210.);
             if songs > 0 && buttons::menu_item(ui, Some(Icon::Queue), "Add all to queue").clicked() {
                 ui.close();
-                let list = self.nav.view.songs().to_vec();
+                let mut list = self.nav.view.songs().to_vec();
+                if let Some(first) = self.queue.tracks.first().or(list.first()).map(Track::is_spotify) { list.retain(|t| t.is_spotify() == first); }
+                if list.is_empty() { self.show_notice("Spotify's songs and other music can't share a queue. Press Play to start a new one.", None); return; }
                 self.queue.extend(list);
                 #[cfg(feature = "desktop")] crate::native::warm(self.queue.upcoming());
                 self.show_notice("Added to the queue", Some(crate::NoticeAction::Queue));
@@ -85,6 +92,7 @@ impl SkewPlay {
                 self.add_to_playlist(list);
             }
             if let Some(id) = &id {
+                if crate::model::on_spotify(id) && buttons::menu_item(ui, Some(Icon::Link), "Open in Spotify").clicked() { ui.close(); self.open_link(id); }
                 if buttons::menu_item(ui, Some(Icon::Link), "Copy link").clicked() { ui.close(); self.copy_link(id); }
                 if self.nav.view.own {
                     let name = self.nav.view.title.clone();

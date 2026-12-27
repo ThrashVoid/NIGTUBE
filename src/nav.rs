@@ -7,7 +7,7 @@ const DEPTH: usize = 40;
 
 #[derive(Clone, Default, Debug)]
 pub struct View {
-    /// Which page draws this: "home", "search", "library", "collection", "history", "downloads", "settings".
+    /// Which page draws this: "home", "search", "library", "spotify", "collection", "history", "downloads", "settings".
     pub page: String,
     /// The collection's name.
     pub title: String,
@@ -34,6 +34,8 @@ pub struct View {
     pub keep: Option<Keep>,
     /// Its songs are still being fetched.
     pub loading: bool,
+    /// A search of Spotify's catalogue.
+    pub spotify: bool,
     /// Set by `Nav` when the view is opened.
     pub id: u64,
 }

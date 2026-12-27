@@ -215,6 +215,7 @@ impl SkewPlay {
         ui.add(egui::Label::new(job).selectable(false));
         ui.add_space(space::S);
         ui.add(egui::Label::new(text(presentation::artist(track), artist_type).color(color::TEXT_2).family(egui::FontFamily::Proportional)).truncate().selectable(false));
+        self.spotify_line(ui, track);
     }
 
     fn full_info(&mut self, ui: &mut egui::Ui, track: &Track, height: f32, queue: bool, heading: bool) {

@@ -76,6 +76,36 @@ impl Queue {
  pub fn reorder(&mut self,from:usize,to:usize){if from>=self.tracks.len()||to>=self.tracks.len()||from==to{return;}self.play_next=false;let cursor=self.cursor;let track=self.tracks.remove(from);self.tracks.insert(to,track);self.cursor=cursor.map(|c|if c==from{to}else if from<c&&c<=to{c-1}else if to<=c&&c<from{c+1}else{c});self.bag.clear();self.history.clear();self.shuffle_started=false;}
  fn fill_bag(&mut self){self.shuffle_started=true;self.bag=(0..self.tracks.len()).filter(|i|Some(*i)!=self.cursor).collect();for i in (1..self.bag.len()).rev(){let j=random(i+1);self.bag.swap(i,j);}}
  pub fn toggle_shuffle(&mut self){self.shuffle=!self.shuffle;self.bag.clear();self.history.clear();self.shuffle_started=false;}
+ /// The current song and all that will follow it, in the order they will play.
+ pub fn ahead(&mut self)->Vec<Track>{
+  let Some(at)=self.cursor.filter(|i|*i<self.tracks.len()) else{return Vec::new();};
+  let mut order=vec![at];
+  if self.play_next&&at+1<self.tracks.len(){order.push(at+1);}
+  if self.shuffle&&self.tracks.len()>1{
+   if self.bag.is_empty()&&!(self.shuffle_started&&self.repeat==Repeat::Off){self.fill_bag();}
+   order.extend(self.bag.iter().rev().filter(|i|!(self.play_next&&**i==at+1)));
+  }else{
+   order=(at..self.tracks.len()).collect();
+   if self.repeat==Repeat::All{order.extend(0..at);}
+  }
+  order.into_iter().filter_map(|i|self.tracks.get(i).cloned()).collect()
+ }
+ /// Follows a player that keeps its own time to the song it plays now. One the queue doesn't
+ /// know was picked elsewhere, or added to go on with, and joins it.
+ pub fn follow(&mut self,track:&Track){
+  if self.current().is_some_and(|t|t.id==track.id){return;}
+  if self.ahead().get(1).is_some_and(|t|t.id==track.id){
+   let one=self.repeat;if one==Repeat::One{self.repeat=Repeat::Off;}
+   self.advance(false,true);self.repeat=one;
+   if self.current().is_some_and(|t|t.id==track.id){return;}
+  }
+  if let Some(i)=self.tracks.iter().position(|t|t.id==track.id){self.select(i);return;}
+  let at=self.cursor.map_or(0,|i|i+1).min(self.tracks.len());
+  self.tracks.insert(at,track.clone());
+  let up=|i:usize|if i>=at{i+1}else{i};
+  self.bag=self.bag.iter().map(|i|up(*i)).collect();self.history=self.history.iter().map(|i|up(*i)).collect();
+  self.select(at);
+ }
  pub fn upcoming(&mut self)->Vec<Track>{
   if self.repeat==Repeat::One{return self.cursor.and_then(|i|self.tracks.get(i)).cloned().into_iter().collect();}
   if self.play_next{return self.tracks.iter().skip(self.cursor.map(|i|i+1).unwrap_or(0)).take(2).cloned().collect();}
@@ -86,6 +116,20 @@ impl Queue {
 }
 #[cfg(test)] mod tests{
  use super::*;fn t(n:usize)->Track{Track{id:n.to_string(),..Default::default()}}fn q()->Queue{let mut q=Queue::default();q.seed((0..4).map(t).collect(),&t(0));q}
+ #[test]
+ fn a_player_of_its_own_is_followed() {
+  let t=|id:&str|Track{id:id.into(),..Default::default()};
+  let ids=|v:Vec<Track>|v.into_iter().map(|t|t.id).collect::<String>();
+  let mut q=Queue::default();q.seed(vec![t("a"),t("b"),t("c")],&t("a"));
+  assert_eq!(ids(q.ahead()),"abc");
+  q.follow(&t("b"));assert_eq!((q.cursor,ids(q.ahead())),(Some(1),"bc".into()));
+  q.repeat=Repeat::All;assert_eq!(ids(q.ahead()),"bca");
+  q.follow(&t("x"));assert_eq!(q.tracks.iter().map(|t|t.id.as_str()).collect::<String>(),"abxc");assert_eq!(q.current().unwrap().id,"x");
+  q.repeat=Repeat::Off;q.toggle_shuffle();
+  let order=ids(q.ahead());assert_eq!(order.len(),4);assert!(order.starts_with('x'));
+  for id in order.chars().skip(1){q.follow(&t(&id.to_string()));assert_eq!(ids(q.ahead()),order[order.find(id).unwrap()..]);}
+  q.add(t("n"),true);assert_eq!(q.ahead()[1].id,"n");
+ }
  #[test]fn ordered_auto_end_and_repeat(){let mut q=q();for i in 1..4{assert_eq!(q.advance(false,true).unwrap().id,i.to_string());}assert!(q.advance(false,true).is_none());q.repeat=Repeat::All;assert_eq!(q.advance(false,true).unwrap().id,"0");q.repeat=Repeat::One;assert_eq!(q.advance(false,true).unwrap().id,"0");assert_eq!(q.advance(false,false).unwrap().id,"1");}
  #[test]fn picking_from_another_list_replaces_the_queue(){
   let mut q=Queue::default();

@@ -95,6 +95,12 @@ impl SkewPlay {
         if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
         note(ui, "Turns loud songs down, and quiet ones up a little, so you needn't reach for the volume at every song. Off, each song plays as loud as it was released.");
 
+        #[cfg(feature = "desktop")]
+        {
+            section(ui, "Spotify");
+            self.spotify_settings(ui);
+        }
+
         section(ui, "Downloads");
         ui.label(text("Save downloads to", Type::BodyStrong));
         ui.add_space(space::XXS);

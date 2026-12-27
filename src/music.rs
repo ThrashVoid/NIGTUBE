@@ -910,6 +910,7 @@ pub fn search(query: &str, kind: Kind) -> Result<Page, String> {
 /// The next part of a search (`searching`) or of an album, playlist or artist page.
 #[cfg(feature = "desktop")]
 pub fn more(token: &str, searching: bool) -> Result<Page, String> {
+    if crate::spotify::is(token) { return crate::spotify::web::more(token); }
     open_request(if searching { "search" } else { "browse" }, json!({"continuation": token})).map(|v| parse_more(&v))
 }
 #[cfg(feature = "desktop")]
@@ -926,21 +927,25 @@ pub fn radio(video_id: &str) -> Result<Vec<Track>, String> {
 /// Whether the account likes a song.
 #[cfg(feature = "desktop")]
 pub fn liked(video_id: &str) -> Result<bool, String> {
+    if crate::spotify::is(video_id) { return crate::spotify::web::kept(video_id); }
     let next = request_with("next", json!({"videoId": video_id, "isAudioOnly": true}), None)?;
     Ok(find(&next, "likeStatus").and_then(Value::as_str) == Some("LIKE"))
 }
 #[cfg(feature = "desktop")]
 pub fn like(video_id: &str, on: bool) -> Result<(), String> {
+    if crate::spotify::is(video_id) { return crate::spotify::web::keep(video_id, on); }
     request_with(if on { "like/like" } else { "like/removelike" }, json!({"target": {"videoId": video_id}}), None).map(|_| ())
 }
 /// Makes a private playlist with these songs and returns its id.
 #[cfg(feature = "desktop")]
 pub fn create_playlist(title: &str, songs: &[String]) -> Result<String, String> {
+    if songs.first().is_some_and(|s| crate::spotify::is(s)) { return crate::spotify::web::create_playlist(title, songs).map(|()| String::new()); }
     let made = request_with("playlist/create", json!({"title": title, "privacyStatus": "PRIVATE", "videoIds": songs}), None)?;
     made["playlistId"].as_str().map(str::to_owned).ok_or("YouTube Music did not create the playlist.".into())
 }
 #[cfg(feature = "desktop")]
 pub fn add_to_playlist(playlist: &str, songs: &[String]) -> Result<(), String> {
+    if crate::model::on_spotify(playlist) { return crate::spotify::web::add_to_playlist(playlist, songs); }
     let actions: Vec<_> = songs.iter().map(|id| json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": id, "dedupeOption": "DEDUPE_OPTION_SKIP"})).collect();
     let done = request_with("browse/edit_playlist", json!({"playlistId": playlist_id(playlist), "actions": actions}), None)?;
     if done["status"].as_str() == Some("STATUS_SUCCEEDED") { Ok(()) } else { Err("YouTube Music did not add it. You can only add to playlists you made.".into()) }
@@ -948,6 +953,7 @@ pub fn add_to_playlist(playlist: &str, songs: &[String]) -> Result<(), String> {
 /// The first artist of a song, or the album it is on, as a page.
 #[cfg(feature = "desktop")]
 pub fn credits_page(song: &Track, album: bool) -> Result<Page, String> {
+    if song.is_spotify() { return crate::spotify::web::credits(&song.id, album); }
     let next = open_request("next", json!({"videoId": song.id, "isAudioOnly": true}))?;
     let (artist, mut record) = parse_credits(&next);
     if album && record.is_none() {
@@ -970,6 +976,7 @@ pub fn library(kind: Kind) -> Result<Page, String> {
 /// Follows an artist or saves an album or playlist, or stops doing so.
 #[cfg(feature = "desktop")]
 pub fn keep(what: &Keep) -> Result<(), String> {
+    if crate::spotify::is(&what.id) { return crate::spotify::web::keep(&what.id, what.on); }
     let (route, body) = if what.artist() {
         (if what.on { "subscription/subscribe" } else { "subscription/unsubscribe" }, json!({"channelIds": [what.id]}))
     } else {
@@ -993,6 +1000,8 @@ pub fn delete_playlist(id: &str) -> Result<(), String> { request_with("playlist/
 fn playlist_id(id: &str) -> &str { let id = id.trim_start_matches("browse:"); id.strip_prefix("VL").unwrap_or(id) }
 /// Where a song, album, playlist or artist is on the web.
 pub fn link(id: &str) -> String {
+    #[cfg(feature = "desktop")]
+    if let Some(link) = crate::spotify::web::link(id) { return link; }
     match id.strip_prefix("browse:") {
         None => format!("https://music.youtube.com/watch?v={id}"),
         Some(page) if page.starts_with("VL") => format!("https://music.youtube.com/playlist?list={}", &page[2..]),

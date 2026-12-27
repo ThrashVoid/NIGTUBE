@@ -60,6 +60,8 @@ mod ytdlp;
 mod discord;
 #[cfg(feature="desktop")]
 mod lastfm;
+#[cfg(feature="desktop")]
+mod spotify;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
@@ -129,6 +131,8 @@ enum Message {
     /// Home load generation, result, and whether this is the load's final message.
     Home(u64, Result<HomeFeed, music::MusicError>, bool),
     Login(Result<(), String>),
+    #[cfg(feature = "desktop")]
+    SpotifySignedIn(Result<(), String>),
     Lyrics(String, Result<lyrics::Lyrics, String>),
     /// A song's words in another language, by track id and language.
     #[cfg(feature = "desktop")]
@@ -190,6 +194,9 @@ pub(crate) struct PlaylistPicker {
 struct SkewPlay {
     #[cfg(feature = "desktop")]
     services: ui::services::Services,
+    /// What Spotify's player was last told of the queue.
+    #[cfg(feature = "desktop")]
+    spotify_plan: u64,
     sleep: Option<Sleep>,
     /// The volume, in percent, to go back to after muting.
     unmuted: f32,
@@ -441,6 +448,8 @@ impl SkewPlay {
         Self {
             #[cfg(feature = "desktop")]
             services: ui::services::Services::load(&preferences),
+            #[cfg(feature = "desktop")]
+            spotify_plan: 0,
             sleep: None,
             unmuted: 50.,
             mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
@@ -692,10 +701,15 @@ impl SkewPlay {
     }
     /// Looks for `kind` with the words in the search field.
     pub(crate) fn search_for(&mut self, kind: Kind, replace: bool) {
+        #[cfg(feature = "desktop")] let spotify = self.beside_spotify() && spotify::auth::signed_in();
+        #[cfg(not(feature = "desktop"))] let spotify = false;
+        self.search_in(kind, replace, spotify);
+    }
+    pub(crate) fn search_in(&mut self, kind: Kind, replace: bool, spotify: bool) {
         let q = self.query.clone();
-        let view = nav::View { query: q.clone(), kind, ..nav::View::page("search") };
+        let view = nav::View { query: q.clone(), kind, spotify, ..nav::View::page("search") };
         self.load_view(view, replace, move || {
-            #[cfg(feature = "desktop")] { music::search(&q, kind) }
+            #[cfg(feature = "desktop")] { if spotify { spotify::web::search(&q, kind) } else { music::search(&q, kind) } }
             #[cfg(not(feature = "desktop"))] { let _ = q; Err(String::new()) }
         });
     }
@@ -809,6 +823,12 @@ impl SkewPlay {
     /// The songs around the one picked, which become the queue: the page's own list, or the
     /// row of cards it is in.
     fn context(&self, picked: &Track) -> Vec<Track> {
+        let mut list = self.listed(picked);
+        // A history can hold both; Spotify's songs only play among themselves.
+        list.retain(|t| t.is_spotify() == picked.is_spotify());
+        list
+    }
+    fn listed(&self, picked: &Track) -> Vec<Track> {
         match self.nav.view.page.as_str() {
             "home" => self.home.iter().flat_map(|s| s.tracks.iter()).filter(|t| !t.is_collection()).cloned().collect(),
             "downloads" => self.snapshot.jobs.iter().filter(|j| j.playable()).map(|j| j.track.clone()).collect(),
@@ -852,9 +872,38 @@ impl SkewPlay {
         if self.snapshot.current.is_none() { self.select_art(&track); }
         #[cfg(feature = "desktop")]
         {
+            let spotify = track.is_spotify();
+            if spotify { self.plan_spotify(); }
             native::play(track, None);
+            // Its player tells what plays: from here on, that is this song.
+            if spotify && self.preview_fixture.is_none() { self.snapshot = native::snapshot(); }
             native::warm(self.queue.upcoming());
         }
+    }
+    /// Tells Spotify's player what comes next, when that has changed.
+    #[cfg(feature = "desktop")]
+    fn plan_spotify(&mut self) {
+        // Pausing after this song is the end of the queue, as far as the player knows.
+        let last = self.sleep == Some(Sleep::EndOfSong);
+        let again = self.queue.repeat == queue::Repeat::One && !last;
+        let similar = self.autoplay && self.queue.repeat == queue::Repeat::Off && !last;
+        let songs = if last { self.queue.current().cloned().into_iter().collect() } else { self.queue.ahead() };
+        let ids: Vec<_> = songs.iter().map(|t| t.id.as_str()).collect();
+        let key = { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); (ids, again, similar).hash(&mut h); h.finish() };
+        if key == self.spotify_plan { return; }
+        self.spotify_plan = key;
+        spotify::plan(songs, again, similar);
+    }
+    /// The queue goes along with Spotify's player, which moves from song to song by itself.
+    #[cfg(feature = "desktop")]
+    fn follow_spotify(&mut self) {
+        let s = &self.snapshot;
+        if let Some(track) = s.current.clone().filter(|t| s.spotify && !s.preparing && s.pending.is_none() && t.id == s.audio.loaded_track) {
+            if self.queue.current().is_some_and(|t| t.id != track.id) { self.auto_started = true; }
+            if !self.queue.tracks.iter().all(Track::is_spotify) { self.queue.seed(vec![track.clone()], &track); }
+            self.queue.follow(&track);
+        }
+        if self.queue.current().is_some_and(Track::is_spotify) { self.plan_spotify(); }
     }
     /// Plays a song and goes on with others like it.
     pub(crate) fn start_radio(&mut self, track: Track) {
@@ -898,7 +947,9 @@ impl SkewPlay {
     }
     /// Looks up whether the account likes the song that has just started.
     fn check_liked(&mut self, track: &Track) {
-        if !self.library || self.preview_path.is_some() || !downloadable(track) || self.liked.contains_key(&track.id) { return; }
+        #[cfg(feature = "desktop")] let known = if track.is_spotify() { spotify::auth::signed_in() } else { self.library && downloadable(track) };
+        #[cfg(not(feature = "desktop"))] let known = false;
+        if !known || self.preview_path.is_some() || self.liked.contains_key(&track.id) { return; }
         #[cfg(feature = "desktop")]
         {
             let (tx, id) = (self.tx.clone(), track.id.clone());
@@ -907,13 +958,14 @@ impl SkewPlay {
     }
     /// Opens the window that adds songs to a playlist, or makes a new one.
     pub(crate) fn add_to_playlist(&mut self, songs: Vec<Track>) {
+        #[cfg(feature = "desktop")] let spotify = songs.first().is_some_and(Track::is_spotify);
         self.picker = Some(PlaylistPicker { songs, ..Default::default() });
         #[cfg(feature = "desktop")]
         {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 // Liked Music and the like fill themselves.
-                let lists = native::playlists().map(|p| p.tracks.into_iter().filter(|t| t.id.starts_with("browse:VLPL")).collect());
+                let lists = if spotify { spotify::web::own_playlists() } else { native::playlists().map(|p| p.tracks.into_iter().filter(|t| t.id.starts_with("browse:VLPL")).collect()) };
                 let _ = tx.send(Message::OwnPlaylists(lists));
             });
         }
@@ -1029,6 +1081,7 @@ impl SkewPlay {
             {
                 if self.preview_fixture.is_none(){
                     self.snapshot = native::snapshot();
+                    self.follow_spotify();
                 }
             }
             self.last_poll = std::time::Instant::now();
@@ -1160,6 +1213,8 @@ impl SkewPlay {
                         self.refresh_home();
                     }
                 }
+                #[cfg(feature = "desktop")]
+                Message::SpotifySignedIn(result) => self.spotify_signed_in(result),
                 Message::Lyrics(id, result) => {
                     if id == self.lyrics_key {
                         self.lyrics_loading = false;
@@ -1400,7 +1455,7 @@ impl SkewPlay {
         next.into()
     }
     /// The place in the song that is heard now, by the lyrics' clock.
-    pub(crate) fn lyrics_time(&self) -> f64 { self.position() + self.lyrics_offset - self.sound_delay() as f64 / 1000. * self.snapshot.audio.shape.speed as f64 }
+    pub(crate) fn lyrics_time(&self) -> f64 { self.position() + self.lyrics_offset - self.sound_delay() as f64 / 1000. * self.snapshot.speed() as f64 }
     /// Goes to where the words timed at `time` are sung.
     pub(crate) fn seek_to_words(&mut self, time: f64) { self.seek(time - self.lyrics_offset); }
     /// How late the output in use sounds, in milliseconds.
@@ -1647,6 +1702,8 @@ impl SkewPlay {
     }
     fn queue_add(&mut self,track:Track,next:bool){
         if track.id.starts_with("browse:"){self.error="Open the collection to queue individual songs.".into();return;}
+        #[cfg(feature="desktop")]
+        if self.queue_refuses(&track){self.show_notice("Spotify's songs and other music can't share a queue. Play this one to start a new queue.",None);return;}
         if self.queue.tracks.is_empty(){if let Some(current)=self.snapshot.current.clone(){self.queue.seed(vec![current.clone()],&current);}}
         self.queue.add(track,next);self.show_notice(if next{"Added to play next"}else{"Added to queue"},Some(NoticeAction::Queue));
         #[cfg(feature="desktop")] if self.preview_path.is_none(){native::warm(self.queue.upcoming());}
@@ -1803,6 +1860,8 @@ impl eframe::App for SkewPlay {
         #[cfg(feature = "desktop")]
         self.save_preferences();
         self.save_session(true);
+        #[cfg(feature = "desktop")]
+        spotify::quit();
         #[cfg(all(windows,feature="desktop"))]
         if let Some(tray)=&self.tray{tray.remove();}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {

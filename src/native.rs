@@ -166,7 +166,7 @@ fn save_tokens(value: &Value) -> Result<()> {
         .map_err(|e| e.to_string())
 }
 /// Shared keep-alive client for Google OAuth and YouTube Data API requests.
-fn http() -> Result<reqwest::blocking::Client> {
+pub(crate) fn http() -> Result<reqwest::blocking::Client> {
     static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
     if let Some(client) = CLIENT.get() { return Ok(client.clone()); }
     let client = reqwest::blocking::Client::builder()
@@ -325,6 +325,7 @@ pub fn playlists() -> Result<Page> {
 }
 /// An album, playlist or artist, by its YouTube Music browse id.
 pub fn collection(id: &str) -> Result<Page> {
+    if crate::spotify::is(id) { return crate::spotify::web::browse(id); }
     crate::music::browse(id).or_else(|error| match id.strip_prefix("VL") {
         // A private playlist of an account connected through Google rather than YouTube Music.
         Some(list) if !crate::music::has_browser_session() && tokens().is_ok() => playlist(list.to_owned()).map(|tracks| Page { tracks, ..Default::default() }),
@@ -510,7 +511,7 @@ pub fn init() {
 }
 /// The song that is loaded and where it is now, without a copy of everything else.
 #[cfg_attr(not(windows), allow(dead_code))]
-pub fn place() -> (String, f64) { let d = app().data.hold(); (d.current.as_ref().map(|t| t.id.clone()).unwrap_or_default(), d.now()) }
+pub fn place() -> (String, f64) { let d = snapshot(); (d.current.as_ref().map(|t| t.id.clone()).unwrap_or_default(), d.now()) }
 /// The title and artist of the loaded song, if it isn't `other`.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn names(other: &str) -> Option<(String, String)> {
@@ -518,7 +519,40 @@ pub fn names(other: &str) -> Option<(String, String)> {
     d.current.as_ref().filter(|t| t.id != other).map(|t| (crate::lyrics::clean(t).0, crate::presentation::artist(t)))
 }
 pub fn snapshot() -> Snapshot {
-    app().data.hold().clone()
+    let mut d = app().data.hold().clone();
+    d.spotify = crate::spotify::active();
+    if d.spotify { (d.position, d.position_at) = (if d.finished { d.duration } else { crate::spotify::place() }, Some(std::time::Instant::now())); }
+    d
+}
+pub fn current() -> Option<Track> { app().data.hold().current.clone() }
+pub fn redraw() { if let Some(window) = WINDOW.get() { window.request_repaint(); } }
+
+/// Spotify takes over the sound: everything else falls silent, and the song is on its way.
+pub fn spotify_begins(track: &Track) {
+    let state = app();
+    state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    state.native_race.store(0, std::sync::atomic::Ordering::SeqCst);
+    *state.resume.hold() = None;
+    #[cfg(windows)] if crate::embedded::active() { crate::embedded::leave(); }
+    let _ = state.audio.send(Audio::Suspend);
+    {
+        let mut d = state.data.hold();
+        if !track.id.is_empty() { d.current = Some(track.clone()); d.pending = Some(track.clone()); d.duration = track.seconds as f64; }
+        (d.preparing, d.playing, d.waiting, d.finished) = (true, false, false, false);
+        d.audio.loaded_track.clear();
+        d.error.clear();
+    }
+    redraw();
+}
+pub fn spotify_shows(change: impl FnOnce(&mut Snapshot)) { change(&mut app().data.hold()); redraw(); }
+pub fn spotify_failed(why: &str) {
+    spotify_shows(|d| { (d.preparing, d.playing, d.waiting, d.pending) = (false, false, false, None); d.error = why.into(); d.failed = d.failed.wrapping_add(1); });
+}
+/// The volume was changed in another of Spotify's apps.
+pub fn spotify_volume(v: f32) {
+    if app().volume_edit.hold().elapsed() < Duration::from_millis(1500) || (app().data.hold().volume - v).abs() < 0.006 { return; }
+    app().data.hold().volume = v;
+    let _ = app().audio.send(Audio::Volume);
 }
 pub fn preferences() -> Value {
     fs::read(data_dir().join("appearance.json"))
@@ -870,6 +904,12 @@ fn play_embedded(state: &Arc<State>, track: Track) {
 }
 #[cfg_attr(not(windows), allow(unused_variables))]
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
+    if crate::spotify::is(&track.id) {
+        let from = app().resume.hold().as_ref().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| *at);
+        crate::spotify::play(track, from);
+        return;
+    }
+    crate::spotify::leave();
     #[cfg(windows)]{
         let local=file.is_some()||app().last_local.hold().as_ref().is_some_and(|(id,p)|id==&track.id&&p.exists())||app().data.hold().jobs.iter().any(|j|j.track.id==track.id&&j.status=="completed");
         if prefer_embed&&!local&&valid_id(&track.id)&&!crate::embedded::prefer_native(&track.id)&&!app().ready.hold().contains_key(&track.id){
@@ -1361,15 +1401,26 @@ pub fn crossfade(seconds: f32) { let _ = app().audio.send(Audio::Crossfade(secon
 pub fn shape(mut shape: crate::audio::Shape) {
     shape.sanitize();
     #[cfg(windows)] crate::embedded::speed(shape.speed);
+    // Spotify's player levels the volume itself, as it was told when it started.
+    if shape.even != app().data.hold().audio.shape.even { app().data.hold().audio.shape.even = shape.even; crate::spotify::restart(); }
     let _ = app().audio.send(Audio::Shape(shape));
 }
-pub fn set_playing(value:bool){if let Some(t)=waiting(){if value{play(t,None);}return;}#[cfg(windows)]if crate::embedded::active(){crate::embedded::control(if value{"play"}else{"pause"},0.);return;}if value{let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}}let _=app().audio.send(Audio::Playing(value));}
+pub fn set_playing(value:bool){if let Some(t)=waiting(){if value{play(t,None);}return;}if on_spotify(){crate::spotify::set_playing(value);return;}#[cfg(windows)]if crate::embedded::active(){crate::embedded::control(if value{"play"}else{"pause"},0.);return;}if value{let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}}let _=app().audio.send(Audio::Playing(value));}
+/// Takes a Spotify song off the player, for signing out.
+pub fn leave_spotify() { if on_spotify() { crate::spotify::leave(); let _ = app().audio.send(Audio::Stop); } }
+/// The song on show is Spotify's, and nothing else is on its way.
+fn on_spotify() -> bool {
+    let d = app().data.hold();
+    d.pending.as_ref().or(d.current.as_ref()).is_some_and(|t| crate::spotify::is(&t.id))
+}
 #[cfg(any(windows, test))]
-pub fn stop(){#[cfg(windows)]if crate::embedded::active(){crate::embedded::leave();}let _=app().audio.send(Audio::Stop);}
+pub fn stop(){crate::spotify::leave();#[cfg(windows)]if crate::embedded::active(){crate::embedded::leave();}let _=app().audio.send(Audio::Stop);}
 pub fn toggle() {
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("toggle",0.);return;}
     if let Some(t)=waiting(){if !snapshot().preparing{play(t,None);}return;}
-    let s=snapshot();if s.finished{if let Some(t)=s.current{play(t,None);return;}}
+    let s=snapshot();
+    if on_spotify(){crate::spotify::set_playing(!s.playing&&!s.preparing);return;}
+    if s.finished{if let Some(t)=s.current{play(t,None);return;}}
     let _ = app().audio.send(Audio::Toggle);
 }
 pub fn volume(v: f32) {
@@ -1377,6 +1428,7 @@ pub fn volume(v: f32) {
     app().data.hold().volume=v;
     *app().volume_edit.hold()=std::time::Instant::now();
     #[cfg(windows)]if crate::embedded::active(){crate::embedded::control("volume",(v*100.) as f64);}
+    crate::spotify::volume(v);
     let _ = app().audio.send(Audio::Volume);
 }
 pub fn seek(v: f64) {
@@ -1386,6 +1438,7 @@ pub fn seek(v: f64) {
         app().data.hold().position = v.max(0.);
         return;
     }
+    if on_spotify() { crate::spotify::seek(v); return; }
     let _ = app().audio.send(Audio::Seek(v.max(0.)));
 }
 pub fn folder() {
@@ -1974,10 +2027,12 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
         }
         {
             let mut d = state.data.hold();
-            #[cfg(windows)] let online=crate::embedded::active();
-            #[cfg(not(windows))] let online=false;
+            let spotify = crate::spotify::active();
+            #[cfg(windows)] let online=spotify||crate::embedded::active();
+            #[cfg(not(windows))] let online=spotify;
             if let Some(r) = &route { d.audio.applied_volume = r.sink.volume(); }
             match &song {
+                _ if spotify => {}
                 _ if online => d.waiting = false,
                 // With nothing loaded there may still be a song on show from the last session.
                 None => (d.playing, d.waiting) = (false, false),

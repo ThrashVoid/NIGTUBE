@@ -11,6 +11,7 @@ pub(crate) struct Services {
     pub discord: bool,
     pub discord_id: String,
     translation: String,
+    pub spotify: super::spotify::Setup,
     key: String,
     secret: String,
     listening: lastfm::Listening,
@@ -37,7 +38,7 @@ impl SkewPlay {
         let now = lastfm::now();
 
         let song = started.filter(|_| s.playing).map(|t| {
-            let speed = s.audio.shape.speed.max(0.1) as f64;
+            let speed = s.speed().max(0.1) as f64;
             let start = now as i64 - (s.position / speed).round() as i64;
             discord::Presence {
                 title: lyrics::clean(t).0,
@@ -159,7 +160,7 @@ impl SkewPlay {
     }
 }
 
-fn field(ui: &mut egui::Ui, value: &mut String, hint: &str, secret: bool) {
+pub(crate) fn field(ui: &mut egui::Ui, value: &mut String, hint: &str, secret: bool) {
     ui.add(egui::TextEdit::singleline(value).id(egui::Id::new(hint)).password(secret).char_limit(64).desired_width(260.).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
 }
 fn note(ui: &mut egui::Ui, words: &str) {

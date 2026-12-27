@@ -1,6 +1,8 @@
 //! Drawing code for the desktop UI. State handling stays in `main.rs`; these modules only
 //! lay out and paint, then call the existing `SkewPlay` actions (play, search, download …).
 #[cfg(feature = "desktop")]
+pub mod spotify;
+#[cfg(feature = "desktop")]
 pub mod files;
 pub mod float_lyrics;
 pub mod full;
@@ -84,6 +86,8 @@ impl SkewPlay {
                         "library" => self.library_page(ui),
                         #[cfg(feature = "desktop")]
                         "files" => self.files_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "spotify" => self.spotify_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });

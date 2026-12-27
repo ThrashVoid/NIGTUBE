@@ -58,7 +58,7 @@ pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
 }
 
 /// Sidebar destinations, in order: id, label.
-pub const SIDEBAR_ITEMS: [(&str, &str); 7] = [("home", "Home"), ("search", "Search"), ("library", "Library"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
+pub const SIDEBAR_ITEMS: [(&str, &str); 8] = [("home", "Home"), ("search", "Search"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
 
 /// Height of one sidebar row, and of the player block at its foot (open and folded).
 const SIDE_ROW: f32 = 40.;
@@ -112,6 +112,7 @@ impl SkewPlay {
         let search_id = egui::Id::new("music-search");
         let mut submit = false;
         let mut search_bounds = None;
+        let beside_spotify = self.beside_spotify();
         if ctx.memory(|m| m.has_focus(search_id)) {
             if self.suggestions.open {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown)) { self.suggestions.step(false); }
@@ -144,7 +145,7 @@ impl SkewPlay {
                 icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 22., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
                 let show_hint = !focused && self.query.is_empty();
                 let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
-                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new("Search songs, artists, albums").color(color::TEXT_2)));
+                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new(if beside_spotify { "Search Spotify" } else { "Search songs, artists, albums" }).color(color::TEXT_2)));
                 if show_hint {
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 64., field.top()), Pos2::new(field.right() - 12., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
                     buttons::keycap(&mut child, "Ctrl K");
@@ -172,7 +173,7 @@ impl SkewPlay {
         if submit { self.search(); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
         if let Some(bounds) = search_bounds { self.suggestions_popup(ctx, bounds); }
         #[cfg(feature = "desktop")]
-        if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.preview_path.is_none()) {
+        if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.preview_path.is_none() && !self.beside_spotify()) {
             let tx = self.tx.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
@@ -231,13 +232,13 @@ impl SkewPlay {
     }
 
     fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, size: Vec2, labels: bool, fade: f32) {
-        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && (self.nav.view.page == id || (id == "library" && self.nav.view.page == "files")) };
+        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && (self.nav.view.page == id || (id == "library" && self.nav.view.page == "files") || (id == "spotify" && self.beside_spotify() && self.nav.view.page != "search")) };
         let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
         // 16 = the pane's 28 px corner less its 12 px inset, so the rows nest in the pane.
         buttons::glass_surface(ui, r, &response, selected, 16.);
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
         let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "downloads" => Icon::Download, "audio" => Icon::Audio, "settings" => Icon::Appearance, _ => Icon::Lyrics };
+        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "spotify" => Icon::Music, "downloads" => Icon::Download, "audio" => Icon::Audio, "settings" => Icon::Appearance, _ => Icon::Lyrics };
         let hover = ui.ctx().animate_bool_with_time(response.id.with("side-hover"), response.hovered(), ui.style().animation_time);
         let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
         // The icon sits at the centre of the folded strip in both states.
@@ -327,7 +328,7 @@ impl SkewPlay {
         let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
         ui.painter().text(seek_cols[0].center(), egui::Align2::CENTER_CENTER, if has_track { crate::fmt(self.seeking.unwrap_or(self.position())) } else { "–:––".into() }, font(Type::Caption), time_c);
         ui.painter().text(seek_cols[4].center(), egui::Align2::CENTER_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
-        let speed = self.snapshot.audio.shape.speed;
+        let speed = self.snapshot.speed();
         if speed != 1. && has_track {
             ui.painter().text(seek_cols[4].center() + Vec2::new(0., 13.), egui::Align2::CENTER_CENTER, crate::audio::Shape::speed_label(speed), font(Type::Caption), theme::accent(ui.ctx()));
         }
@@ -402,18 +403,21 @@ impl SkewPlay {
             }
             if buttons::menu_item(ui, Some(Icon::Mini), "Mini player (Ctrl+M)").clicked() { ui.close(); self.toggle_mini(ctx); }
             buttons::menu_separator(ui);
-            buttons::menu_heading(ui, "Speed");
-            let now = self.snapshot.audio.shape.speed;
-            ui.horizontal(|ui| {
-                ui.add_space(space::S);
-                ui.spacing_mut().item_spacing.x = space::XS;
-                for speed in [0.75, 1., 1.25, 1.5] {
-                    if buttons::chip(ui, &crate::audio::Shape::speed_label(speed), now == speed).clicked() { self.reshape(|s| s.speed = speed); }
-                }
-                ui.add_space(space::S);
-            });
-            ui.add_space(space::XS);
-            buttons::menu_separator(ui);
+            // Spotify's player has one speed.
+            if !self.snapshot.spotify {
+                buttons::menu_heading(ui, "Speed");
+                let now = self.snapshot.audio.shape.speed;
+                ui.horizontal(|ui| {
+                    ui.add_space(space::S);
+                    ui.spacing_mut().item_spacing.x = space::XS;
+                    for speed in [0.75, 1., 1.25, 1.5] {
+                        if buttons::chip(ui, &crate::audio::Shape::speed_label(speed), now == speed).clicked() { self.reshape(|s| s.speed = speed); }
+                    }
+                    ui.add_space(space::S);
+                });
+                ui.add_space(space::XS);
+                buttons::menu_separator(ui);
+            }
             buttons::menu_heading(ui, left.as_deref().unwrap_or("Sleep timer"));
             ui.horizontal(|ui| {
                 ui.add_space(space::S);
@@ -531,6 +535,8 @@ impl SkewPlay {
         if id == "lyrics" { self.open_lyrics(ctx); return; }
         if self.full_player { self.close_full_player(ctx); }
         if id == "library" { self.open_library(crate::model::Kind::Playlists); return; }
+        #[cfg(feature = "desktop")]
+        if id == "spotify" { self.open_spotify("home"); return; }
         self.show_page(id);
         if id == "home" && self.home.is_empty() && !self.home_loading { self.refresh_home(); }
         if id == "search" { self.search_focus = true; }
@@ -573,6 +579,7 @@ impl SkewPlay {
             ui.add(egui::Label::new(job).selectable(false));
             ui.add_space(space::XXS);
             ui.add(egui::Label::new(text(presentation::artist(&track), Type::Body)).truncate().selectable(false));
+            self.spotify_line(ui, &track);
             if self.snapshot.preparing {
                 ui.add_space(space::XS);
                 ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); ui.label(text("Preparing audio…", Type::Caption)); });
@@ -619,11 +626,20 @@ impl SkewPlay {
         });
     }
 
+    /// Where a Spotify song comes from, and how good it sounds.
+    pub(crate) fn spotify_line(&self, ui: &mut egui::Ui, track: &Track) {
+        if !track.is_spotify() { return; }
+        ui.add_space(space::XXS);
+        #[cfg(feature = "desktop")] let quality = crate::spotify::quality().filter(|_| self.snapshot.spotify);
+        #[cfg(not(feature = "desktop"))] let quality: Option<String> = None;
+        ui.add(egui::Label::new(text(quality.map_or("Spotify".into(), |q| format!("Spotify · {q}")), Type::Caption)).truncate().selectable(false));
+    }
+
     /// Download (or saved) and, with an account, like: for the song that is playing.
     pub(crate) fn song_buttons(&mut self, ui: &mut egui::Ui, track: &Track) {
         let menu = self.menu_for(track);
-        if !menu.online { return; }
-        if menu.saved {
+        if !menu.online && !menu.spotify { return; }
+        if menu.spotify {} else if menu.saved {
             let (at, tip) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::hover());
             icons::paint(ui.painter(), Rect::from_center_size(at.center(), Vec2::splat(size::ICON_S)), Icon::Check, color::SUCCESS);
             tip.on_hover_text("Saved on this computer");
@@ -753,11 +769,13 @@ mod tests {
     }
     #[test]
     fn sidebar_content_fits_the_smallest_window() {
-        // Brand row, six destinations (2 pt apart) and the open player,
+        // Brand row, the destinations (2 pt apart) and the open player,
         // inside the sidebar's 12 pt padding, in the shortest window (700 pt).
         let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(1040., 700.)), false, 1.);
-        let needed = size::HIT + space::XL + SIDEBAR_ITEMS.len() as f32 * (SIDE_ROW + 2.) + space::M + SIDE_PLAYER_OPEN;
-        assert!(needed <= s.sidebar.height() - 24., "sidebar needs {needed}, has {}", s.sidebar.height() - 24.);
+        let room = s.sidebar.height() - 24. - size::HIT;
+        let (gap, row) = side_rows(room, SIDE_PLAYER_OPEN);
+        let needed = gap + SIDEBAR_ITEMS.len() as f32 * (row + 2.) + SIDE_PLAYER_OPEN;
+        assert!(row >= 34. && needed <= room + 0.1, "{row} pt rows need {needed}, have {room}");
         // The open player's rows: song, seek, transport and volume, with their gaps.
         assert!(52. + space::XS + size::HIT + size::PLAY + 4. + space::XS + size::HIT + 4. * 2. <= SIDE_PLAYER_OPEN);
         assert!(48. + space::S + size::PLAY + 4. + 2. <= SIDE_PLAYER_FOLDED);

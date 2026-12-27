@@ -16,13 +16,24 @@ impl SkewPlay {
         // The words searched for, not what is being typed for the next search.
         let words = self.nav.view.query.clone();
         let caption = if words.is_empty() { None } else { Some(format!("Results for “{words}”")) };
-        page_header(ui, "Search", caption.as_deref(), self.nav.view.loading);
+        page_header(ui, if self.nav.view.spotify { "Search Spotify" } else { "Search" }, caption.as_deref(), self.nav.view.loading);
         if !words.is_empty() {
             let mut pick = None;
+            let mut place = None;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
                 for kind in SearchKind::ALL { if buttons::chip(ui, kind.label(), self.nav.view.kind == kind).clicked() { pick = Some(kind); } }
+                #[cfg(feature = "desktop")]
+                if self.nav.view.spotify || crate::spotify::auth::signed_in() {
+                    ui.add_space(space::L);
+                    for (label, spotify) in [("YouTube Music", false), ("Spotify", true)] { if buttons::chip(ui, label, self.nav.view.spotify == spotify).clicked() { place = Some(spotify); } }
+                }
             });
+            if let Some(spotify) = place.filter(|p| *p != self.nav.view.spotify) {
+                self.query = words;
+                self.search_in(self.nav.view.kind, true, spotify);
+                return;
+            }
             ui.add_space(space::L);
             if let Some(kind) = pick.filter(|k| *k != self.nav.view.kind) {
                 self.query = words;
@@ -122,6 +133,7 @@ impl SkewPlay {
             CardAction::AddToPlaylist => self.add_to_playlist(vec![track]),
             CardAction::GoToArtist => self.go_to_credits(track, false),
             CardAction::GoToAlbum => self.go_to_credits(track, true),
+            CardAction::OpenLink => self.open_link(&track.id),
             CardAction::CopyLink => self.copy_link(&track.id),
             CardAction::Remove => self.remove_from_list(track),
             #[cfg(feature = "desktop")]
@@ -135,7 +147,9 @@ impl SkewPlay {
     pub(crate) fn menu_for(&self, track: &Track) -> Menu {
         let online = crate::downloadable(track);
         let remove = if self.nav.view.page == "history" { Some("Remove from history") } else if self.nav.view.page == "collection" && self.nav.view.own && !track.entry.is_empty() { Some("Remove from this playlist") } else { None };
-        Menu { online, remove, file: track.id.starts_with("file:"), playing: false, saved: online && self.saved(&track.id), liked: if self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
+        #[cfg(feature = "desktop")] let spotify = track.is_spotify() && crate::spotify::auth::signed_in();
+        #[cfg(not(feature = "desktop"))] let spotify = false;
+        Menu { online, spotify, remove, file: track.id.starts_with("file:"), playing: false, saved: online && self.saved(&track.id), liked: if spotify || self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
     }
 
     /// Multi-row card grid (playlists). Rows outside the visible area are skipped.
@@ -163,8 +177,10 @@ impl SkewPlay {
         let art = Rect::from_min_size(head.min, Vec2::splat(side));
         // "MPRE…" is an album, "UC…" an artist and "VL…" a playlist.
         let id = self.nav.view.focus.as_ref().map(|t| t.id.trim_start_matches("browse:")).unwrap_or("");
-        let artist = id.starts_with("UC");
-        let what = if self.nav.view.page == "history" { "On this computer" } else if artist { "Artist" } else if id.starts_with("MPRE") { "Album" } else if id.starts_with("VL") { "Playlist" } else { "Collection" };
+        let artist = id.starts_with("UC") || id.starts_with("spotify:artist:");
+        let what = if self.nav.view.page == "history" { "On this computer" } else if artist { "Artist" } else if id.starts_with("MPRE") || id.starts_with("spotify:album:") { "Album" } else if id.starts_with("VL") || id.starts_with("spotify:playlist:") { "Playlist" } else { "Collection" };
+        // One whose songs Spotify keeps from apps, which can still be played as a whole.
+        let closed = id.strip_prefix("spotify:playlist:").filter(|_| !self.nav.view.loading && self.nav.view.tracks.is_empty() && !self.nav.view.title.is_empty()).map(|_| id.to_owned());
         let corner = if artist { side * 0.5 } else { radius::L };
         theme::art_shadow(ui.painter(), art, corner, 16.);
         ui.painter().rect_filled(art, corner, color::SKELETON);
@@ -200,7 +216,15 @@ impl SkewPlay {
             if fetch > 0 && !artist && buttons::pill(ui, Some(Icon::Download), if fetch == count { "Download all" } else { "Download the rest" }, Kind::Ghost, Vec2::new(0., size::HIT_L + 2.)).on_hover_text(format!("Save {} on this computer", collection_count(fetch, 0))).clicked() { download = true; }
             self.page_buttons(ui);
         });
-        child.add_space(space::L); } else if self.nav.view.keep.is_some() || self.nav.view.own { child.horizontal(|ui| self.page_buttons(ui)); child.add_space(space::L); }
+        child.add_space(space::L); } else if closed.is_some() || self.nav.view.keep.is_some() || self.nav.view.own { child.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            #[cfg(feature = "desktop")]
+            if let Some(id) = &closed { if buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L + 2.)).clicked() {
+                self.queue = Default::default();
+                crate::spotify::play_whole(id);
+            } }
+            self.page_buttons(ui);
+        }); child.add_space(space::L); }
         let line = if self.nav.view.loading && self.nav.view.tracks.is_empty() { "Loading…".to_string() }
             else if self.nav.view.more.is_some() { format!("{} so far…", collection_count(count, others)) }
             else if !self.nav.view.subtitle.is_empty() { self.nav.view.subtitle.clone() }
@@ -215,7 +239,7 @@ impl SkewPlay {
         child.label(text(what, Type::Overline));
         ui.add_space(space::XXL);
         if self.nav.view.tracks.is_empty() {
-            if self.nav.view.loading { list_skeleton(ui, self.live, 6); } else if self.nav.view.shelves.is_empty() { ui.label(text("Nothing to show here yet.", Type::Label)); }
+            if self.nav.view.loading { list_skeleton(ui, self.live, 6); } else if closed.is_some() { ui.add(egui::Label::new(text("Spotify shows apps the songs only of playlists you made or share. Press Play to hear this one.", Type::Label)).wrap()); } else if self.nav.view.shelves.is_empty() { ui.label(text("Nothing to show here yet.", Type::Label)); }
         } else {
             self.view_tracks(ui);
             if let Some(songs) = self.nav.view.all_songs.clone() {
@@ -565,6 +589,8 @@ impl Sort {
 pub(crate) struct Menu {
     /// On YouTube Music, rather than only a file on this computer.
     pub online: bool,
+    /// On Spotify, with an account.
+    pub spotify: bool,
     /// One of the person's own files.
     pub file: bool,
     pub saved: bool,
@@ -585,9 +611,12 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, menu:
     }
     if menu.online {
         item(ui, Icon::Radio, "Start radio", CardAction::Radio);
+    }
+    if menu.online || menu.spotify {
         buttons::menu_separator(ui);
         item(ui, Icon::Person, "Go to artist", CardAction::GoToArtist);
         item(ui, Icon::Disc, "Go to album", CardAction::GoToAlbum);
+        if menu.spotify { item(ui, Icon::Music, "Open in Spotify", CardAction::OpenLink); }
         item(ui, Icon::Link, "Copy link", CardAction::CopyLink);
     }
     if menu.file { item(ui, Icon::Folder, "Show in folder", CardAction::Reveal); }

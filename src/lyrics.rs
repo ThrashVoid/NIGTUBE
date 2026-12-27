@@ -65,8 +65,8 @@ pub fn active_index(lines: &[Line], time: f64) -> Option<usize> {
 pub fn instrumental_at(lines:&[Line],time:f64)->bool {if lines.is_empty(){return false;}match active_index(lines,time){None=>true,Some(i)=>lines[i].text.trim().is_empty()}}
 #[cfg(test)]mod gap_tests{use super::*;#[test]fn respects_explicit_instrumental_markers_without_guessing(){let lines=parse_lrc("[00:05]A long line\n[00:20]\n[00:30]Next line");assert!(instrumental_at(&lines,2.));assert!(!instrumental_at(&lines,18.));assert!(instrumental_at(&lines,25.));assert!(!instrumental_at(&lines,31.));}}
 pub fn clean(track: &crate::model::Track) -> (String, String) {
-    // A file's names are its own, not the title of an upload.
-    if track.id.starts_with("file:") { return (track.title.clone(), track.artist.clone()); }
+    // A file's names are its own, and so are Spotify's, not the title of an upload.
+    if track.id.starts_with("file:") || track.is_spotify() { return (track.title.clone(), track.artist.clone()); }
     let mut title = track.title.clone();
     let mut artist = track.artist.replace(" - Topic", "").replace("VEVO", "");
     if let Some((a, t)) = title.split_once(" - ") {
@@ -210,7 +210,8 @@ pub mod store {
         if cfg!(test) { std::env::temp_dir().join(format!("skewplay-lyrics-{}", std::process::id())) } else { crate::native::data_dir().join("lyrics") }
     }
     fn file(id: &str) -> Option<PathBuf> {
-        (crate::native::valid_id(id)).then(|| dir().join(format!("{id}.json")))
+        let name = id.strip_prefix("spotify:track:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric())).map(|n| format!("spotify-{n}"));
+        name.or_else(|| crate::native::valid_id(id).then(|| id.to_owned())).map(|name| dir().join(format!("{name}.json")))
     }
     fn remember(id: &str, lyrics: &Lyrics) {
         let mut memory = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
@@ -483,6 +484,10 @@ fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
 /// shows for the song. Timed lyrics win over plain ones from any step.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn find(track: &crate::model::Track, duration: f64) -> Result<Lyrics, String> {
+    // "Song - Remastered 2011": lyrics sites list the song by its name alone.
+    if let Some((name, _)) = track.title.split_once(" - ").filter(|(_, tail)| track.is_spotify() && ["remaster", "edit", "mono", "stereo", "from ", "version"].iter().any(|w| tail.to_lowercase().contains(w))) {
+        return find(&crate::model::Track { title: name.to_owned(), ..track.clone() }, duration);
+    }
     let (title, artists) = query(track);
     let duration = if duration > 0. { duration } else { listed_duration(track) };
     let primary = artists[0].clone();

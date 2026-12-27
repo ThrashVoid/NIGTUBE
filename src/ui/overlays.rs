@@ -319,6 +319,23 @@ impl SkewPlay {
             return;
         }
         let mut open = self.audio_settings;
+        #[cfg(feature = "desktop")]
+        if self.snapshot.spotify {
+            let modal = egui::Modal::new(egui::Id::new("spotify-audio")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
+                ui.set_width(440.);
+                dialog_title(ui, "Audio & effects", "Spotify plays through its own player", &mut open);
+                super::spotify::spotify_quality(ui);
+                ui.add_space(space::L);
+                let mut even = self.snapshot.audio.shape.even;
+                if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
+                ui.add_space(space::L);
+                ui.add(egui::Label::new(text("The equalizer, speed and crossfade work for all other music. Spotify's sound goes to the output Windows uses.", Type::Label)).wrap());
+                ui.add_space(space::M);
+                if buttons::pill(ui, None, "Windows sound settings", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
+            });
+            self.audio_settings = open && !modal.should_close();
+            return;
+        }
         let mut changed = false;
         let modal = egui::Modal::new(egui::Id::new("audio-effects")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(580.);

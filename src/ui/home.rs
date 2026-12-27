@@ -22,6 +22,7 @@ pub(crate) enum CardAction {
     GoToArtist,
     GoToAlbum,
     CopyLink,
+    OpenLink,
     /// Takes it out of the playlist or history shown.
     Remove,
     /// Shows its file in the folder it is in.
@@ -280,6 +281,6 @@ pub(crate) fn skeleton_shelves(ui: &mut egui::Ui, live: bool, count: usize) {
     ui.add_space(space::L);
     ui.horizontal(|ui| {
         ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3));
-        ui.label(text("Loading your Home from YouTube Music…", Type::Caption));
+        ui.label(text("Loading your music…", Type::Caption));
     });
 }

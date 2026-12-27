@@ -16,7 +16,11 @@ pub struct Track {
 impl Track {
     /// An album, playlist or artist to open, rather than a song to play.
     pub fn is_collection(&self) -> bool { self.id.starts_with("browse:") }
+    /// From Spotify, whose songs stay apart from other music.
+    pub fn is_spotify(&self) -> bool { on_spotify(&self.id) }
 }
+/// Whether an id, of a song or of a page, is Spotify's.
+pub fn on_spotify(id: &str) -> bool { id.trim_start_matches("browse:").starts_with("spotify:") }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct HomeShelf {
     pub title: String,
@@ -50,7 +54,7 @@ pub struct Keep {
     pub on: bool,
 }
 impl Keep {
-    pub fn artist(&self) -> bool { self.id.starts_with("UC") }
+    pub fn artist(&self) -> bool { self.id.starts_with("UC") || self.id.starts_with("spotify:artist:") }
 }
 /// What a search looks for.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -107,13 +111,17 @@ pub struct Snapshot {
     pub failed: u64,
     pub finished: bool,
     pub audio: crate::audio::Status,
+    /// Spotify's own player has the sound.
+    pub spotify: bool,
 }
 impl Snapshot {
+    /// The speed the song plays at: Spotify's only play at their own.
+    pub fn speed(&self) -> f32 { if self.spotify { 1. } else { self.audio.shape.speed } }
     /// Where the song is now, going on from the last time the player was heard from. A song that
     /// got stuck can't run ahead for long.
     pub fn now(&self) -> f64 {
         let Some(at) = self.position_at.filter(|_| self.playing && !self.waiting) else { return self.position };
-        let now = self.position + at.elapsed().as_secs_f64().min(0.6) * self.audio.shape.speed as f64;
+        let now = self.position + at.elapsed().as_secs_f64().min(0.6) * self.speed() as f64;
         if self.duration > 0. { now.min(self.duration) } else { now }
     }
 }
