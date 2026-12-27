@@ -39,7 +39,7 @@ impl SkewPlay {
 
     pub(crate) fn spotify_page(&mut self, ui: &mut egui::Ui) {
         let signed_in = auth::signed_in() || self.preview_fixture.as_ref().is_some_and(|f| f["spotify"] == "in");
-        let name = self.nav.view.subtitle.clone();
+        let name = if self.preview_fixture.is_some() { self.nav.view.subtitle.clone() } else { spotify::web::account_name().unwrap_or_default() };
         let caption = if !signed_in { "Your library and playlists, up to lossless, with Spotify Premium".to_owned() } else if name.is_empty() { "Your Spotify library".into() } else { format!("Signed in as {name}") };
         super::page_header(ui, "Spotify", Some(&caption), signed_in && self.nav.view.loading);
         if !signed_in { self.spotify_sign_in(ui); return; }
@@ -189,7 +189,7 @@ impl SkewPlay {
             ui.spacing_mut().item_spacing.x = space::S;
             if buttons::pill(ui, None, "Open Spotify", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.open_spotify("home"); }
             if spotify::has_key() && buttons::pill(ui, None, "Remove the player's key", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { if let Err(e) = spotify::set_key("") { self.error = e; } }
-            if buttons::pill(ui, None, "Sign out", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { crate::native::leave_spotify(); auth::sign_out(); spotify::quit(); self.liked.clear(); }
+            if buttons::pill(ui, None, "Sign out", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { crate::native::leave_spotify(); auth::sign_out(); spotify::quit(); spotify::web::forget(); self.liked.clear(); }
         });
     }
 }
@@ -220,7 +220,7 @@ fn step(ui: &mut egui::Ui, number: &str, words: &str) {
     ui.add_space(space::S);
 }
 fn indent<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) {
-    ui.horizontal(|ui| { ui.add_space(24.); ui.vertical(add); });
+    ui.horizontal(|ui| { ui.add_space(24. + space::M - ui.spacing().item_spacing.x); ui.vertical(add); });
     ui.add_space(space::L);
 }
 fn note(ui: &mut egui::Ui, words: &str) { ui.add_space(space::XXS); ui.add(egui::Label::new(text(words, Type::Label)).wrap()); }

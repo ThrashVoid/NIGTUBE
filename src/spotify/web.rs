@@ -120,7 +120,8 @@ pub fn home() -> Result<Page> {
         ("Your top artists", "/me/top/artists?limit=20&time_range=medium_term"),
     ];
     // The first asks alone: it may have to renew the sign-in, or find it gone.
-    let name = text(&get("/me")?["display_name"]);
+    forget();
+    let (_, name) = account()?;
     let found: Vec<_> = std::thread::scope(|s| {
         let asked: Vec<_> = rows.iter().map(|(_, path)| s.spawn(move || get(path).map(|v| list(&v).tracks))).collect();
         asked.into_iter().map(|t| t.join().unwrap_or_else(|_| Err(String::new().into()))).collect()
@@ -168,7 +169,9 @@ pub fn browse(uri: &str) -> Result<Page> {
         "playlist" => {
             let v = get(&format!("/playlists/{id}"))?;
             let count = ["items", "tracks"].iter().find_map(|k| v[*k]["total"].as_u64());
-            let about = Page { title: text(&v["name"]), image: picture(&v), subtitle: joined(&[v["owner"]["display_name"].as_str().unwrap_or(""), &count.map(songs).unwrap_or_default()]), keep: keep(), ..Default::default() };
+            // The account's own are in its library in any case, and leaving them would delete them.
+            let own = account().is_ok_and(|(me, _)| v["owner"]["id"] == me.as_str());
+            let about = Page { title: text(&v["name"]), image: picture(&v), subtitle: joined(&[v["owner"]["display_name"].as_str().unwrap_or(""), &count.map(songs).unwrap_or_default()]), keep: if own { None } else { keep() }, ..Default::default() };
             match get(&format!("/playlists/{id}/items?limit=50")) {
                 Ok(items) => { let l = list(&items); Ok(Page { tracks: l.tracks, more: l.more, ..about }) }
                 // Spotify shows apps the songs only of playlists the account made or shares. Any can still be played.
@@ -210,9 +213,22 @@ pub fn credits(song: &str, album: bool) -> Result<Page> {
     browse(&uri).map(|page| Page { id: uri, ..page })
 }
 
+static ACCOUNT: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+/// The id and name of who is signed in, asked for once.
+fn account() -> Result<(String, String)> {
+    if let Some(known) = ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()).clone() { return Ok(known); }
+    let me = get("/me")?;
+    let found = (text(&me["id"]), text(&me["display_name"]));
+    *ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = Some(found.clone());
+    Ok(found)
+}
+/// Their name, once it is known.
+pub fn account_name() -> Option<String> { ACCOUNT.lock().ok()?.as_ref().map(|(_, name)| name.clone()).filter(|n| !n.is_empty()) }
+pub fn forget() { *ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+
 /// The playlists the account can add songs to.
 pub fn own_playlists() -> Result<Vec<Track>> {
-    let me = text(&get("/me")?["id"]);
+    let (me, _) = account()?;
     let (mut path, mut all) = ("/me/playlists?limit=50".to_owned(), Vec::new());
     loop {
         let v = get(&path)?;

@@ -17,6 +17,8 @@ OUT="$(realpath -m "${2:-$ROOT/dist/SkewPlay-Setup.exe}")"
 REL="$ROOT/target/x86_64-pc-windows-gnu/release"
 [ -s "$REL/skewplay.exe" ] || { echo "missing $REL/skewplay.exe" >&2; exit 1; }
 [ -s "$TOOLS/yt-dlp.exe" ] || { echo "missing $TOOLS/yt-dlp.exe" >&2; exit 1; }
+# Some Rust and linker versions together make an exe that crashes at start, on real Windows only.
+python3 "$ROOT/scripts/check-exe.py" "$REL/skewplay.exe"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp "$REL/skewplay.exe" "$STAGE/SkewPlay.exe"

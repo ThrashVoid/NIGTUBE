@@ -76,7 +76,7 @@ fn side_rows(room: f32, player: f32) -> (f32, f32) {
     let rows = SIDEBAR_ITEMS.len() as f32;
     let spare = room - player - space::M;
     if spare >= space::XL + rows * (SIDE_ROW + 2.) { return (space::XL, SIDE_ROW); }
-    (space::S, ((spare - space::S) / rows - 2.).clamp(28., SIDE_ROW))
+    (space::S, ((spare - space::S) / rows - 2.).clamp(24., SIDE_ROW))
 }
 
 /// The open player is laid out on a grid of five equal columns, so its controls line up and
@@ -785,7 +785,7 @@ mod tests {
         // The shortest window allowed (520 pt) closes the rows up instead of overflowing.
         let room = 520. - 2. * FLOAT_GAP - 24. - size::HIT;
         let (gap, row) = side_rows(room, SIDE_PLAYER_OPEN);
-        assert!(row >= 28. && gap + SIDEBAR_ITEMS.len() as f32 * (row + 2.) + SIDE_PLAYER_OPEN <= room + 0.1, "{row} pt rows overflow the shortest window");
+        assert!(row >= 24.1 && gap + SIDEBAR_ITEMS.len() as f32 * (row + 2.) + SIDE_PLAYER_OPEN <= room + 0.1, "{row} pt rows overflow the shortest window");
         assert_eq!(side_rows(660., SIDE_PLAYER_OPEN), (space::XL, SIDE_ROW));
         // Folded, each destination is still a comfortable target.
         assert!(SIDEBAR_FOLDED - 24. >= size::HIT_L);

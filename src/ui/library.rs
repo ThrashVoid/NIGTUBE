@@ -65,7 +65,7 @@ impl SkewPlay {
         let height = Vec2::new(0., size::HIT_L + 2.);
         if let Some(keep) = self.nav.view.keep.clone().filter(|k| self.library || k.id.starts_with("spotify:")) {
             let label = match (keep.artist(), keep.on) { (true, true) => "Following", (true, false) => "Follow", (false, true) => "Saved", (false, false) => "Save" };
-            let tip = if keep.artist() { "Artists you follow are in your library" } else { if keep.id.starts_with("spotify:") { "Keeps it in your Spotify library" } else { "Keeps it in your YouTube Music library" } };
+            let tip = if keep.artist() { "Artists you follow are in your library" } else if keep.id.starts_with("spotify:") { "Keeps it in your Spotify library" } else { "Keeps it in your YouTube Music library" };
             if buttons::pill(ui, Some(if keep.on { Icon::Check } else { Icon::Plus }), label, if keep.on { Kind::Secondary } else { Kind::Ghost }, height).on_hover_text(tip).clicked() { self.toggle_keep(); }
         }
         let view = &self.nav.view;
@@ -74,6 +74,7 @@ impl SkewPlay {
         let songs = view.songs().len();
         if id.is_none() && songs == 0 { return; }
         let online = view.songs().iter().any(crate::downloadable);
+        let spotify = view.songs().first().is_some_and(Track::is_spotify);
         let more = icons::sized(ui, Icon::More, "More actions", false, size::HIT_L + 2., size::ICON_S);
         egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| {
             ui.set_min_width(210.);
@@ -86,9 +87,9 @@ impl SkewPlay {
                 #[cfg(feature = "desktop")] crate::native::warm(self.queue.upcoming());
                 self.show_notice("Added to the queue", Some(crate::NoticeAction::Queue));
             }
-            if online && self.library && buttons::menu_item(ui, Some(Icon::Plus), "Add all to playlist…").clicked() {
+            if (online && self.library || spotify) && buttons::menu_item(ui, Some(Icon::Plus), "Add all to playlist…").clicked() {
                 ui.close();
-                let list = self.nav.view.songs().iter().filter(|t| crate::downloadable(t)).cloned().collect();
+                let list = self.nav.view.songs().iter().filter(|t| t.is_spotify() == spotify && (spotify || crate::downloadable(t))).cloned().collect();
                 self.add_to_playlist(list);
             }
             if let Some(id) = &id {

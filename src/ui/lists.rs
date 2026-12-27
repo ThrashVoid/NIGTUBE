@@ -172,7 +172,7 @@ impl SkewPlay {
 
     /// Collection ("Show all" and opened albums/playlists): artwork header, then the song list.
     pub(crate) fn collection_page(&mut self, ui: &mut egui::Ui) {
-        let side = (ui.available_width() * 0.22).clamp(156., 200.);
+        let side = (ui.available_width() * 0.22).clamp(172., 200.);
         let (head, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), side), egui::Sense::hover());
         let art = Rect::from_min_size(head.min, Vec2::splat(side));
         // "MPRE…" is an album, "UC…" an artist and "VL…" a playlist.

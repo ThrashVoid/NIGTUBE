@@ -1,0 +1,5 @@
+# Newer versions use native thread-local storage, which Ubuntu's mingw-w64 linker gets wrong:
+# the exe then crashes at start on real Windows. scripts/check-exe.py finds such an exe.
+[toolchain]
+channel = "1.100.1"
+targets = ["x86_64-pc-windows-gnu"]
