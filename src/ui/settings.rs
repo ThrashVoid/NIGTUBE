@@ -51,6 +51,9 @@ impl Nigtube {
             });
             if before != self.lyrics_face { self.save_preferences(); }
         }
+        ui.add_space(space::M);
+        if buttons::switch(ui, &mut self.lock_lyrics, "Lyrics on the lock screen").changed() { self.save_preferences(); }
+        note(ui, "While the PC is locked, the player on the lock screen shows the line being sung as it is sung. Songs without timed lyrics show their name.");
 
         ui.add_space(space::M);
         let mut on = self.translate;

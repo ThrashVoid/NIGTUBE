@@ -32,6 +32,9 @@ mod suggestions;
 #[cfg(feature = "desktop")]
 mod tags;
 #[cfg(feature = "desktop")]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod lockscreen;
+#[cfg(feature = "desktop")]
 mod files;
 #[cfg(feature = "desktop")]
 mod feed;
@@ -239,6 +242,12 @@ struct Nigtube {
     #[cfg(all(windows,feature="desktop"))]
     desktop: Option<desktop::Integration>,
     #[cfg(all(windows,feature="desktop"))]
+    lock_screen: Option<lockscreen::LockScreen>,
+    /// Shows the words on the lock screen, and what it was last told to show.
+    lock_lyrics: bool,
+    #[cfg_attr(not(all(windows,feature="desktop")),allow(dead_code))]
+    lock_told: String,
+    #[cfg(all(windows,feature="desktop"))]
     tray: Option<tray::Tray>,
     /// Started without a window, which goes away once eframe has shown it (see `main`).
     #[cfg_attr(not(all(windows,feature="desktop")),allow(dead_code))]
@@ -394,6 +403,8 @@ impl Nigtube {
                 Ok(value)=>Some(value),Err(error)=>{let args:Vec<_>=std::env::args().collect();if let Some(path)=args.iter().position(|a|a=="--integration-report").and_then(|i|args.get(i+1)){let _=std::fs::write(path,serde_json::json!({"error":error}).to_string());}None}
             }
         };
+        #[cfg(all(windows,feature="desktop"))]
+        let lock_screen = desktop.as_ref().map(|d| lockscreen::LockScreen::new(d.window()));
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
         #[cfg(all(windows,feature="desktop"))]
         let tray = if std::env::args().any(|a|a=="--render-preview") {None} else {
@@ -475,6 +486,10 @@ impl Nigtube {
             desktop,
             #[cfg(all(windows,feature="desktop"))]
             tray,
+            #[cfg(all(windows,feature="desktop"))]
+            lock_screen,
+            lock_lyrics: preferences["lockLyrics"].as_bool().unwrap_or(true),
+            lock_told: String::new(),
             hide_first,
             background: preferences["background"].as_bool().unwrap_or(true),
             background_told: preferences["backgroundTold"].as_bool().unwrap_or(false),
@@ -1215,6 +1230,8 @@ impl Nigtube {
         }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(desktop)=&mut self.desktop {desktop.update(&self.snapshot);}
+        #[cfg(all(windows,feature="desktop"))]
+        self.tell_lock_screen();
         if self.snapshot.connected != self.home_connected {
             self.suggestions.clear_account();
             self.liked.clear();
@@ -1359,6 +1376,18 @@ impl Nigtube {
     pub(crate) fn position(&self) -> f64 {
         if self.preview_fixture.is_some() { self.snapshot.position } else { self.snapshot.now() }
     }
+    /// Hands the lock screen the words of the song that plays, when they are new.
+    #[cfg(all(windows, feature = "desktop"))]
+    fn tell_lock_screen(&mut self) {
+        let Some(screen) = &self.lock_screen else { return };
+        let song = self.snapshot.current.as_ref().filter(|_| self.lock_lyrics && !self.lyrics_loading)
+            .zip(self.lyrics.as_ref().filter(|l| l.synced && !l.instrumental && !l.lines.is_empty()));
+        let offset = self.lyrics_offset - self.sound_delay() as f64 / 1000.;
+        let told = song.map(|(t, l)| format!("{} {} {offset}", t.id, l.lines.len())).unwrap_or_default();
+        if told == self.lock_told { return; }
+        screen.sing(song.map(|(t, l)| lockscreen::Words { id: t.id.clone(), title: lyrics::clean(t).0, artist: presentation::artist(t), lines: l.lines.clone(), offset }));
+        self.lock_told = told;
+    }
     /// The cover's other colour, as bright as the accent, and never the same.
     pub(crate) fn second_accent(&self) -> egui::Color32 {
         let first = theme::accent_from(self.accent);
@@ -1406,7 +1435,7 @@ impl Nigtube {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Closes for good, whatever closing the window does.

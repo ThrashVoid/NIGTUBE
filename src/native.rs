@@ -508,6 +508,15 @@ pub fn init() {
     });
     std::thread::spawn(|| { check_files(); crate::lyrics::store::trim(); });
 }
+/// The song that is loaded and where it is now, without a copy of everything else.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn place() -> (String, f64) { let d = app().data.hold(); (d.current.as_ref().map(|t| t.id.clone()).unwrap_or_default(), d.now()) }
+/// The title and artist of the loaded song, if it isn't `other`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn names(other: &str) -> Option<(String, String)> {
+    let d = app().data.hold();
+    d.current.as_ref().filter(|t| t.id != other).map(|t| (crate::lyrics::clean(t).0, crate::presentation::artist(t)))
+}
 pub fn snapshot() -> Snapshot {
     app().data.hold().clone()
 }

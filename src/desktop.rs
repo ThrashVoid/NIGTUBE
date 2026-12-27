@@ -26,6 +26,8 @@ fn icon(kind:usize)->Result<HICON,String>{
  unsafe{CreateIcon(None,16,16,1,32,mask.as_ptr(),pixels.as_ptr()).map_err(|e|e.to_string())}
 }
 impl Integration{
+ /// The window the media controls belong to.
+ pub fn window(&self)->isize{self.hwnd.0 as isize}
  pub fn new(cc:&eframe::CreationContext<'_>,callback:impl Fn(Action)+Send+Sync+'static)->Result<Self,String>{
   let com_owned=ComGuard(unsafe{CoInitializeEx(None,COINIT_APARTMENTTHREADED).is_ok()});
   let raw=cc.window_handle().map_err(|e|e.to_string())?.as_raw();
