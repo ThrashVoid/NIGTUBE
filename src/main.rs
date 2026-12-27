@@ -469,9 +469,8 @@ impl Nigtube {
                 use ui::kinetic::Style;
                 let asked = launch_args.iter().position(|a| a == "--preview-lyrics-style").and_then(|i| launch_args.get(i + 1));
                 if launch_args.iter().any(|a| a == "--preview-floating-lyrics") { Style::Floating }
-                // Builds before the moving styles only saved whether the thread was on.
-                else { asked.map(String::as_str).or(preferences["lyricsStyle"].as_str()).and_then(Style::from_key)
-                    .unwrap_or(if preferences["lyricsThread"].as_bool().unwrap_or(true) { Style::Thread } else { Style::Floating }) }
+                // Builds before the moving styles saved none: those start with a bit of each.
+                else { asked.map(String::as_str).or(preferences["lyricsStyle"].as_str()).and_then(Style::from_key).unwrap_or(Style::Mix) }
             },
             translate: preferences["translate"].as_bool().unwrap_or(false),
             translate_to: preferences["translateTo"].as_str().filter(|c| translate::name(c).is_some()).unwrap_or("en").into(),
