@@ -8,7 +8,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Graphics::Gdi::{ClientToScreen, ExcludeClipRect, FillRect, GetStockObject, GetWindowDC, ReleaseDC, BLACK_BRUSH, HBRUSH};
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_BINARY, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
 use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::UI::Shell::*;
@@ -206,7 +207,9 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
         }
         WM_STYLECHANGING if wp.0 as i32 == GWL_STYLE.0 => {
             let style = &*(lp.0 as *const STYLESTRUCT);
-            hook.frameless.set(style.styleNew & WS_CAPTION.0 != WS_CAPTION.0);
+            let frameless = style.styleNew & WS_CAPTION.0 != WS_CAPTION.0;
+            if frameless && !hook.frameless.replace(frameless) { cover_frame(hwnd); }
+            hook.frameless.set(frameless);
         }
         // On the way into full screen Windows would draw the title bar of its classic look for a
         // moment (the first two messages are undocumented). On the way back nothing may be held
@@ -218,6 +221,18 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wp, lp)
+}
+/// Under the title bar that can be seen, Windows keeps one of its classic look in the window's own
+/// picture. It would show for a moment when the real one goes, so it is painted black before.
+unsafe fn cover_frame(hwnd: HWND) {
+    let (mut outer, mut inner, mut at) = (RECT::default(), RECT::default(), POINT::default());
+    if GetWindowRect(hwnd, &mut outer).is_err() || GetClientRect(hwnd, &mut inner).is_err() || !ClientToScreen(hwnd, &mut at).as_bool() { return; }
+    let dc = GetWindowDC(Some(hwnd));
+    if dc.is_invalid() { return; }
+    let (x, y) = (at.x - outer.left, at.y - outer.top);
+    ExcludeClipRect(dc, x, y, x + inner.right, y + inner.bottom);
+    FillRect(dc, &RECT { left: 0, top: 0, right: outer.right - outer.left, bottom: outer.bottom - outer.top }, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+    ReleaseDC(Some(hwnd), dc);
 }
 const WM_NCUAHDRAWCAPTION: u32 = 0xae;
 const WM_NCUAHDRAWFRAME: u32 = 0xaf;
