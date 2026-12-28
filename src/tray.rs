@@ -42,8 +42,8 @@ struct Hook {
     hidden: Cell<bool>,
     /// Started out of sight, so the window has no proper place yet.
     unplaced: Cell<Option<Option<crate::window::Place>>>,
-    /// When the title bar last went or came back, for full screen.
-    reframed: Cell<Option<Instant>>,
+    /// The title bar is gone or going, for full screen.
+    frameless: Cell<bool>,
     painted: Cell<Instant>,
     tried: Cell<Instant>,
     /// How often in a row the app did nothing when it should have.
@@ -96,10 +96,6 @@ impl Hook {
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &data);
             }
         }
-    }
-    /// In full screen, or on the way into it or back.
-    fn changing_frame(&self) -> bool {
-        self.reframed.get().is_some_and(|t| t.elapsed() < Duration::from_millis(700)) || unsafe { GetWindowLongW(self.hwnd, GWL_STYLE) } as u32 & WS_CAPTION.0 != WS_CAPTION.0
     }
     fn hide(&self) {
         if self.hidden.replace(true) { return; }
@@ -208,17 +204,16 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
             }
             return LRESULT(0);
         }
-        // Undocumented messages that have Windows draw the title bar of its classic look, as it does
-        // for a moment on the way into full screen and back. The real one is not drawn by the window.
-        WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => return LRESULT(0),
         WM_STYLECHANGING if wp.0 as i32 == GWL_STYLE.0 => {
             let style = &*(lp.0 as *const STYLESTRUCT);
-            if (style.styleOld ^ style.styleNew) & WS_CAPTION.0 != 0 { hook.reframed.set(Some(Instant::now())); }
+            hook.frameless.set(style.styleNew & WS_CAPTION.0 != WS_CAPTION.0);
         }
-        WM_NCPAINT | WM_NCACTIVATE if hook.changing_frame() => {
-            // -1 leaves the frame as it is and only passes on whether the window is in use.
-            return if msg == WM_NCPAINT { LRESULT(0) } else { DefSubclassProc(hwnd, msg, wp, LPARAM(-1)) };
-        }
+        // On the way into full screen Windows would draw the title bar of its classic look for a
+        // moment (the first two messages are undocumented). On the way back nothing may be held
+        // up: then the real title bar would stay away.
+        WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME if hook.frameless.get() => return LRESULT(0),
+        // -1 leaves the frame as it is and only passes on whether the window is in use.
+        WM_NCACTIVATE if hook.frameless.get() => return DefSubclassProc(hwnd, msg, wp, LPARAM(-1)),
         WM_NCDESTROY => { let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS); }
         _ => {}
     }
@@ -249,7 +244,7 @@ impl Tray {
             hwnd, ctx: cc.egui_ctx.clone(), send: Box::new(send), icon: small_icon()?, show: show_message(),
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             look: Default::default(), hidden: Cell::new(false), unplaced: Cell::new(unplaced),
-            reframed: Cell::new(None), painted: Cell::new(Instant::now()), tried: Cell::new(Instant::now()), silent: Cell::new(0),
+            frameless: Cell::new(false), painted: Cell::new(Instant::now()), tried: Cell::new(Instant::now()), silent: Cell::new(0),
         });
         if !unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, Rc::as_ptr(&hook) as usize) }.as_bool() { return Err("Could not listen to the window".into()); }
         Ok(Self(hook))
