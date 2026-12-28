@@ -138,7 +138,7 @@ impl SkewPlay {
         let has_action = self.notice_action.is_some();
         let mut action = false;
         let mut dismiss = false;
-        let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(crate::ui::shell::bottom_zone() + space::M)]).show(ctx, |ui| {
+        let toast = egui::Area::new(egui::Id::new("notification-toast")).order(egui::Order::Foreground).anchor(egui::Align2::CENTER_BOTTOM, [0., -(self.foot + space::M)]).show(ctx, |ui| {
             panel_frame(ctx).inner_margin(egui::Margin { left: 14, right: 8, top: 8, bottom: 8 }).show(ui, |ui| {
                 ui.set_width(width - 22.);
                 ui.spacing_mut().item_spacing.x = space::M;
@@ -163,16 +163,16 @@ impl SkewPlay {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
 
-    /// The queue opens beside the sidebar, its foot level with the sidebar player's queue
-    /// button, so it reads as coming out of the control that opened it (and never covers the
-    /// rail, which hosts the embedded player on Windows).
-    pub(crate) fn queue_panel(&mut self, ctx: &egui::Context, sidebar: Rect) {
+    /// The queue opens over the button that opened it, at the end of the dock.
+    pub(crate) fn queue_panel(&mut self, ctx: &egui::Context, shell: &crate::ui::shell::Shell) {
         if !self.queue_open { return; }
         let screen = ctx.content_rect();
         let gap = crate::ui::shell::FLOAT_GAP;
-        let width = (screen.right() - sidebar.right() - 2. * gap).min(400.).max(260.);
-        let (anchor, offset) = (egui::Align2::LEFT_BOTTOM, [sidebar.right() + gap - screen.left(), -gap]);
-        let height = (screen.height() - 2. * gap - 72.).clamp(260., 640.);
+        let width = (shell.page.width() - 2. * gap).min(400.);
+        let right = if self.foot > gap * 2. { shell.dock.right().min(screen.right() - gap) } else { shell.page.right() - gap };
+        let foot = self.foot + gap;
+        let (anchor, offset) = (egui::Align2::RIGHT_BOTTOM, [right - screen.right(), -foot]);
+        let height = (screen.height() - foot - gap - 2. * space::L - 12.).clamp(260., 600.);
         egui::Window::new("Queue").id(egui::Id::new("queue-window")).order(egui::Order::Foreground).title_bar(false).frame(panel_frame(ctx).inner_margin(space::L)).fixed_size([width - 2. * space::L, height]).anchor(anchor, offset).collapsible(false).resizable(false).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
@@ -468,7 +468,7 @@ impl SkewPlay {
             ui.add_enabled_ui(!picker.busy, |ui| {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S;
-                    let input = ui.add(egui::TextEdit::singleline(&mut picker.name).id(egui::Id::new("new-playlist-name")).char_limit(150).desired_width(400. - 24. - space::S - buttons::pill_width(ui, false, "Create", size::HIT_L)).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text(egui::RichText::new("New playlist name").color(color::TEXT_3)));
+                    let input = crate::buttons::field(ui, egui::TextEdit::singleline(&mut picker.name).id(egui::Id::new("new-playlist-name")).char_limit(150).desired_width(400. - 24. - space::S - buttons::pill_width(ui, false, "Create", size::HIT_L)).margin(egui::Margin::symmetric(16, 9)).font(font(Type::Body)).hint_text(egui::RichText::new("New playlist name").color(color::TEXT_3)));
                     let named = !picker.name.trim().is_empty();
                     let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     if (ui.add_enabled_ui(named, |ui| buttons::pill(ui, None, "Create", if named { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked() || enter) && named { chosen = Some(None); }

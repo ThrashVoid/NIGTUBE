@@ -138,7 +138,7 @@ impl SkewPlay {
                 indent(ui, |ui| { ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::S;
                     let setup = &mut self.services.spotify;
-                    ui.add(egui::TextEdit::singleline(&mut setup.key).id(egui::Id::new("soloist-key")).password(true).char_limit(1200).desired_width(260.).margin(egui::Margin::symmetric(12, 9)).font(theme::font(Type::Body)).hint_text(egui::RichText::new("Soloist key").color(color::TEXT_2)));
+                    crate::buttons::field(ui, egui::TextEdit::singleline(&mut setup.key).id(egui::Id::new("soloist-key")).password(true).char_limit(1200).desired_width(260.).margin(egui::Margin::symmetric(16, 9)).font(theme::font(Type::Body)).hint_text(egui::RichText::new("Soloist key").color(color::TEXT_2)));
                     let ready = spotify::plausible_key(setup.key.trim());
                     if ui.add_enabled_ui(ready, |ui| buttons::pill(ui, None, "Set up the player", if ready { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked() {
                         match spotify::set_key(setup.key.trim()) { Ok(()) => { (setup.change_key, setup.error) = (false, String::new()); spotify::wake(); } Err(e) => setup.error = e }

@@ -26,7 +26,8 @@ impl SkewPlay {
                 #[cfg(feature = "desktop")]
                 if self.nav.view.spotify || crate::spotify::auth::signed_in() {
                     ui.add_space(space::L);
-                    for (label, spotify) in [("YouTube Music", false), ("Spotify", true)] { if buttons::chip(ui, label, self.nav.view.spotify == spotify).clicked() { place = Some(spotify); } }
+                    // A row of its own, with its own mark.
+                    ui.scope(|ui| for (label, spotify) in [("YouTube Music", false), ("Spotify", true)] { if buttons::chip(ui, label, self.nav.view.spotify == spotify).clicked() { place = Some(spotify); } });
                 }
             });
             if let Some(spotify) = place.filter(|p| *p != self.nav.view.spotify) {
@@ -527,7 +528,7 @@ impl SkewPlay {
                 // Solid greys keep every line readable (≥ 5.9:1); the sung line is brightest.
                 let base = if past { color::TEXT_3 } else { color::TEXT_2 };
                 let line_color = theme::mix(base, paints.sung, amount);
-                let response = crate::script::label(ui, if line.text.trim().is_empty() { "•••" } else { &line.text }, &egui::FontId::new(size, theme::strong()), line_color, egui::Sense::click());
+                let response = crate::script::label(ui, if line.text.trim().is_empty() { "•••" } else { &line.text }, &egui::FontId::new(size, theme::lyric()), line_color, egui::Sense::click());
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
                 if response.clicked() { to = Some(line.time); }
@@ -581,7 +582,7 @@ pub(crate) fn find_and_sort(ui: &mut egui::Ui, find: &mut String, sort: &mut Sor
     });
     let width = ui.available_width().min(240.);
     if width > 110. {
-        ui.add(egui::TextEdit::singleline(find).id(egui::Id::new(hint)).desired_width(width - 24.).margin(egui::Margin::symmetric(12, 7)).font(font(Type::Body)).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
+        crate::buttons::field(ui, egui::TextEdit::singleline(find).id(egui::Id::new(hint)).desired_width(width - 32.).margin(egui::Margin::symmetric(16, 7)).font(font(Type::Body)).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
     }
 }
 impl Sort {

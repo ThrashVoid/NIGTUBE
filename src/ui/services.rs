@@ -161,7 +161,7 @@ impl SkewPlay {
 }
 
 pub(crate) fn field(ui: &mut egui::Ui, value: &mut String, hint: &str, secret: bool) {
-    ui.add(egui::TextEdit::singleline(value).id(egui::Id::new(hint)).password(secret).char_limit(64).desired_width(260.).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
+    crate::buttons::field(ui, egui::TextEdit::singleline(value).id(egui::Id::new(hint)).password(secret).char_limit(64).desired_width(260.).margin(egui::Margin::symmetric(16, 9)).font(font(Type::Body)).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
 }
 fn note(ui: &mut egui::Ui, words: &str) {
     ui.add_space(space::XXS);

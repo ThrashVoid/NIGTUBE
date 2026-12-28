@@ -87,7 +87,7 @@ impl SkewPlay {
         // Measure each line at the column's width.
         // Larger as the column widens: full screen gives the lyrics the stage.
         let size = (area.width() * 0.044).clamp(28., 54.);
-        let font = egui::FontId::new(size, theme::strong());
+        let font = egui::FontId::new(size, theme::lyric());
         let inner = area.shrink2(Vec2::new(24., 0.));
         let galleys: Vec<Laid> = lines.iter().map(|line| {
             let words = if line.text.trim().is_empty() { "\u{2022}\u{2022}\u{2022}".to_string() } else { line.text.clone() };

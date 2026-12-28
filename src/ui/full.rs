@@ -1,12 +1,11 @@
-//! Now Playing: artwork (and the embedded official player area), the song and Up next, with
-//! the lyrics beside them; in full screen the lyrics take the stage. The floating sidebar
-//! carries navigation and the player here too.
+//! Now Playing: the cover (or the online player's video) and the song, with the lyrics beside
+//! them. In full screen what floats over them leaves while nobody moves the pointer.
 use super::kinetic::{Face, Style};
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
-use crate::model::Track;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
-use super::shell::{Shell, FLOAT_GAP};
+use super::look::Look;
+use super::shell::Shell;
 use crate::{lyrics, presentation, SkewPlay};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
@@ -17,26 +16,28 @@ impl SkewPlay {
         *PREVIEW.get_or_init(|| std::env::args().any(|a| a == "--preview-fullscreen")) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
     }
 
-    /// The top bar of Now Playing: back to the library, the lyrics settings and the
-    /// full-screen switch (full screen is only ever entered from here, F11 or Settings).
-    fn full_toolbar(&mut self, ctx: &egui::Context, top: Rect) {
-        let fullscreen = Self::os_fullscreen(ctx);
-        Self::region(ctx, "full-toolbar", top, super::margins::TOOLBAR, |ui| {
+    /// The top row of Now Playing in Afterglow: the way back, and what the lyrics can do.
+    fn full_tools(&mut self, ctx: &egui::Context, top: Rect, shown: f32) {
+        Self::region(ctx, "full-tools", top.expand(4.), egui::Margin::same(4), |ui| {
+            ui.set_opacity(shown);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = space::S;
-                if buttons::pill(ui, Some(Icon::Back), "Library", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Back to library (Esc)").clicked() {
-                    self.close_full_player(ctx);
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = space::XS;
-                    let (icon, label) = if fullscreen { (Icon::Collapse, "Exit full screen (F11)") } else { (Icon::Expand, "Full screen (F11)") };
-                    if buttons::pill(ui, Some(icon), if fullscreen { "Exit full screen" } else { "Full screen" }, Kind::Secondary, Vec2::new(0., size::HIT)).on_hover_text(label).clicked() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
-                    }
-                    let more = icons::button(ui, Icon::More, "Lyrics settings");
+                if buttons::pill(ui, Some(Icon::ChevronDown), "Library", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Back to library (Esc)").clicked() { self.close_full_player(ctx); }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.spacing_mut().item_spacing.x = space::XS; self.lyrics_tools(ctx, ui, top.bottom()); });
+            });
+        });
+    }
+
+    /// Full screen, the lyrics settings and what there is to say about these lyrics, from the
+    /// right. Its menu opens under `below`.
+    pub(crate) fn lyrics_tools(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, below: f32) {
+        let fullscreen = Self::os_fullscreen(ctx);
+        let (icon, label) = if fullscreen { (Icon::Collapse, "Exit full screen (F11)") } else { (Icon::Expand, "Full screen (F11)") };
+        if icons::button(ui, icon, label).clicked() { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen)); }
+                    let more = icons::button(ui, Icon::Lyrics, "Lyrics settings");
                     egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                         // Small screens can't show all of it at once.
-                        let tall = (ctx.content_rect().bottom() - top.bottom() - space::L).max(160.);
+                        let tall = (ctx.content_rect().bottom() - below - space::L).max(160.);
                         egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
                             ui.set_width(500.);
                             buttons::menu_heading(ui, "Lyrics style");
@@ -100,221 +101,155 @@ impl SkewPlay {
                     if self.follow && ui.input(|i| i.time) < self.lyrics_manual_until && buttons::pill(ui, None, "Resume follow", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
                         self.lyrics_manual_until = 0.;
                     }
-                    ui.add_space(space::S);
-                    ui.label(text(if fullscreen { "to leave full screen" } else { "to go back" }, Type::Caption));
-                    buttons::keycap(ui, "Esc");
-                });
-            });
-        });
     }
 
-    /// Now Playing: the artwork, the song and Up next in one column, the lyrics beside it.
-    /// In full screen the lyrics take the stage, as in Apple Music: a wider, larger lyric
-    /// column, and the artwork and song alone at the left, without the queue.
-    pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32) {
-        let top = layout.top;
+    /// Now Playing in either design.
+    pub(crate) fn full_player_view(&mut self, ctx: &egui::Context, screen: Rect, shell: Shell) {
         let fullscreen = Self::os_fullscreen(ctx);
-        // The moving styles take the whole view, except beside the online player, whose video has
-        // to stay in sight.
+        let step = ctx.style().animation_time;
+        let opened = { let t = ctx.animate_bool_with_time(egui::Id::new("now-open"), true, step * 5.); 1. - (1. - t).powi(4) };
+        // The online player's video has to stay in sight, with nothing over it.
         #[cfg(all(windows, feature = "desktop"))]
         let online = crate::embedded::active();
         #[cfg(not(all(windows, feature = "desktop")))]
         let online = false;
-        if self.lyrics_style.moves() && !online && self.snapshot.current.is_some() { return self.lyrics_stage(ctx, screen, layout, open, fullscreen); }
-        // The Up next card is laid out below, so its glass pane uses last frame's rect.
-        let card = if fullscreen { self.full_card = None; (Rect::NOTHING, 0.) } else { self.full_card.take().map(|r| (r, radius::XL)).unwrap_or((Rect::NOTHING, 0.)) };
-        self.background(ctx, screen, &[(layout.sidebar, radius::XXL), (top, radius::XXL), card]);
-        // The sidebar comes first, so Tab moves through it before the toolbar and the song.
-        self.sidebar(ctx, layout.sidebar, open, false);
-        self.full_toolbar(ctx, top);
-        let bottom = screen.bottom() - FLOAT_GAP;
-        let area = Rect::from_min_max(Pos2::new(top.left() + 24., top.bottom() + 28.), Pos2::new(top.right() - 24., bottom - 24.));
-        let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else { return; };
-        // On a short window the cover is small, with the song beside it, so Up next still fits.
-        let short = !fullscreen && area.height() < 660.;
-        let left_w = if fullscreen { (area.width() * 0.30).clamp(300., 500.) } else { (area.width() * 0.36).clamp(280., 440.) };
-        let gap = if fullscreen { (area.width() * 0.05).clamp(40., 96.) } else { 40. };
-        let left = Rect::from_min_size(area.min, Vec2::new(left_w, area.height()));
-        // Artwork: in full screen it and the song sit centred in the column; otherwise at the
-        // top, with Up next below them.
-        let side = if fullscreen { left_w.min(area.height() * 0.56) } else if short { (left_w * 0.38).min(132.) } else { left_w.min((area.height() * 0.42).max(160.)) };
-        let block = side + space::XL + 200.;
-        let lead = if fullscreen { ((area.height() - block) * 0.5).max(0.) } else { 0. };
-        let cover = Rect::from_min_size(Pos2::new(left.left(), left.top() + lead), Vec2::splat(side));
-        Self::region(ctx, "full-artwork", cover.expand(32.), egui::Margin::same(32), |ui| {
-            theme::art_shadow(ui.painter(), cover, radius::XL, 32.);
-            ui.painter().rect_filled(cover, radius::XL, color::SKELETON);
-            self.featured_art(ui, &track, side, radius::XL);
-        });
-        if short {
-            let beside = Rect::from_min_max(Pos2::new(cover.right() + space::L, cover.top()), Pos2::new(left.right(), cover.bottom()));
-            Self::region(ctx, "full-song-title", beside, egui::Margin::ZERO, |ui| { self.song_heading(ui, &track, Type::Title, Type::Body); });
-        }
-        let info = Rect::from_min_max(Pos2::new(left.left(), cover.bottom() + if short { space::L } else { space::XL }), Pos2::new(left.right(), area.bottom()));
-        Self::region(ctx, "full-song-info", info, egui::Margin::ZERO, |ui| {
-            self.full_info(ui, &track, info.height(), !fullscreen, !short);
-        });
-        if fullscreen { self.tap_on(ctx, screen, &[layout.sidebar, top, info]); self.tap_sign(ctx, screen.center()); }
-        // Lyrics: from under the top bar to the window's foot; lines fade out at its edges.
-        let words = Rect::from_min_max(Pos2::new(left.right() + gap, top.bottom() + FLOAT_GAP + 8.), Pos2::new(area.right(), bottom));
-        // Full screen has no room for the thread's bubbles to matter: large lines take its place.
-        if self.lyrics_style.moves() {
-            let style = self.lyrics_style;
-            Self::region(ctx, "moving-lyrics", words, egui::Margin::ZERO, |ui| { self.moving_lyrics(ui, words, style); });
-        } else if self.lyrics_style == Style::Thread && !fullscreen {
-            Self::region(ctx, "thread-lyrics", words, egui::Margin::ZERO, |ui| { self.thread_lyrics(ui, words, false); });
+        let resting = fullscreen && !online && self.live && self.snapshot.playing && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !egui::Popup::is_any_open(ctx) && !self.queue_open;
+        let away = ctx.animate_bool_with_time(egui::Id::new("now-rest"), resting, if self.live { 0.45 } else { 0. });
+        if away > 0.9 && resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
+        self.background(ctx, screen, &[]);
+        let floats = if away > 0.5 { [Rect::NOTHING; 2] } else { [shell.head, shell.dock] };
+        let has_song = self.snapshot.current.is_some();
+        let stage = self.lyrics_style.moves() && !online && has_song;
+        if self.look == Look::Mosaic && !online && !fullscreen {
+            self.mosaic_now(ctx, &shell, |app, words| app.lyrics_in(ctx, words, fullscreen), opened);
+        } else if stage {
+            self.lyrics_stage(ctx, screen, &shell, away, fullscreen);
+            self.tap_on(ctx, screen, &floats);
+            self.tap_sign(ctx, screen.center());
         } else {
-            Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| { self.floating_lyrics(ui, words); });
+            self.cover_and_lyrics(ctx, &shell, opened, away, fullscreen, online, &floats);
+        }
+        if away < 0.98 {
+            if self.look == Look::Afterglow || online || fullscreen {
+                let row = if self.look == Look::Afterglow { shell.head } else { Rect::from_min_max(Pos2::new(shell.page.left() + shell.side, shell.head.top() + 7.), Pos2::new(shell.page.right() - shell.side, shell.head.bottom() - 7.)) };
+                // In Mosaic the pill is in the middle, between the two ends of this row.
+                self.full_tools(ctx, row.translate(Vec2::new(0., -90. * away)), 1. - away);
+            }
+            self.chrome(ctx, &shell, 1., away);
         }
     }
 
-    /// Now Playing with the moving lyrics: they have the view to themselves, over the song's name.
-    /// In full screen everything else goes away a moment after the pointer last moved.
-    fn lyrics_stage(&mut self, ctx: &egui::Context, screen: Rect, layout: Shell, open: f32, fullscreen: bool) {
-        self.full_card = None;
-        let resting = fullscreen && self.live && self.snapshot.playing && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !egui::Popup::is_any_open(ctx);
-        // A click anywhere but on the bars pauses, and another goes on.
-        let bars = if self.stage_bare { [Rect::NOTHING; 2] } else { [layout.sidebar, layout.top] };
-        self.tap_on(ctx, screen, &bars);
-        self.tap_sign(ctx, screen.center());
-        let away = ctx.animate_bool_with_time(egui::Id::new("lyrics-stage-rest"), resting, if self.live { 0.35 } else { 0. });
-        let (sidebar, top) = (layout.sidebar, layout.top);
-        let gone = away > 0.5;
-        self.stage_bare = gone;
-        if gone {
-            self.background(ctx, screen, &[(Rect::NOTHING, 0.), (Rect::NOTHING, 0.), (Rect::NOTHING, 0.)]);
-            if resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
-        } else {
-            self.background(ctx, screen, &[(sidebar, radius::XXL), (top, radius::XXL), (Rect::NOTHING, 0.)]);
-            self.sidebar(ctx, sidebar, open, false);
-            self.full_toolbar(ctx, top);
-        }
-        let around = Rect::from_min_max(Pos2::new(top.left(), top.bottom() + FLOAT_GAP), Pos2::new(top.right(), screen.bottom() - FLOAT_GAP));
+    /// The lyrics in the style that is chosen, in `words`.
+    fn lyrics_in(&mut self, ctx: &egui::Context, words: Rect, fullscreen: bool) {
+        // Full screen has no room for the thread's bubbles to matter: large lines take its place.
+        let style = self.lyrics_style;
+        if style.moves() { Self::region(ctx, "moving-lyrics", words, egui::Margin::ZERO, |ui| { self.moving_lyrics(ui, words, style); }); }
+        else if style == Style::Thread && !fullscreen { Self::region(ctx, "thread-lyrics", words, egui::Margin::ZERO, |ui| { self.thread_lyrics(ui, words, false); }); }
+        else { Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| { self.floating_lyrics(ui, words); }); }
+    }
+
+    /// The cover with the song under it at the left, and the lyrics beside them.
+    #[allow(clippy::too_many_arguments)]
+    fn cover_and_lyrics(&mut self, ctx: &egui::Context, shell: &Shell, opened: f32, away: f32, fullscreen: bool, online: bool, floats: &[Rect; 2]) {
+        let Some(track) = self.snapshot.current.clone().or_else(|| self.featured()) else {
+            Self::region(ctx, "main", shell.page, egui::Margin::ZERO, |ui| {
+                ui.add_space(shell.page.height() * 0.38);
+                super::shell::empty_note(ui, Icon::Music, "Nothing playing", "Pick a song from Home or search to start listening.");
+            });
+            return;
+        };
+        let page = shell.page;
+        // Mosaic has no dock here, so its cover has room down to the foot.
+        let foot = if self.look == Look::Mosaic { page.bottom() - 28. } else { shell.dock.top() - 20. };
+        let (top, bottom) = (shell.head.bottom() + 14., foot + (page.bottom() - 40. - foot) * away);
+        let under = if self.look == Look::Mosaic { 190. } else { 96. };
+        let side = (page.width() * if fullscreen { 0.34 } else { 0.335 }).min(bottom - top - under).clamp(150., 680.);
+        let start = page.left() + (page.width() * 0.066).max(shell.side);
+        let cover = Rect::from_min_size(Pos2::new(start, top + ((bottom - top - side - under) * 0.5).max(0.)), Vec2::splat(side));
+        // The cover grows out of the one in the dock.
+        let from = self.dock_cover.filter(|_| opened < 1. && !online && self.look == Look::Afterglow);
+        let at = from.map_or(cover, |f| Rect::from_min_max(f.min + (cover.min - f.min) * opened, f.max + (cover.max - f.max) * opened));
+        let round = radius::L + (radius::XXL - radius::L) * opened;
+        Self::region(ctx, "main", page, egui::Margin::ZERO, |ui| {
+            theme::art_shadow(ui.painter(), at, round, 44.);
+            ui.painter().rect_filled(at, round, color::SKELETON);
+            if online { let mut place = ui.new_child(egui::UiBuilder::new().max_rect(cover)); self.featured_art(&mut place, &track, side, radius::XL); }
+            else { Self::cover(&track, cover.size()).corner_radius(round).paint_at(ui, at); }
+            ui.set_opacity(opened);
+            let buttons_w = 2. * size::HIT + space::S;
+            let y = cover.bottom() + 24.;
+            let (title, _) = lyrics::clean(&track);
+            let fresh = icons::fresh(ctx, egui::Id::new("now-title"), &title);
+            let large = (side * 0.075).clamp(22., 38.);
+            theme::paint_title(ui.painter(), Pos2::new(cover.left(), y + 10. * (1. - fresh)), egui::Align2::LEFT_TOP, &title, large, color::TEXT.gamma_multiply(fresh), side - buttons_w);
+            let sub = if self.snapshot.preparing && !self.snapshot.playing { "Preparing audio…".to_owned() } else { presentation::artist(&track) };
+            theme::paint_line(ui.painter(), Pos2::new(cover.left(), y + large * 1.3 + 4. + 10. * (1. - fresh)), egui::Align2::LEFT_TOP, &sub, egui::FontId::proportional(17.), color::TEXT_2.gamma_multiply(fresh), side - buttons_w);
+            let mut more = ui.new_child(egui::UiBuilder::new().id_salt("now-song").max_rect(Rect::from_min_max(Pos2::new(cover.right() - buttons_w, y), Pos2::new(cover.right() + 8., y + size::HIT_L))).layout(Layout::right_to_left(Align::Center)));
+            self.song_buttons(&mut more, &track);
+            if !self.snapshot.current.is_some() {
+                let mut play = ui.new_child(egui::UiBuilder::new().id_salt("now-start").max_rect(Rect::from_min_size(Pos2::new(cover.right() - 100., y + size::HIT_L), Vec2::new(100., size::HIT_L))).layout(Layout::right_to_left(Align::Center)));
+                if play.add_enabled_ui(!self.snapshot.preparing, |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.play_selection(track.clone()); }
+            }
+            if self.look == Look::Mosaic {
+                let row = Rect::from_min_size(Pos2::new(cover.left(), y + 96.), Vec2::new(side, 56.));
+                self.short_controls(ui, row);
+            }
+        });
+        if fullscreen { self.tap_on(ctx, page, &[floats[0], floats[1], Rect::from_min_max(cover.left_bottom(), Pos2::new(cover.right() + 8., bottom))]); self.tap_sign(ctx, page.center()); }
+        let gap = (page.width() * 0.05).clamp(32., 110.);
+        let words = Rect::from_min_max(Pos2::new(cover.right() + gap, shell.head.bottom() + 6.), Pos2::new(page.right() - shell.side * 0.7, if self.look == Look::Mosaic { page.bottom() - 12. } else { shell.dock.top() - 6. + (page.bottom() - shell.dock.top()) * away }));
+        self.lyrics_in(ctx, words, fullscreen);
+    }
+
+    /// The seek bar and the transport in one row, where no dock has them.
+    fn short_controls(&mut self, ui: &mut egui::Ui, row: Rect) {
+        use super::shell::{centred, transport};
+        let has = self.snapshot.current.is_some();
+        let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("now-seek").max_rect(Rect::from_min_size(row.min - Vec2::new(4., 30.), Vec2::new(row.width() + 8., size::HIT))));
+        self.seek_bar(&mut seek, row.width() + 8.);
+        let y = row.center().y + 8.;
+        let c = row.center().x;
+        if transport(&mut centred(ui, "now-back", Pos2::new(c - 56., y), size::HIT_L), -1, has, self.snapshot.playing).clicked() { self.skip(-1); }
+        if transport(&mut centred(ui, "now-play", Pos2::new(c, y), size::PLAY), 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        if transport(&mut centred(ui, "now-next", Pos2::new(c + 56., y), size::HIT_L), 1, has, self.snapshot.playing).clicked() { self.skip(1); }
+        self.volume_button(&mut centred(ui, "now-volume", Pos2::new(row.right() - 14., y), size::HIT));
+        self.queue_button(&mut centred(ui, "now-queue", Pos2::new(row.left() + 14., y), size::HIT), has);
+    }
+
+    /// Now Playing with the moving lyrics: they have the view to themselves. In full screen
+    /// everything else goes a moment after the pointer last moved, and the song's name comes in.
+    fn lyrics_stage(&mut self, ctx: &egui::Context, screen: Rect, shell: &Shell, away: f32, fullscreen: bool) {
+        let mosaic = self.look == Look::Mosaic;
+        let low = if mosaic { screen.bottom() - 20. } else { shell.dock.top() - 6. };
+        let around = Rect::from_min_max(Pos2::new(screen.left() + shell.side, shell.head.bottom() + 8.), Pos2::new(screen.right() - shell.side, low));
         let whole = screen.shrink2(Vec2::new(screen.width() * 0.03, screen.height() * 0.03));
         let t = away * away * (3. - 2. * away);
         let area = Rect::from_min_max(around.min + (whole.min - around.min) * t, around.max + (whole.max - around.max) * t);
-        const FOOT: f32 = 60.;
+        const FOOT: f32 = 48.;
         let words = Rect::from_min_max(area.min, Pos2::new(area.right(), area.bottom() - FOOT - space::S));
-        let foot = Rect::from_min_max(Pos2::new(area.left() + space::XL, area.bottom() - FOOT), Pos2::new(area.right() - space::XL, area.bottom()));
-        let style = self.lyrics_style;
-        Self::region(ctx, "moving-lyrics", words, egui::Margin::ZERO, |ui| { self.moving_lyrics(ui, words, style); });
+        let foot = Rect::from_min_max(Pos2::new(area.left() + space::S, area.bottom() - FOOT), Pos2::new(area.right() - space::S, area.bottom()));
+        self.lyrics_in(ctx, words, fullscreen);
         let Some(track) = self.snapshot.current.clone() else { return };
         Self::region(ctx, "lyrics-stage-song", foot, egui::Margin::ZERO, |ui| {
-            let cover = Rect::from_min_size(Pos2::new(foot.left(), foot.center().y - 24.), Vec2::splat(48.));
-            ui.put(cover, Self::cover(&track, cover.size()).corner_radius(radius::M));
-            let (title, _) = lyrics::clean(&track);
-            let half = foot.width() * 0.42 - 64.;
-            theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y - 11.), egui::Align2::LEFT_CENTER, &title, font(Type::Subhead), color::TEXT, half);
-            theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y + 11.), egui::Align2::LEFT_CENTER, &presentation::artist(&track), font(Type::Body), color::TEXT_2, half);
-            // Across from it: what the line means, or what is sung next.
+            // The dock says what plays while it is there.
+            let named = if mosaic { 1. } else { t };
+            if named > 0.01 {
+                let cover = Rect::from_min_size(Pos2::new(foot.left(), foot.center().y - 24.), Vec2::splat(48.));
+                Self::cover(&track, cover.size()).corner_radius(radius::M).tint(egui::Color32::WHITE.gamma_multiply(named)).paint_at(ui, cover);
+                let (title, _) = lyrics::clean(&track);
+                let half = foot.width() * 0.42 - 64.;
+                theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y - 11.), egui::Align2::LEFT_CENTER, &title, font(Type::Subhead), color::TEXT.gamma_multiply(named), half);
+                theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y + 11.), egui::Align2::LEFT_CENTER, &presentation::artist(&track), font(Type::Body), color::TEXT_2.gamma_multiply(named), half);
+            }
+            // What the line means, or what is sung next.
             let Some(lyrics) = self.lyrics.as_ref().filter(|l| l.synced) else { return };
             let now = lyrics::active_index(&lyrics.lines, self.lyrics_time());
             let meant = now.and_then(|i| self.translation()?.line(i)).map(|w| (w.to_owned(), color::TEXT));
             let next = lyrics.lines.get(now.map_or(0, |i| i + 1)).filter(|l| !l.text.trim().is_empty()).map(|l| (l.text.clone(), color::TEXT_3));
             if let Some((words, tone)) = meant.or(next) {
-                theme::paint_line(ui.painter(), Pos2::new(foot.right(), foot.center().y), egui::Align2::RIGHT_CENTER, &words, egui::FontId::proportional(17.), tone, foot.width() * 0.52);
+                let fresh = icons::fresh(ctx, egui::Id::new("stage-next"), &words);
+                theme::paint_line(ui.painter(), Pos2::new(foot.right() - (foot.width() * 0.5) * (1. - named), foot.center().y), if named > 0.5 { egui::Align2::RIGHT_CENTER } else { egui::Align2::CENTER_CENTER }, &words, egui::FontId::proportional(17.), tone.gamma_multiply(fresh), foot.width() * 0.52);
             }
         });
-    }
-
-    /// The state line, title and artist.
-    fn song_heading(&self, ui: &mut egui::Ui, track: &Track, title_type: Type, artist_type: Type) {
-        let current = self.snapshot.current.is_some();
-        let width = ui.available_width();
-        let state = if self.snapshot.preparing && !self.snapshot.playing { "Connecting to audio" } else if current { "Now playing" } else { "Ready to play" };
-        ui.horizontal(|ui| {
-            if current {
-                let (r, _) = ui.allocate_exact_size(Vec2::new(12., 14.), egui::Sense::hover());
-                buttons::equalizer(ui.painter(), Rect::from_center_size(r.center(), Vec2::new(11., 10.)), theme::accent(ui.ctx()), ui.input(|i| i.time), self.snapshot.playing && self.live);
-                ui.add_space(space::XS);
-            }
-            ui.label(text(state, Type::Overline).color(theme::accent(ui.ctx())));
-        });
-        ui.add_space(space::S);
-        let (title, _) = lyrics::clean(track);
-        let title_font = if title_type == Type::Hero { theme::hero_for(width, 360.) } else { title_type };
-        if crate::script::needs(&title) { 
-            let laid = crate::script::Laid::new(ui.painter(), &title, &font(title_font), width);
-            let (r, _) = ui.allocate_exact_size(laid.size(), egui::Sense::hover());
-            crate::script::paint(ui.painter(), &laid, r.min, &[], 0., |_| color::TEXT);
-        } else {
-        let mut job = egui::text::LayoutJob::simple(title, font(title_font), color::TEXT, width);
-        job.wrap.max_rows = 2;
-        ui.add(egui::Label::new(job).selectable(false));
-        }
-        ui.add_space(space::S);
-        ui.add(egui::Label::new(text(presentation::artist(track), artist_type).color(color::TEXT_2).family(egui::FontFamily::Proportional)).truncate().selectable(false));
-        self.spotify_line(ui, track);
-    }
-
-    fn full_info(&mut self, ui: &mut egui::Ui, track: &Track, height: f32, queue: bool, heading: bool) {
-        let current = self.snapshot.current.is_some();
-        let width = ui.available_width();
-        if heading {
-            self.song_heading(ui, track, if queue { Type::Display } else { Type::Hero }, Type::Title);
-            ui.add_space(space::XL);
-        }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S;
-            let h = Vec2::new(0., size::HIT_L + 2.);
-            if !current && ui.add_enabled_ui(!self.snapshot.preparing, |ui| buttons::pill(ui, Some(Icon::Play), "Play", Kind::Primary, h)).inner.clicked() {
-                self.play_selection(track.clone());
-            }
-            // The sidebar player already has the queue button, so only offer to add a song that isn't playing.
-            if !current && !track.id.starts_with("browse:") && buttons::pill(ui, Some(Icon::Queue), "Add to queue", Kind::Secondary, h).clicked() {
-                self.queue_add(track.clone(), false);
-            }
-            let menu = self.menu_for(track);
-            if menu.online && !menu.saved && buttons::pill(ui, Some(Icon::Download), "Download", Kind::Secondary, h).clicked() { self.download(track.clone()); }
-            if menu.saved && buttons::pill(ui, Some(Icon::Check), "Downloaded", Kind::Ghost, h).on_hover_text("Saved on this computer").clicked() { self.go_to(&ui.ctx().clone(), "downloads"); }
-            if let Some(liked) = menu.liked {
-                if buttons::pill(ui, Some(if liked { Icon::HeartFilled } else { Icon::Heart }), if liked { "Liked" } else { "Like" }, Kind::Secondary, h).clicked() { self.toggle_like(track.clone()); }
-            }
-        });
-        for error in [self.snapshot.error.clone(), self.snapshot.audio.error.clone()] {
-            if !error.is_empty() {
-                ui.add_space(space::S);
-                ui.add(egui::Label::new(text(error, Type::Label).color(color::DANGER)).wrap());
-            }
-        }
-        if !queue { return; }
-        // Up next, as a card filling the column's foot (a glass pane when glass is on).
-        let start = match self.queue.cursor { Some(c) if current => c + 1, _ => self.queue.tracks.len() };
-        let used = ui.cursor().top() - ui.max_rect().top();
-        let row = size::ROW;
-        let gap = ui.spacing().item_spacing.y;
-        let chrome = 20. + size::HIT + gap + space::XXL;
-        let room = ((height - used - chrome) / (row + gap)).floor().clamp(0., 8.) as usize;
-        let rows = room.min(self.queue.tracks.len().saturating_sub(start));
-        if rows == 0 { return; }
-        let card_h = 20. + size::HIT + rows as f32 * (row + gap);
-        ui.add_space(space::XL.min((height - used - card_h).max(0.)));
-        let mut play = None;
-        let mut open_queue = false;
-        let glass = theme::glass();
-        let shown = egui::Frame::NONE
-            .fill(if glass { egui::Color32::TRANSPARENT } else { theme::mix(theme::stage_from(self.accent), color::FIELD, 0.6) })
-            .stroke(if glass { egui::Stroke::NONE } else { egui::Stroke::new(1_f32, color::STROKE) })
-            .corner_radius(radius::XL)
-            .inner_margin(egui::Margin { left: 16, right: 8, top: 10, bottom: 10 })
-            .show(ui, |ui| {
-                ui.set_width(width - 24.);
-                ui.horizontal(|ui| {
-                    ui.set_height(size::HIT);
-                    ui.label(text("Up next", Type::Subhead));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if buttons::link(ui, "See all").on_hover_text("Open the queue").clicked() { open_queue = true; }
-                    });
-                });
-                for (index, t) in self.queue.tracks.iter().enumerate().skip(start).take(rows) {
-                    if super::shell::compact_row(ui, t, row, false, ("full-next", index)).clicked() { play = Some(index); }
-                }
-            });
-        if glass {
-            if self.full_card != Some(shown.response.rect) { ui.ctx().request_repaint(); }
-            self.full_card = Some(shown.response.rect);
-        }
-        if open_queue { self.queue_open = true; }
-        if let Some(i) = play { self.play_queued(i); }
     }
 }

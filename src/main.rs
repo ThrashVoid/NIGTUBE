@@ -253,7 +253,6 @@ struct SkewPlay {
     thread_scroll: f32,
     thread_key: String,
     /// The full-screen Up next card's rect from the last frame, drawn as a glass pane.
-    full_card: Option<Rect>,
     #[cfg(all(windows,feature="desktop"))]
     desktop: Option<desktop::Integration>,
     #[cfg(all(windows,feature="desktop"))]
@@ -324,8 +323,16 @@ struct SkewPlay {
     fullscreen_now_playing: bool,
     /// Look for a newer build at start and every six hours.
     auto_update: bool,
-    /// The library sidebar is open (labels) or folded to an icon strip.
-    sidebar_open: bool,
+    /// Which design the window has.
+    look: ui::look::Look,
+    /// How much of the window's foot the player covers, for what opens over it.
+    foot: f32,
+    /// Where the dock's cover was drawn: Now Playing's cover grows out of it.
+    dock_cover: Option<Rect>,
+    /// Mosaic: the playing song's large tile can be seen, so the player isn't needed.
+    large_in_sight: bool,
+    /// Mosaic's Now Playing shows the next songs instead of the lyrics.
+    next_beside: bool,
     accent: [f32; 3],
     target_accent: [f32; 3],
     secondary: [f32; 3],
@@ -361,8 +368,6 @@ struct SkewPlay {
     tapped: Option<(f64, bool)>,
     /// A menu or a dialog was open over the lyrics a frame ago.
     over: bool,
-    /// Full-screen lyrics have the screen to themselves, with nothing else on it.
-    stage_bare: bool,
     /// How hard the words on the screen are sung.
     stressed: stress::Stressed,
     /// What `now.json` last said, the position in it and when that was.
@@ -418,7 +423,8 @@ impl SkewPlay {
         let preferences = native::preferences();
         #[cfg(not(feature = "desktop"))]
         let preferences = serde_json::Value::Null;
-        theme::install_fonts(&cc.egui_ctx);
+        let look = if std::env::args().any(|a| a == "--preview-mosaic") { ui::look::Look::Mosaic } else { ui::look::Look::from_key(preferences["look"].as_str().unwrap_or_default()) };
+        theme::install_fonts(&cc.egui_ctx, look);
         theme::apply_style(&cc.egui_ctx, preferences["live"].as_bool().unwrap_or(true));
         let (tx, rx) = mpsc::channel();
         let tx = Tx(tx, cc.egui_ctx.clone());
@@ -516,7 +522,6 @@ impl SkewPlay {
             thread_scroll: 0.,
             thread_key: String::new(),
             lyric_motion_key: String::new(),
-            full_card: None,
             #[cfg(all(windows,feature="desktop"))]
             desktop,
             #[cfg(all(windows,feature="desktop"))]
@@ -572,7 +577,11 @@ impl SkewPlay {
             liquid: preferences["glassStyle"].as_str() == Some("liquid") || std::env::args().any(|a| a == "--preview-liquid"),
             fullscreen_now_playing: preferences["fullscreenNowPlaying"].as_bool().unwrap_or(false),
             auto_update: preferences["autoUpdate"].as_bool().unwrap_or(true),
-            sidebar_open: preferences["sidebar"].as_bool().unwrap_or(true) && !std::env::args().any(|a| a == "--preview-folded"),
+            look,
+            foot: 0.,
+            dock_cover: None,
+            large_in_sight: false,
+            next_beside: std::env::args().any(|a| a == "--preview-next"),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
             secondary: palette::Palette::default().secondary,
@@ -609,7 +618,6 @@ impl SkewPlay {
             clean: preferences["hideExplicit"].as_bool().unwrap_or(false),
             tapped: None,
             over: false,
-            stage_bare: false,
             stressed: Default::default(),
             told_others: Default::default(),
             lyrics_offsets: serde_json::from_value(preferences["lyricsOffsets"].clone()).unwrap_or_default(),
@@ -1463,52 +1471,144 @@ impl SkewPlay {
         if pace.drifts() { self.drift += ctx.input(|i| i.stable_dt).min(0.1); }
         ctx.request_repaint_after(pace.interval());
     }
-    /// Paints the window's backdrop and the floating panes (sidebar, rail, bar).
-    /// Glass: one shader pass draws a dark field of artwork-coloured light, and frosted,
-    /// rim-lit panes under each floating panel; egui draws text and controls on top.
+    /// What the glass shader needs to know of this moment.
+    fn glass_frame(&self, ctx: &egui::Context, pass: glass::Pass) -> glass::Frame {
+        let screen = ctx.content_rect();
+        let pointer = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(screen.center());
+        glass::Frame {
+            size: [screen.width(), screen.height()],
+            time: self.drift,
+            pointer: [pointer.x, pointer.y],
+            accent: self.accent,
+            secondary: self.secondary,
+            immersive: if self.full_player { 1. } else { 0. },
+            liquid: if self.liquid { 1. } else { 0. },
+            panes: [[0.; 4]; glass::PANES],
+            radii: [0.; glass::PANES],
+            art: self.art_now.clone(),
+            art_before: self.art_before.clone(),
+            art_mix: self.art_mix,
+            art_amount: self.art_amount,
+            pass,
+            alpha: 1.,
+            dim: ctx.animate_bool_with_time(egui::Id::new("mosaic-dim"), self.look == ui::look::Look::Mosaic, ctx.style().animation_time * 4.),
+        }
+    }
+    fn glass_pass(&self, painter: &egui::Painter, screen: Rect, frame: glass::Frame) {
+        let Some(shader) = self.shader.clone() else { return };
+        painter.add(egui::PaintCallback {
+            rect: screen,
+            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
+                shader.hold().paint(painter.gl(), &frame, info.pixels_per_point, info.screen_size_px.map(|v| v as i32));
+            })),
+        });
+    }
+    /// Paints the window's backdrop, and panes that are part of it (the rail).
+    /// Glass: one shader pass draws a dark field of the cover's light with frosted, rim-lit
+    /// panes; egui draws text and controls on top.
     /// Solid: a flat canvas with opaque, outlined panels (also the fallback without a GPU).
-    /// Full screen: the same, with broad ambient artwork light (glass) or a deep solid shade.
     fn background(&self, ctx: &egui::Context, screen: Rect, panes: &[(Rect, f32)]) {
         let painter = ctx.layer_painter(egui::LayerId::background());
-        if let (true, Some(shader)) = (self.glass, &self.shader) {
-            let shader = shader.clone();
-            let pointer = ctx.input(|i| i.pointer.hover_pos()).unwrap_or(screen.center());
-            let mut frame = glass::Frame {
-                size: [screen.width(), screen.height()],
-                time: self.drift,
-                pointer: [pointer.x, pointer.y],
-                accent: self.accent,
-                secondary: self.secondary,
-                immersive: if self.full_player { 1. } else { 0. },
-                liquid: if self.liquid { 1. } else { 0. },
-                panes: [[0.; 4]; glass::PANES],
-                radii: [0.; glass::PANES],
-                art: self.art_now.clone(),
-                art_before: self.art_before.clone(),
-                art_mix: self.art_mix,
-                art_amount: self.art_amount,
-            };
+        if self.glass && self.shader.is_some() {
+            let mut frame = self.glass_frame(ctx, glass::Pass::Window);
             for (i, (rect, radius)) in panes.iter().filter(|(r, _)| r.width() > 1.).take(glass::PANES).enumerate() {
                 frame.panes[i] = [rect.min.x - screen.min.x, rect.min.y - screen.min.y, rect.width(), rect.height()];
                 frame.radii[i] = *radius;
             }
-            painter.add(egui::PaintCallback {
-                rect: screen,
-                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| {
-                    shader.hold().paint(painter.gl(), &frame);
-                })),
-            });
+            self.glass_pass(&painter, screen, frame);
             // A faint outline keeps each pane's edge clear for low vision, over any backdrop.
             for (rect, radius) in panes.iter().filter(|(r, _)| r.width() > 1.) {
                 painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::GLASS_EDGE), egui::StrokeKind::Inside);
             }
             return;
         }
-        painter.rect_filled(screen, 0., if self.full_player { theme::stage_from(self.accent) } else { theme::color::CANVAS });
+        painter.rect_filled(screen, 0., self.flat());
         for (rect, radius) in panes.iter().filter(|(r, _)| r.width() > 1.) {
             painter.rect_filled(*rect, *radius, theme::color::CHROME);
             painter.rect_stroke(*rect, *radius, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
         }
+    }
+    /// The backdrop without glass.
+    fn flat(&self) -> egui::Color32 { if self.full_player { theme::stage_from(self.accent) } else { theme::color::CANVAS } }
+    /// A pane that floats over the page: what is under it shows through it, blurred.
+    pub(crate) fn pane(&self, ui: &egui::Ui, rect: Rect, radius: f32) {
+        let screen = ui.ctx().content_rect();
+        // Its shadow falls outside of what its own area shows.
+        let mut painter = ui.painter().clone();
+        painter.set_clip_rect(rect.expand(40.));
+        if self.glass && self.shader.is_some() {
+            let mut frame = self.glass_frame(ui.ctx(), glass::Pass::Over);
+            frame.panes[0] = [rect.min.x - screen.min.x, rect.min.y - screen.min.y, rect.width(), rect.height()];
+            frame.radii[0] = radius;
+            frame.alpha = ui.opacity();
+            return self.glass_pass(&painter, screen, frame);
+        }
+        painter.add(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: egui::Color32::from_black_alpha(120) }.as_shape(rect, radius));
+        painter.rect_filled(rect, radius, theme::color::CHROME);
+        painter.rect_stroke(rect, radius, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
+    }
+    /// Lets what scrolls to the window's edges melt into the backdrop: solid until `top.0` and
+    /// gone at `top.1`, and gone at `bottom.0` and solid from `bottom.1`.
+    pub(crate) fn melt(&self, painter: &egui::Painter, page: Rect, top: (f32, f32), bottom: (f32, f32)) {
+        let screen = painter.ctx().content_rect();
+        let strips = [Rect::from_min_max(page.min, Pos2::new(page.right(), top.1)), Rect::from_min_max(Pos2::new(page.left(), bottom.0), page.max)];
+        if self.glass && self.shader.is_some() {
+            let y = screen.top();
+            let frame = self.glass_frame(painter.ctx(), glass::Pass::Melt([top.0 - y, top.1 - y, bottom.0 - y, bottom.1 - y]));
+            for strip in strips.into_iter().filter(|s| s.height() > 1.) { self.glass_pass(&painter.with_clip_rect(strip), screen, frame.clone()); }
+            return;
+        }
+        let (solid, clear) = (self.flat(), egui::Color32::TRANSPARENT);
+        for (strip, from, to, a, b) in [(strips[0], top.0, top.1, solid, clear), (strips[1], bottom.0, bottom.1, clear, solid)] {
+            if strip.height() <= 1. { continue; }
+            if a == solid { painter.rect_filled(Rect::from_min_max(strip.min, Pos2::new(strip.right(), from)), 0., solid); } else { painter.rect_filled(Rect::from_min_max(Pos2::new(strip.left(), to), strip.max), 0., solid); }
+            let mut mesh = egui::Mesh::default();
+            for (y, c) in [(from, a), (to, b)] { mesh.colored_vertex(Pos2::new(strip.left(), y), c); mesh.colored_vertex(Pos2::new(strip.right(), y), c); }
+            mesh.add_triangle(0, 1, 2); mesh.add_triangle(1, 2, 3);
+            painter.add(egui::Shape::mesh(mesh));
+        }
+    }
+    /// What floats over the page. `away` runs from 0 to 1 as it leaves in full screen.
+    pub(crate) fn chrome(&mut self, ctx: &egui::Context, shell: &ui::shell::Shell, player: f32, away: f32) {
+        use ui::look::Look;
+        let step = ctx.style().animation_time;
+        let screen = ctx.content_rect();
+        // A change of design brings its own in from the edges.
+        let arrived = { let id = egui::Id::new("look-arrived"); let time = ctx.input(|i| i.time);
+            let at = match ctx.data(|d| d.get_temp::<(Look, f64)>(id)) { Some((l, at)) if l == self.look => at, old => { let at = if old.is_some() { time } else { time - 9. }; ctx.data_mut(|d| d.insert_temp(id, (self.look, at))); at } };
+            let t = if step <= 0. { 1. } else { ((time - at) as f32 / (step * 6.)).clamp(0., 1.) };
+            if t < 1. { ctx.request_repaint(); }
+            1. - (1. - t).powi(4) };
+        let out = (1. - arrived).max(away * away * (3. - 2. * away));
+        let head = shell.head.translate(egui::Vec2::new(0., -90. * out));
+        let dock = shell.dock.translate(egui::Vec2::new(0., 130. * out));
+        let page = shell.page;
+        match self.look {
+            Look::Afterglow => {
+                if !self.full_player {
+                    // What scrolls melts into the backdrop before it meets the top row and the window's foot.
+                    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("melt"));
+                    egui::Area::new(layer.id).order(layer.order).fixed_pos(page.min).interactable(false).constrain(false).show(ctx, |ui| {
+                        ui.set_clip_rect(page);
+                        self.melt(ui.painter(), page, (shell.head.bottom() - 4., shell.head.bottom() + 22.), (shell.dock.top() - 8., page.bottom() + 40.));
+                    });
+                    ctx.move_to_top(layer);
+                    self.afterglow_head(ctx, head);
+                }
+                self.afterglow_dock(ctx, dock, page, player);
+                self.foot = screen.bottom() - shell.dock.top();
+            }
+            Look::Mosaic => {
+                self.mosaic_head(ctx, head, page);
+                let needed = self.has_player() && !self.full_player && !(self.has_wall() && self.large_in_sight);
+                let shown = ctx.animate_bool_with_time(egui::Id::new("mosaic-player"), needed, step * 4.);
+                let shown = 1. - (1. - shown).powi(3);
+                self.mosaic_dock(ctx, dock, page, shown);
+                self.foot = if needed { screen.bottom() - shell.dock.top() } else { ui::shell::FLOAT_GAP };
+            }
+        }
+        // They stay above the page, whichever was clicked last.
+        for name in ["pill-back", "head", "full-tools", "dock"] { ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new(name))); }
     }
     fn suggestion_terms(&self)->Vec<String>{
         let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.nav.view.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
@@ -1667,8 +1767,15 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"sidebar":self.sidebar_open,"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
+    }
+    /// Changes the window's design, and remembers it.
+    pub(crate) fn set_look(&mut self, ctx: &egui::Context, look: ui::look::Look) {
+        if look == self.look { return; }
+        self.look = look;
+        theme::install_fonts(ctx, look);
+        self.save_preferences();
     }
     /// Closes for good, whatever closing the window does.
     pub(crate) fn quit(&mut self, ctx: &egui::Context) {
@@ -1952,7 +2059,7 @@ impl eframe::App for SkewPlay {
         // Minimized, only the state above is kept up to date; there is nothing to draw.
         if minimized(ctx) && !self.needs_native_views() { return; }
         if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
-        if ctx.input(|i|i.modifiers.command&&i.key_pressed(egui::Key::K)) {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::K)) {
             self.search_focus=true;
             if self.full_player{self.close_full_player(ctx);}
         }
@@ -1977,28 +2084,24 @@ impl eframe::App for SkewPlay {
         let embedded_active=embedded::active();
         #[cfg(not(all(windows,feature="desktop")))]
         let embedded_active=false;
-        // The rail hosts the embedded player area, so it stays whenever the embedded player is active.
-        // With nothing playing and nothing queued it has nothing to show; its width goes to content.
-        let has_session = self.snapshot.current.is_some() || self.snapshot.pending.is_some() || !self.queue.tracks.is_empty();
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) { self.sidebar_open = !self.sidebar_open; }
-        // The sidebar's width eases between its folded and open widths (instant with Animations off).
-        let open = ctx.animate_bool_with_time(egui::Id::new("sidebar-open"), self.sidebar_open, theme::MOTION * 2.5 * if self.live { 1. } else { 0. });
-        // Full screen keeps the floating sidebar (navigation and player); only the rail goes.
-        let layout = ui::shell::shell_layout(screen, !self.full_player && ((screen.width() > 1140. && has_session) || embedded_active), open);
+        let step = ctx.style().animation_time;
+        // The player joins the dock when there is something to play.
+        let player = { let t = ctx.animate_bool_with_time(egui::Id::new("dock-player"), self.has_player(), step * 5.); 1. - (1. - t).powi(3) };
+        // The rail holds the online player's video, which has to stay in sight while it plays.
+        let shell = ui::shell::shell_layout(screen, self.look, embedded_active && !self.full_player, player);
         if self.mini.is_some() {
             self.mini_view(ctx, screen);
         } else if self.full_player {
-            self.full_player_view(ctx, screen, layout, open);
+            self.full_player_view(ctx, screen, shell);
         } else {
-            self.background(ctx, screen, &[(layout.sidebar, theme::radius::XXL), (layout.top, theme::radius::XXL), (layout.main, theme::radius::XXL), (layout.rail, theme::radius::XXL)]);
-            // The sidebar comes first, so Tab moves through it before the toolbar and content.
-            self.sidebar(ctx, layout.sidebar, open, layout.rail.width() <= 1.);
-            self.toolbar(ctx, layout.toolbar);
-            self.main_panel(ctx, layout.main);
-            if layout.rail.width() > 1. { self.now_panel(ctx, layout.rail); }
+            self.background(ctx, screen, &[(shell.rail, theme::radius::XXL)]);
+            self.main_panel(ctx, &shell);
+            self.chrome(ctx, &shell, player, 0.);
+            if shell.rail.width() > 1. { self.now_panel(ctx, shell.rail); }
         }
+        ctx.animate_bool_with_time(egui::Id::new("now-open"), self.full_player, if self.full_player { step * 5. } else { 0. });
         if self.mini.is_none() {
-            self.queue_panel(ctx, layout.sidebar);
+            self.queue_panel(ctx, &shell);
             self.notice_toast(ctx);
             self.connect_dialog(ctx);
             self.playlist_dialog(ctx);
@@ -2060,7 +2163,7 @@ fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui:
             let mut input=egui::RawInput{screen_rect:Some(Rect::from_min_size(Pos2::ZERO,Vec2::new(1280.,840.))),time:Some(frame as f64/30.),..Default::default()};
             if frame==2{input.events.push(egui::Event::Paste("connection-probe".into()));}
             let _=ctx.run(input,|ctx|{
-                SkewPlay::region(ctx,"main",Rect::from_min_size(Pos2::new(250.,78.),Vec2::new(700.,620.)),crate::ui::margins::DEFAULT,|ui|{ui.button("Home content").clicked();});
+                SkewPlay::region(ctx,"main",Rect::from_min_size(Pos2::new(250.,78.),Vec2::new(700.,620.)),egui::Margin::same(24),|ui|{ui.button("Home content").clicked();});
                 egui::Window::new("Connect your music library").order(egui::Order::Foreground).anchor(egui::Align2::CENTER_CENTER,[0.,0.]).show(ctx,|ui|{music_session_input(ui,&mut text,&mut focus);});
             });
         }
@@ -2070,7 +2173,7 @@ fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui:
 fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut egui::Ui)->R)->egui::scroll_area::ScrollAreaOutput<R>{
     egui::ScrollArea::vertical()
         .id_salt(("main_content",page))
-        .max_height((rect.bottom()-24.-ui.cursor().top()).max(1.))
+        .max_height((rect.bottom()-ui.cursor().top()).max(1.))
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
         .auto_shrink([false,false])
         .show(ui,content)
@@ -2086,7 +2189,7 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
             input.events.push(egui::Event::PointerMoved(Pos2::new(500.,300.)));
             if frame==3 {input.events.push(egui::Event::MouseWheel{unit:egui::MouseWheelUnit::Point,delta:Vec2::new(0.,-260.),modifiers:egui::Modifiers::NONE});}
             let _=ctx.run(input,|ctx|{
-                SkewPlay::region(ctx,"main",main,crate::ui::margins::DEFAULT,|ui|{
+                SkewPlay::region(ctx,"main",main,egui::Margin::same(24),|ui|{
                     let out=main_scroll(ui,main,"home",|ui|{
                         let y=ui.cursor().top();
                         for _ in 0..12{ui.allocate_exact_size(Vec2::new(600.,180.),egui::Sense::hover());}
@@ -2096,7 +2199,7 @@ fn main_scroll<R>(ui:&mut egui::Ui,rect:Rect,page:&str,content:impl FnOnce(&mut 
                     assert!(out.content_size.y>out.inner_rect.height());
                     if frame==2{first=out.inner;}if frame==7{last=out.inner;offset=out.state.offset.y;}
                 });
-                SkewPlay::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),crate::ui::margins::TOOLBAR,|ui|{ui.label("Search");});
+                SkewPlay::region(ctx,"toolbar",Rect::from_min_size(Pos2::new(266.,10.),Vec2::new(668.,54.)),egui::Margin::same(8),|ui|{ui.label("Search");});
             });
         }
         assert!(offset>100.,"wheel did not move Home: {offset}");

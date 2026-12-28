@@ -351,7 +351,7 @@ fn start(songs: &[String], from: f64, again: bool, asked: u64) -> Result<()> {
             Status::Ready => break,
             Status::Failed(why) => return Err(why),
             Status::Pairing if began.elapsed() > Duration::from_secs(4) => return Err(format!("Open the Spotify app on this computer once, and pick “{}” from its devices. Then play the song again.", name())),
-            Status::Off if !has_key() => return Err("Spotify needs its player set up first. Open Spotify in the sidebar.".into()),
+            Status::Off if !has_key() => return Err("Spotify needs its player set up first. Open Spotify in the menu.".into()),
             Status::Downloading(_) if began.elapsed() < Duration::from_secs(300) => {}
             _ if began.elapsed() > Duration::from_secs(75) => return Err("Spotify's player didn't start. Try again.".into()),
             _ => {}

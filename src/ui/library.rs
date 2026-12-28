@@ -161,7 +161,7 @@ impl SkewPlay {
             super::overlays::dialog_title(ui, title, "", &mut open);
             let mut ready = true;
             if let Ask::Rename { name, .. } = &mut ask {
-                let input = ui.add(egui::TextEdit::singleline(name).id(egui::Id::new("rename-playlist")).char_limit(150).desired_width(356.).margin(egui::Margin::symmetric(12, 9)).font(font(Type::Body)));
+                let input = crate::buttons::field(ui, egui::TextEdit::singleline(name).id(egui::Id::new("rename-playlist")).char_limit(150).desired_width(356.).margin(egui::Margin::symmetric(16, 9)).font(font(Type::Body)));
                 if ui.memory(|m| m.focused().is_none()) && !input.lost_focus() { input.request_focus(); }
                 ready = !name.trim().is_empty();
                 go = ready && input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

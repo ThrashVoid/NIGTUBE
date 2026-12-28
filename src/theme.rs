@@ -78,6 +78,8 @@ pub mod color {
     pub const TEXT: Color32 = Color32::from_rgb(241, 243, 246);
     pub const TEXT_2: Color32 = Color32::from_rgb(189, 189, 196);
     pub const TEXT_3: Color32 = Color32::from_rgb(160, 160, 168);
+    /// Text whose colour is given when it is painted.
+    pub const PLACEHOLDER: Color32 = Color32::PLACEHOLDER;
     pub const TEXT_DISABLED: Color32 = Color32::from_rgb(104, 104, 112);
     /// Opaque fills for empty artwork, avatars and badges.
     pub const SURFACE: Color32 = Color32::from_rgb(35, 35, 38);
@@ -140,7 +142,6 @@ pub mod state {
     pub const HOVER: Color32 = Color32::from_rgb(40, 40, 44);
     pub const PRESSED: Color32 = Color32::from_rgb(50, 50, 55);
     pub const SELECTED: Color32 = Color32::from_rgb(45, 45, 50);
-    pub const DISABLED: Color32 = Color32::from_rgb(37, 37, 41);
 }
 
 /// Width of the keyboard focus ring, and the gap between it and the control.
@@ -221,6 +222,13 @@ pub fn paint_line(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2,
     let rect = align.anchor_size(pos, galley.size());
     painter.galley(rect.min, galley, color);
     rect
+}
+
+/// `paint_line` for a title: rather than losing its end it gets smaller, down to two thirds.
+pub fn paint_title(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, s: &str, size: f32, color: Color32, max_width: f32) -> egui::Rect {
+    let width = painter.layout_no_wrap(s.to_owned(), FontId::new(size, strong()), color).size().x;
+    let size = if width > max_width { (size * max_width / width).max(size * 0.66).floor() } else { size };
+    paint_line(painter, pos, align, s, FontId::new(size, strong()), color, max_width)
 }
 
 /// Soft, layered drop shadow for artwork: a tight contact shadow plus a wide ambient blur.
@@ -324,12 +332,22 @@ pub fn accent(ctx: &egui::Context) -> Color32 {
     ctx.data(|d| d.get_temp(egui::Id::new(ACCENT_ID))).unwrap_or(Color32::from_rgb(190, 160, 255))
 }
 
-/// Loads the UI fonts. Windows uses the installed Segoe UI (regular and Semibold); other
-/// development platforms use Inter where present so previews keep the same two-weight hierarchy.
-pub fn install_fonts(ctx: &egui::Context) {
+/// Dark ink in the cover's colour, for signs on white.
+pub fn ink(ctx: &egui::Context) -> Color32 { mix(Color32::from_rgb(16, 14, 16), accent(ctx), 0.24) }
+
+/// The type of lyrics set in the app's own font. It is the same in both designs.
+pub fn lyric() -> FontFamily { FontFamily::Name("clean".into()) }
+
+/// Loads the UI fonts: Figtree in Afterglow, and Gabarito in Mosaic. Windows' own Segoe UI
+/// stands behind them for what they don't have.
+pub fn install_fonts(ctx: &egui::Context, look: crate::ui::look::Look) {
+    let own: [&'static [u8]; 2] = match look {
+        crate::ui::look::Look::Afterglow => [include_bytes!("../assets/fonts/Figtree-Regular.ttf"), include_bytes!("../assets/fonts/Figtree-SemiBold.ttf")],
+        crate::ui::look::Look::Mosaic => [include_bytes!("../assets/fonts/Gabarito-Regular.ttf"), include_bytes!("../assets/fonts/Gabarito-SemiBold.ttf")],
+    };
     let mut fonts = egui::FontDefinitions::default();
     fonts.families.insert(strong(), fonts.families[&FontFamily::Proportional].clone());
-    for face in ["heavy", "poster", "serif", "slab", "bubble", "groovy", "brush", "future", "gothic"] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
+    for face in ["clean", "heavy", "poster", "serif", "slab", "bubble", "groovy", "brush", "future", "gothic"] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
     #[cfg(feature = "desktop")]
     {
         let first = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
@@ -364,6 +382,13 @@ pub fn install_fonts(ctx: &egui::Context) {
         }
         fonts.families.insert(strong(), fallback);
     }
+    let clean: &'static [u8] = include_bytes!("../assets/fonts/Figtree-Bold.ttf");
+    let behind = fonts.families[&strong()].clone();
+    for (name, bytes, family) in [("Look", own[0], FontFamily::Proportional), ("Look Semibold", own[1], strong()), ("Clean", clean, lyric())] {
+        fonts.font_data.insert(name.into(), egui::FontData::from_static(bytes).into());
+        if family == lyric() { fonts.families.insert(family.clone(), behind.clone()); }
+        fonts.families.entry(family).or_default().insert(0, name.into());
+    }
     ctx.set_fonts(fonts);
 }
 
@@ -381,6 +406,8 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     v.window_shadow = egui::Shadow { offset: [0, 12], blur: 32, spread: 0, color: Color32::from_black_alpha(110) };
     v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(100) };
     v.menu_corner_radius = egui::CornerRadius::same(radius::L as u8);
+    // The sign in place of a cover that cannot be loaded.
+    v.error_fg_color = Color32::from_rgb(96, 96, 104);
     v.extreme_bg_color = color::FIELD;
     v.text_edit_bg_color = Some(color::WELL);
     v.faint_bg_color = color::SURFACE;
@@ -500,7 +527,7 @@ mod tests {
     }
     #[test]
     fn surfaces_are_opaque() {
-        for c in [color::CANVAS, color::CHROME, color::RAISED, color::FIELD, color::SURFACE, color::SURFACE_STRONG, color::STROKE, color::STROKE_STRONG, color::CONTROL, color::SKELETON, color::FOCUS, state::HOVER, state::PRESSED, state::SELECTED, state::DISABLED] {
+        for c in [color::CANVAS, color::CHROME, color::RAISED, color::FIELD, color::SURFACE, color::SURFACE_STRONG, color::STROKE, color::STROKE_STRONG, color::CONTROL, color::SKELETON, color::FOCUS, state::HOVER, state::PRESSED, state::SELECTED] {
             assert_eq!(c.a(), 255, "{c:?} must be opaque");
         }
     }

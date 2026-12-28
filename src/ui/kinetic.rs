@@ -54,7 +54,7 @@ impl Face {
     pub fn key(self) -> &'static str { Self::LIST.iter().find(|l| l.0 == self).unwrap_or(&Self::LIST[0]).1 }
     pub fn name(self) -> &'static str { Self::LIST.iter().find(|l| l.0 == self).unwrap_or(&Self::LIST[0]).2 }
     pub fn from_key(key: &str) -> Option<Self> { Self::all().find(|f| f.key() == key) }
-    fn family(self) -> egui::FontFamily { if self == Self::Clean { theme::strong() } else { egui::FontFamily::Name(self.key().into()) } }
+    fn family(self) -> egui::FontFamily { if self == Self::Clean { theme::lyric() } else { egui::FontFamily::Name(self.key().into()) } }
     /// The line as it is set. Latin letters lock together best as capitals in a poster face.
     fn set(self, line: &str) -> String { if self == Self::Poster { line.to_uppercase() } else { line.to_owned() } }
     /// Room between rows, as a share of the height of a capital.

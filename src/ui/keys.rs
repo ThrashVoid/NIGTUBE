@@ -18,7 +18,7 @@ pub const SHORTCUTS: [(&str, &str); 16] = [
     ("Full screen", "F11"),
     ("Search", "Ctrl K"),
     ("Settings", "Ctrl ,"),
-    ("Fold the sidebar", "Ctrl B"),
+    ("Afterglow or Mosaic", "Ctrl B"),
     ("Back or forward a page", "Alt ← →"),
 ];
 
@@ -37,6 +37,7 @@ impl SkewPlay {
             if key(Modifiers::ALT, Key::ArrowLeft) { if self.full_player { self.close_full_player(ctx); } else { self.go_back(); } }
             if key(Modifiers::ALT, Key::ArrowRight) && !self.full_player { self.go_forward(); }
             if key(Modifiers::COMMAND, Key::Comma) { self.go_to(ctx, "settings"); }
+            if key(Modifiers::COMMAND, Key::B) { self.set_look(ctx, self.look.other()); }
             if key(Modifiers::COMMAND, Key::Q) { self.queue_open = !self.queue_open; }
             if key(Modifiers::COMMAND, Key::L) { if self.full_player { self.close_full_player(ctx); } else { self.open_lyrics(ctx); } }
         }

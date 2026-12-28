@@ -72,7 +72,7 @@ impl SkewPlay {
             let back = transport(&mut at(Pos2::new(middle - 48., y - 4.), size::HIT_L, "mini-back"), -1, loaded, self.snapshot.playing).clicked();
             let play = transport(&mut at(Pos2::new(middle, y - 4.), size::PLAY, "mini-play"), 0, loaded || self.featured().is_some(), self.snapshot.playing).clicked();
             let next = transport(&mut at(Pos2::new(middle + 48., y - 4.), size::HIT_L, "mini-next"), 1, loaded, self.snapshot.playing).clicked();
-            if self.loading() { loading_ring(ui, Pos2::new(middle, y - 4.)); }
+            if self.loading() { loading_ring(ui, Pos2::new(middle, y - 4.), size::PLAY * 0.5); }
             let times = font(Type::Caption);
             if loaded {
                 ui.painter().text(Pos2::new(left, y - 4.), egui::Align2::LEFT_CENTER, crate::fmt(self.seeking.unwrap_or(self.position())), times.clone(), color::TEXT_3);

@@ -1,7 +1,8 @@
-//! App chrome: window layout, the floating sidebar (navigation with the player at its foot), toolbar and now-playing rail.
+//! What floats over the page: Afterglow's top row and dock, Mosaic's pill and player, and the rail of the online player.
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
+use super::look::Look;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::{Sleep, lyrics, presentation, queue, SkewPlay};
 #[cfg(all(windows, feature = "desktop"))]
@@ -10,88 +11,103 @@ use crate::embedded;
 use crate::native;
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};
 
-/// Window regions for the library layout.
+/// Where things are in the window. The page fills it; everything else floats over it.
 #[derive(Clone, Copy, Debug)]
 pub struct Shell {
-    pub sidebar: Rect,
-    /// The content pane (pages scroll inside it).
-    pub main: Rect,
+    /// The page: the window without the rail.
+    pub page: Rect,
+    /// Afterglow's row along the top (greeting, search, account), or Mosaic's pill.
+    pub head: Rect,
+    /// The dock at the foot: menu and player in Afterglow, the player alone in Mosaic.
+    pub dock: Rect,
+    /// Holds the online player's video while that plays, and is empty otherwise.
     pub rail: Rect,
-    /// The toolbar's controls, inside `top`.
-    pub toolbar: Rect,
-    /// The toolbar's glass pane.
-    pub top: Rect,
+    /// Space between the window's edge and what is on the page.
+    pub side: f32,
 }
 
-/// Space between the window edge and the floating sidebar, toolbar and rail.
+/// Space between the window edge and what floats in it.
 pub const FLOAT_GAP: f32 = 12.;
 
-/// Space kept clear at the bottom of the window by toasts and the queue. The player lives in the
-/// sidebar everywhere, full screen included, so this is just the window margin.
-pub fn bottom_zone() -> f32 { FLOAT_GAP }
+/// What of the player fits in the dock, and how large it all is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Dock { pub width: f32, pub cell: f32, pub title: f32, pub extras: bool }
 
-/// Sidebar width folded to its icon strip, and open with labels.
-pub const SIDEBAR_FOLDED: f32 = 72.;
-pub const SIDEBAR_OPEN: f32 = 264.;
+/// Both ends of the dock, inside its round corners.
+const DOCK_PAD: f32 = 13.;
+/// The line between menu and player, with the space around it.
+const DOCK_LINE: f32 = 25.;
+const DOCK_COVER: f32 = 52.;
 
-/// The library layout: a floating sidebar down the left (navigation, then the player at its
-/// foot), the toolbar along the top of the content column, and the now-playing rail floating
-/// on the right. `open` runs from 0 (folded) to 1 (open) while the sidebar eases between them.
-pub fn shell_layout(screen: Rect, rail: bool, open: f32) -> Shell {
-    let w = screen.width();
-    let side_w = SIDEBAR_FOLDED + (SIDEBAR_OPEN - SIDEBAR_FOLDED) * open.clamp(0., 1.);
-    let sidebar = Rect::from_min_max(screen.min + Vec2::splat(FLOAT_GAP), Pos2::new(screen.left() + FLOAT_GAP + side_w, screen.bottom() - FLOAT_GAP));
-    let rail_w = if rail { (w * 0.22).clamp(288., 340.) } else { 0. };
-    let rail = if rail_w > 0. {
-        Rect::from_min_max(Pos2::new(screen.right() - rail_w, screen.top() + FLOAT_GAP), Pos2::new(screen.right() - FLOAT_GAP, screen.bottom() - FLOAT_GAP))
-    } else {
-        Rect::from_min_max(Pos2::new(screen.right(), screen.top()), Pos2::new(screen.right(), screen.bottom()))
+/// The dock's plan for `room` points: the most generous one that fits. `nav` is how many places
+/// the menu has, and `player` whether there is a song to show beside it.
+pub fn dock_plan(room: f32, nav: usize, player: bool) -> Dock {
+    let whole = |cell: f32, title: f32, extras: bool| {
+        let menu = nav as f32 * cell;
+        let buttons = 2. * size::HIT_L + 56. + 3. * size::HIT_L + if extras { 2. * size::HIT_L } else { 0. };
+        2. * DOCK_PAD + menu + if player { DOCK_COVER + (if nav > 0 { DOCK_LINE } else { 0. }) + space::M + title + space::S + buttons } else { 0. }
     };
-    // Toolbar and content float as two panes between the sidebar and the rail, the same gap
-    // from every neighbour.
-    let left = sidebar.right() + FLOAT_GAP;
-    let right = if rail_w > 0. { rail.left() - FLOAT_GAP } else { screen.right() - FLOAT_GAP };
-    let top = Rect::from_min_max(Pos2::new(left, screen.top() + FLOAT_GAP), Pos2::new(right, screen.top() + FLOAT_GAP + size::TOOLBAR));
-    let toolbar = top.shrink2(Vec2::new(8., 0.));
-    let main = Rect::from_min_max(Pos2::new(left, top.bottom() + FLOAT_GAP), Pos2::new(right, screen.bottom() - FLOAT_GAP));
-    Shell { sidebar, main, rail, toolbar, top }
+    let wide = if nav > 0 { 210. } else { 300. };
+    for (cell, title, extras) in [(54., wide, true), (54., 170., true), (54., 170., false), (50., 150., false), (46., 130., false), (42., 110., false)] {
+        let width = whole(cell, title, extras);
+        if width <= room { return Dock { width, cell, title, extras }; }
+    }
+    // The smallest window: the title takes what is left.
+    let title = (110. - (whole(40., 110., false) - room)).max(40.);
+    Dock { width: whole(40., title, false).min(room), cell: 40., title, extras: false }
 }
 
-/// Sidebar destinations, in order: id, label.
-pub const SIDEBAR_ITEMS: [(&str, &str); 8] = [("home", "Home"), ("search", "Search"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
+/// Afterglow's destinations, in order: id, name.
+pub const PLACES: [(&str, &str); 8] = [("home", "Home"), ("search", "Search"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
+/// Those in Mosaic's pill; its search field stands for the search page.
+pub const PILL_PLACES: [(&str, &str); 7] = [("home", "Home"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
 
-/// Height of one sidebar row, and of the player block at its foot (open and folded).
-const SIDE_ROW: f32 = 40.;
-const SIDE_PLAYER_OPEN: f32 = 200.;
-const SIDE_PLAYER_FOLDED: f32 = 108.;
-/// The song row (with its gap) of the open and the folded player, left out where the song is
-/// already on show in the rail or in Now Playing.
-const SONG_OPEN: f32 = 52. + space::XS + 2.;
-const SONG_FOLDED: f32 = 48. + space::S + 2.;
-
-/// The gap above the destinations and the height of each, for `room` below the brand row with
-/// a player `player` tall at the foot: full size when they fit, closer together on a short
-/// window (a small laptop, or Windows scaling at 125–150%).
-fn side_rows(room: f32, player: f32) -> (f32, f32) {
-    let rows = SIDEBAR_ITEMS.len() as f32;
-    let spare = room - player - space::M;
-    if spare >= space::XL + rows * (SIDE_ROW + 2.) { return (space::XL, SIDE_ROW); }
-    (space::S, ((spare - space::S) / rows - 2.).clamp(24., SIDE_ROW))
+/// The layout. `player` runs from 0 (nothing to play) to 1 as the player joins the dock.
+pub fn shell_layout(screen: Rect, look: Look, rail: bool, player: f32) -> Shell {
+    let rail_w = if rail { (screen.width() * 0.22).clamp(288., 340.) } else { 0. };
+    let page = Rect::from_min_max(screen.min, Pos2::new(screen.right() - rail_w, screen.bottom()));
+    let rail = if rail { Rect::from_min_max(Pos2::new(page.right(), screen.top() + FLOAT_GAP), screen.max - Vec2::splat(FLOAT_GAP)) } else { Rect::from_min_max(screen.right_top(), screen.right_bottom()) };
+    let side = if page.width() >= 1200. { 56. } else if page.width() >= 1000. { 36. } else { 24. };
+    let short = screen.height() < 640.;
+    let room = page.width() - 2. * 16.;
+    let (head, dock_w, dock_h) = match look {
+        Look::Afterglow => {
+            let head = Rect::from_min_size(page.min + Vec2::new(side, if short { 14. } else { 26. }), Vec2::new(page.width() - 2. * side, 44.));
+            let (alone, whole) = (dock_plan(room, PLACES.len(), false).width, dock_plan(room, PLACES.len(), true));
+            // Alone, the menu keeps the size it has beside the player.
+            let alone = alone.min(2. * DOCK_PAD + PLACES.len() as f32 * whole.cell);
+            (head, alone + (whole.width - alone) * player, if short { 68. } else { 76. })
+        }
+        Look::Mosaic => {
+            let head = Rect::from_center_size(Pos2::new(page.center().x, page.top() + if short { 14. } else { 22. } + 29.), Vec2::new(pill_plan(page.width()).0, 58.));
+            (head, dock_plan(room.min(820.), 0, true).width, 72.)
+        }
+    };
+    let foot = if short { 12. } else { 24. };
+    let dock = Rect::from_min_size(Pos2::new(page.center().x - dock_w * 0.5, screen.bottom() - foot - dock_h), Vec2::new(dock_w, dock_h));
+    Shell { page, head, dock, rail, side }
 }
 
-/// The open player is laid out on a grid of five equal columns, so its controls line up and
-/// mirror each other: the cover and the expand button take the outer columns of the song row,
-/// shuffle and repeat (and lyrics and queue below them) the outer columns of the controls.
-pub const SIDE_COLUMNS: usize = 5;
+/// The width of Mosaic's pill, how many of its places show their name, and its search field's width.
+pub fn pill_plan(room: f32) -> (f32, usize, f32) {
+    if room >= 1240. { (1010., 5, 230.) } else if room >= 1060. { (900., 3, 220.) } else { ((room - 48.).min(760.), 0, 250.) }
+}
 
-/// `row` split into the player's five equal columns, left to right.
-pub fn side_columns(row: Rect) -> [Rect; SIDE_COLUMNS] {
-    let w = row.width() / SIDE_COLUMNS as f32;
-    std::array::from_fn(|i| Rect::from_min_size(Pos2::new(row.left() + w * i as f32, row.top()), Vec2::new(w, row.height())))
+/// What the hour calls for.
+fn greeting(hour: u32) -> &'static str { match hour { 5..=11 => "Good morning", 12..=16 => "Good afternoon", _ => "Good evening" } }
+fn hour() -> u32 {
+    #[cfg(all(windows, feature = "desktop"))]
+    { unsafe { windows::Win32::System::SystemInformation::GetLocalTime() }.wHour as u32 }
+    #[cfg(not(all(windows, feature = "desktop")))]
+    { 20 }
+}
+
+fn place_icon(id: &str) -> Icon {
+    match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "spotify" => Icon::Spotify, "downloads" => Icon::Download, "audio" => Icon::Audio, "settings" => Icon::Gear, _ => Icon::Lyrics }
 }
 
 /// A child Ui of `side` × `side` centred on `centre`, for placing one control on the grid.
-fn centred(ui: &mut egui::Ui, salt: impl std::hash::Hash, centre: Pos2, side: f32) -> egui::Ui {
+pub(crate) fn centred(ui: &mut egui::Ui, salt: impl std::hash::Hash, centre: Pos2, side: f32) -> egui::Ui {
     ui.new_child(egui::UiBuilder::new().id_salt(salt).max_rect(Rect::from_center_size(centre, Vec2::splat(side))).layout(Layout::left_to_right(Align::Center)))
 }
 
@@ -108,10 +124,24 @@ impl SkewPlay {
         if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
     }
 
-    pub(crate) fn toolbar(&mut self, ctx: &egui::Context, rect: Rect) {
+    /// Whether the place `id` is the one that is open.
+    fn at_place(&self, id: &str) -> bool {
+        if self.audio_settings { return id == "audio"; }
+        if self.full_player { return id == "lyrics"; }
+        let page = self.nav.view.page.as_str();
+        let spotify = self.beside_spotify() && page != "search";
+        match id {
+            "spotify" => spotify,
+            "library" => !spotify && ["library", "files", "history", "collection"].contains(&page),
+            _ => page == id,
+        }
+    }
+
+    /// The search field, with its suggestions under it.
+    fn search_field(&mut self, ui: &mut egui::Ui, field: Rect) {
+        let ctx = ui.ctx().clone();
         let search_id = egui::Id::new("music-search");
         let mut submit = false;
-        let mut search_bounds = None;
         let beside_spotify = self.beside_spotify();
         if ctx.memory(|m| m.has_focus(search_id)) {
             if self.suggestions.open {
@@ -124,60 +154,36 @@ impl SkewPlay {
                 submit = true;
             }
         }
-        Self::region(ctx, "toolbar", rect, super::margins::TOOLBAR, |ui| {
-            ui.spacing_mut().item_spacing.x = space::XS;
-            ui.horizontal_centered(|ui| {
-                if ui.add_enabled_ui(self.nav.can_back(), |ui| icons::button(ui, Icon::Back, "Back")).inner.clicked() { self.go_back(); }
-                if ui.add_enabled_ui(self.nav.can_forward(), |ui| icons::button(ui, Icon::Forward, "Forward")).inner.clicked() { self.go_forward(); }
-                ui.add_space(space::M);
-                // The right cluster is an icon button and the account button; search takes the remaining width up to a comfortable measure.
-                let right_cluster = 2. * size::HIT + space::XS + space::L + 2. * theme::FOCUS_GAP;
-                let search_width = (ui.available_width() - right_cluster).clamp(160., 560.);
-                let (field, field_response) = ui.allocate_exact_size(Vec2::new(search_width, size::HIT_L), egui::Sense::click());
-                let focused = ctx.memory(|m| m.has_focus(search_id));
-                let hover = ui.ctx().animate_bool_with_time(field_response.id.with("hover"), field_response.hovered() || focused, ui.style().animation_time);
-                let round = field.height() * 0.5;
-                // The same clear glass as the buttons, so the toolbar shows through it.
-                buttons::liquid(ui.painter(), field, round, &buttons::Liquid { tint: egui::Color32::WHITE, body: 0.07 + 0.04 * hover, hover: 0., down: 0., pointer: None });
-                if focused {
-                    ui.painter().rect_stroke(field.expand(theme::FOCUS_GAP), round + theme::FOCUS_GAP, egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS), egui::StrokeKind::Outside);
-                }
-                icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 22., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
-                let show_hint = !focused && self.query.is_empty();
-                let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
-                let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new(if beside_spotify { "Search Spotify" } else { "Search songs, artists, albums" }).color(color::TEXT_2)));
-                if show_hint {
-                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 64., field.top()), Pos2::new(field.right() - 12., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
-                    buttons::keycap(&mut child, "Ctrl K");
-                }
-                if field_response.clicked() { input.request_focus(); }
-                search_bounds = Some(field);
-                let focus_requested = self.search_focus;
-                if focus_requested { input.request_focus(); self.search_focus = false; }
-                if input.changed() || input.gained_focus() || focus_requested {
-                    let local = self.suggestion_terms();
-                    self.suggestions.edit(&self.query, local, std::time::Instant::now());
-                }
-                // A click on a suggestion takes the focus away before it is one: it still counts.
-                let on_list = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.id == egui::Id::new(super::overlays::SUGGESTIONS));
-                if input.lost_focus() && !on_list && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
-                if let Some(wait) = self.suggestions.due(std::time::Instant::now()) { ctx.request_repaint_after(wait); }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    self.account_button(ui);
-                    #[cfg(feature = "desktop")]
-                    if let crate::update::State::Available(release) = crate::update::state() {
-                        if buttons::pill(ui, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(0., size::HIT)).on_hover_text(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
-                    }
-                    if ui.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
-                });
-            });
-        });
+        let field_response = ui.interact(field, ui.id().with("search-field"), egui::Sense::click());
+        let focused = ctx.memory(|m| m.has_focus(search_id));
+        let hover = ctx.animate_bool_with_time(field_response.id.with("hover"), field_response.hovered() || focused, ui.style().animation_time);
+        let round = field.height() * 0.5;
+        ui.painter().rect_filled(field, round, egui::Color32::from_white_alpha((26. + 12. * hover) as u8));
+        if focused { ui.painter().rect_stroke(field, round, egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(150)), egui::StrokeKind::Inside); }
+        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 22., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
+        let show_hint = !focused && self.query.is_empty() && field.width() > 240.;
+        let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
+        let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new(if beside_spotify { "Search Spotify" } else if field.width() > 240. { "Songs, artists, albums" } else { "Search" }).color(color::TEXT_2)));
+        if show_hint {
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 64., field.top()), Pos2::new(field.right() - 12., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
+            buttons::keycap(&mut child, "Ctrl K");
+        }
+        if field_response.clicked() { input.request_focus(); }
+        let focus_requested = self.search_focus;
+        if focus_requested { input.request_focus(); self.search_focus = false; }
+        if input.changed() || input.gained_focus() || focus_requested {
+            let local = self.suggestion_terms();
+            self.suggestions.edit(&self.query, local, std::time::Instant::now());
+        }
+        // A click on a suggestion takes the focus away before it is one: it still counts.
+        let on_list = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.id == egui::Id::new(super::overlays::SUGGESTIONS));
+        if input.lost_focus() && !on_list && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
+        if let Some(wait) = self.suggestions.due(std::time::Instant::now()) { ctx.request_repaint_after(wait); }
         if submit { self.search(); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
-        if let Some(bounds) = search_bounds { self.suggestions_popup(ctx, bounds); }
+        self.suggestions_popup(&ctx, field);
         #[cfg(feature = "desktop")]
         if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.preview_path.is_none() && !self.beside_spotify()) {
             let tx = self.tx.clone();
-            let ctx = ctx.clone();
             std::thread::spawn(move || {
                 let result = crate::music::suggestions(&query);
                 let _ = tx.send(crate::Message::Suggestions(generation, result));
@@ -186,217 +192,269 @@ impl SkewPlay {
         }
     }
 
-    /// The floating sidebar: brand, destinations, the Glass switch, and the player at its foot.
-    /// Folded, it is an icon strip in the same order, each icon named in a tooltip and to
-    /// screen readers. `open` eases from 0 (folded) to 1 (open); labels appear past 0.6.
-    /// `song` is false while the rail or Now Playing already shows the song.
-    pub(crate) fn sidebar(&mut self, ctx: &egui::Context, rect: Rect, open: f32, song: bool) {
-        let song = song || self.player_idle();
-        let labels = open > 0.6;
-        let fade = ((open - 0.6) / 0.4).clamp(0., 1.);
-        Self::region(ctx, "sidebar", rect, egui::Margin::same(12), |ui| {
-            ui.spacing_mut().item_spacing = Vec2::new(0., 2.);
-            let width = ui.available_width();
-            // Brand row, level with the toolbar's centre line: the logo keeps its place as the
-            // sidebar folds, and the fold button sits at the row's end. Folded, the logo itself
-            // is the button and turns into the sidebar icon on hover or focus.
-            let (head, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
-            let logo = Rect::from_center_size(Pos2::new(head.left() + 24., head.center().y), Vec2::splat(28.));
-            let fold_label = if self.sidebar_open { "Fold sidebar (Ctrl+B)" } else { "Open sidebar (Ctrl+B)" };
-            if labels {
-                egui::Image::new(&self.logo).paint_at(ui, logo);
-                let mut job = egui::text::LayoutJob::default();
-                job.append("SkewPlay", 0., egui::TextFormat { font_id: egui::FontId::new(15., theme::strong()), color: color::TEXT.gamma_multiply(fade), extra_letter_spacing: 2.4, ..Default::default() });
-                let galley = ui.painter().layout_job(job);
-                ui.painter().galley(Pos2::new(logo.right() + space::M, head.center().y - galley.size().y * 0.5), galley, color::TEXT);
-                let mut end = centred(ui, "sidebar-fold", Pos2::new(head.right() - size::HIT * 0.5, head.center().y), size::HIT);
-                if icons::button(&mut end, Icon::Sidebar, fold_label).clicked() { self.sidebar_open = false; }
-            } else {
-                let cell = Rect::from_center_size(logo.center(), Vec2::splat(size::HIT));
-                let response = ui.interact(cell, egui::Id::new("sidebar-unfold"), egui::Sense::click());
-                let show = ui.ctx().animate_bool_with_time(response.id.with("hover"), response.hovered() || response.has_focus(), ui.style().animation_time);
-                buttons::glass_surface(ui, cell, &response, false, size::HIT * 0.5);
-                if show < 0.99 { egui::Image::new(&self.logo).tint(Color32::WHITE.gamma_multiply(1. - show)).paint_at(ui, logo); }
-                if show > 0.01 { icons::paint(ui.painter(), Rect::from_center_size(cell.center(), Vec2::splat(size::ICON)), Icon::Sidebar, color::TEXT.gamma_multiply(show)); }
-                response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, fold_label));
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(fold_label).clicked() { self.sidebar_open = true; }
+    /// Whether the player has a song to show.
+    pub(crate) fn has_player(&self) -> bool { !self.player_idle() }
+
+    /// Afterglow's top row: the logo and a greeting, the way back, search and the account.
+    pub(crate) fn afterglow_head(&mut self, ctx: &egui::Context, rect: Rect) {
+        Self::region(ctx, "head", rect.expand(4.), egui::Margin::same(4), |ui| {
+            let middle = rect.center().y;
+            let logo = Rect::from_center_size(Pos2::new(rect.left() + 15., middle), Vec2::splat(30.));
+            egui::Image::new(&self.logo).paint_at(ui, logo);
+            let home = self.nav.view.page == "home";
+            let mut x = logo.right() + space::L;
+            // Pages opened from another one have a way back, which grows in beside the logo.
+            let back = ctx.animate_bool_with_time(egui::Id::new("head-back"), self.nav.can_back() && !home, ui.style().animation_time * 2.5);
+            if back > 0.01 {
+                let mut at = centred(ui, "head-back", Pos2::new(x + 18., middle), size::HIT);
+                at.set_opacity(back);
+                if icons::button(&mut at, Icon::Back, "Back (Alt ←)").clicked() { self.go_back(); }
+                x += (size::HIT + space::XS) * back;
+                let mut at = centred(ui, "head-forward", Pos2::new(x + 18., middle), size::HIT);
+                at.set_opacity(back);
+                if self.nav.can_forward() && icons::button(&mut at, Icon::Forward, "Forward (Alt →)").clicked() { self.go_forward(); }
             }
-            let player_h = if !labels { SIDE_PLAYER_FOLDED - if song { 0. } else { SONG_FOLDED } } else if self.player_idle() { 52. } else { SIDE_PLAYER_OPEN - if song { 0. } else { SONG_OPEN } };
-            let (gap, row) = side_rows(ui.available_height(), player_h);
-            ui.add_space(gap);
-            for (id, label) in SIDEBAR_ITEMS {
-                self.side_item(ui, id, label, Vec2::new(width, row), labels, fade);
+            let hello = ctx.animate_bool_with_time(egui::Id::new("head-hello"), home, ui.style().animation_time * 2.5);
+            if hello > 0.01 {
+                let font = egui::FontId::new(if rect.width() > 1000. { 34. } else { 28. }, theme::strong());
+                theme::paint_line(ui.painter(), Pos2::new(logo.right() + space::L + 8. * (1. - hello), middle), egui::Align2::LEFT_CENTER, greeting(hour()), font, color::TEXT.gamma_multiply(hello), rect.width() * 0.4);
             }
-            ui.add_space((ui.available_height() - player_h).max(space::M));
-            if song { self.side_song(ctx, ui, width, labels); }
-            self.side_player(ctx, ui, width, labels);
+            // From the right: account, refresh, an update if there is one, then search.
+            let mut end = rect.right() - size::HIT * 0.5;
+            self.account_button(&mut centred(ui, "head-account", Pos2::new(end, middle), size::HIT));
+            end -= size::HIT + space::S;
+            if home {
+                let mut at = centred(ui, "head-refresh", Pos2::new(end, middle), size::HIT);
+                if self.home_refreshing() { at.put(Rect::from_center_size(Pos2::new(end, middle), Vec2::splat(18.)), egui::Spinner::new().size(18.).color(color::TEXT_2)); }
+                else if at.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
+            }
+            end -= size::HIT * 0.5 + space::M;
+            #[cfg(feature = "desktop")]
+            if let crate::update::State::Available(release) = crate::update::state() {
+                let w = buttons::pill_width(ui, true, "Update", size::HIT);
+                let mut at = ui.new_child(egui::UiBuilder::new().id_salt("head-update").max_rect(Rect::from_min_max(Pos2::new(end - w, middle - size::HIT * 0.5), Pos2::new(end, middle + size::HIT * 0.5))));
+                if buttons::pill(&mut at, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(w, size::HIT)).on_hover_text(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
+                end -= w + space::M;
+            }
+            let width = (rect.width() * 0.3).clamp(220., 340.);
+            self.search_field(ui, Rect::from_min_max(Pos2::new(end - width, rect.top()), Pos2::new(end, rect.bottom())));
         });
     }
 
-    fn side_item(&mut self, ui: &mut egui::Ui, id: &str, label: &str, size: Vec2, labels: bool, fade: f32) {
-        let selected = match id { "audio" => self.audio_settings, "lyrics" => self.full_player, _ => !self.full_player && (self.nav.view.page == id || (id == "library" && self.nav.view.page == "files") || (id == "spotify" && self.beside_spotify() && self.nav.view.page != "search")) };
-        let (r, response) = ui.allocate_exact_size(size, egui::Sense::click());
-        // 16 = the pane's 28 px corner less its 12 px inset, so the rows nest in the pane.
-        buttons::glass_surface(ui, r, &response, selected, 16.);
-        response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, selected, label));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        let icon = match id { "home" => Icon::Home, "search" => Icon::Search, "library" => Icon::Library, "spotify" => Icon::Music, "downloads" => Icon::Download, "audio" => Icon::Audio, "settings" => Icon::Appearance, _ => Icon::Lyrics };
-        let hover = ui.ctx().animate_bool_with_time(response.id.with("side-hover"), response.hovered(), ui.style().animation_time);
-        let fg = if selected { color::TEXT } else { icons::lerp(color::TEXT_2, color::TEXT, hover) };
-        // The icon sits at the centre of the folded strip in both states.
-        let icon_at = Pos2::new(r.left() + 24., r.center().y);
-        icons::paint(ui.painter(), Rect::from_center_size(icon_at, Vec2::splat(size::ICON)), icon, if selected { theme::accent(ui.ctx()) } else { fg });
-        if labels {
-            theme::paint_line(ui.painter(), Pos2::new(r.left() + 48., r.center().y), egui::Align2::LEFT_CENTER, label, font(if selected { Type::BodyStrong } else { Type::Body }), fg.gamma_multiply(fade), r.right() - r.left() - 48. - 44.);
+    /// Mosaic's pill: every place with its name, the search field, settings and the account.
+    pub(crate) fn mosaic_head(&mut self, ctx: &egui::Context, rect: Rect, page: Rect) {
+        let (_, named, field) = pill_plan(page.width());
+        // The way back floats beside the pill.
+        let back = ctx.animate_bool_with_time(egui::Id::new("head-back"), self.nav.can_back() && self.nav.view.page != "home" && !self.full_player, ctx.style().animation_time * 2.5);
+        if back > 0.01 {
+            let circle = Rect::from_center_size(Pos2::new(rect.left() - 14. - 24. * back, rect.center().y), Vec2::splat(48.));
+            Self::region(ctx, "pill-back", circle, egui::Margin::ZERO, |ui| {
+                ui.set_opacity(back);
+                self.pane(ui, circle, 24.);
+                if icons::sized(ui, Icon::Back, "Back (Alt ←)", false, 48., size::ICON).clicked() { self.go_back(); }
+            });
         }
-        if id == "downloads" {
-            let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
-            if active > 0 {
-                let badge = if labels { Rect::from_center_size(Pos2::new(r.right() - 22., r.center().y), Vec2::new(24., 18.)) } else { Rect::from_center_size(Pos2::new(icon_at.x + 12., icon_at.y - 9.), Vec2::new(18., 15.)) };
-                ui.painter().rect_filled(badge, badge.height() * 0.5, theme::accent(ui.ctx()));
-                ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
+        Self::region(ctx, "head", rect, egui::Margin::ZERO, |ui| {
+            self.pane(ui, rect, rect.height() * 0.5);
+            let middle = rect.center().y;
+            let logo = Rect::from_center_size(Pos2::new(rect.left() + 31., middle), Vec2::splat(26.));
+            egui::Image::new(&self.logo).paint_at(ui, logo);
+            let tall = 42.;
+            let mut end = rect.right() - 11. - size::HIT * 0.5;
+            self.account_button(&mut centred(ui, "head-account", Pos2::new(end, middle), size::HIT));
+            end -= size::HIT * 0.5 + space::XS;
+            // Names and icons are laid out first, so that the mark can go under all of them.
+            let mut spots = Vec::new();
+            let mut x = logo.right() + space::M;
+            for (i, (id, label)) in PILL_PLACES.into_iter().enumerate() {
+                let words = (i < named).then(|| ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::PLACEHOLDER));
+                let w = words.as_ref().map_or(tall, |g| g.size().x + 54.);
+                // Effects and settings sit at the other end, after the search field.
+                let r = if i < 5 { let r = Rect::from_min_size(Pos2::new(x, middle - tall * 0.5), Vec2::new(w, tall)); x += w + 2.; r }
+                    else { Rect::from_min_size(Pos2::new(end - (PILL_PLACES.len() - i) as f32 * tall, middle - tall * 0.5), Vec2::splat(tall)) };
+                spots.push((id, label, words, r));
             }
-        }
-        let response = if labels { response } else { response.on_hover_text(label) };
-        if response.clicked() { self.go_to(ui.ctx(), id); }
+            let left = x + space::S;
+            let right = end - 2. * tall - space::S;
+            self.place_buttons(ctx, ui, rect.min, &spots, tall * 0.5);
+            let w = (right - left).min(field.max(120.) * 1.4);
+            self.search_field(ui, Rect::from_min_max(Pos2::new(right - w, middle - tall * 0.5), Pos2::new(right, middle + tall * 0.5)));
+        });
     }
 
-    /// The song above the sidebar's player: its cover and title, which open Now Playing. Folded,
-    /// only the cover.
-    fn side_song(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
-        let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone());
-        let has_track = self.snapshot.current.is_some();
-        let (expand_icon, expand_label) = (Icon::Expand, "Open Now Playing (Ctrl+L)");
-        let cover_side = 48.;
-        let (row, _) = ui.allocate_exact_size(Vec2::new(width, if labels { 52. } else { cover_side }), egui::Sense::hover());
-        let cols = side_columns(row);
-        let cover = Rect::from_center_size(if labels { cols[0].center() } else { row.center() }, Vec2::splat(cover_side));
-        if let Some(track) = &track {
-            ui.painter().rect_filled(cover, radius::M, color::SKELETON);
-            Self::cover(track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
-            ui.painter().rect_stroke(cover, radius::M, egui::Stroke::new(1_f32, color::STROKE), egui::StrokeKind::Inside);
-            let response = ui.interact(cover, egui::Id::new("side-cover"), egui::Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, expand_label));
-            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(expand_label);
-            let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
-            if hover > 0.01 {
-                ui.painter().rect_filled(cover, radius::M, Color32::from_black_alpha((120. * hover) as u8));
-                icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), expand_icon, Color32::WHITE.gamma_multiply(hover));
+    /// The buttons that lead to the app's places, and the light mark that flows to the open one.
+    fn place_buttons(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, origin: Pos2, spots: &[(&str, &str, Option<std::sync::Arc<egui::Galley>>, Rect)], round: f32) {
+        let id = egui::Id::new("place-mark");
+        let back = -origin.to_vec2();
+        let mark = match spots.iter().position(|(id, ..)| self.at_place(id)) {
+            Some(i) => { let r = spots[i].3; Some(buttons::Glide::to(ctx, id, PLACES.iter().position(|p| p.0 == spots[i].0).unwrap_or(0) as u64, r.translate(back))) }
+            None => buttons::Glide::off(ctx, id),
+        };
+        if let Some(m) = mark.filter(|m| m.shown > 0.01) {
+            let r = m.rect.translate(origin.to_vec2());
+            ui.painter().rect_filled(r, round.min(r.height() * 0.5), color::PRIMARY.gamma_multiply(m.shown));
+        }
+        let ink = theme::ink(ctx);
+        let mut go = None;
+        for (id, label, words, r) in spots {
+            let response = ui.interact(*r, egui::Id::new(("place", *id)), egui::Sense::click());
+            response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, self.at_place(id), *label));
+            let hover = ctx.animate_bool_with_time(response.id.with("hover"), response.hovered(), ui.style().animation_time * 1.5);
+            let down = ctx.animate_bool_with_time(response.id.with("press"), response.is_pointer_button_down_on(), ui.style().animation_time);
+            let at = Pos2::new(if words.is_some() { r.left() + 25. } else { r.center().x }, r.center().y);
+            let over = mark.map_or(0., |m| m.over(Rect::from_center_size(at, Vec2::splat(18.)).translate(back)));
+            ui.painter().rect_filled(*r, round, Color32::from_white_alpha((26. * hover * (1. - over)) as u8));
+            let tone = icons::lerp(icons::lerp(color::TEXT_2, color::TEXT, hover), ink, over);
+            let side = 20. * (1. + 0.1 * hover - 0.14 * down);
+            icons::paint(ui.painter(), Rect::from_center_size(at, Vec2::splat(side)), place_icon(id), tone);
+            if let Some(words) = words {
+                let at = Pos2::new(r.left() + 41., r.center().y - words.size().y * 0.5);
+                let over = mark.map_or(0., |m| m.over(Rect::from_min_size(at, words.size()).translate(back)));
+                ui.painter().galley_with_override_text_color(at, words.clone(), icons::lerp(icons::lerp(color::TEXT_2, color::TEXT, hover), color::ON_PRIMARY, over));
             }
-            buttons::focus_ring(ui, &response, cover, radius::M);
-            if response.clicked() { self.open_full_player(ctx); }
-        } else {
-            ui.painter().rect_filled(cover, radius::M, color::SURFACE_STRONG);
-            icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(20.)), Icon::Music, color::TEXT_3);
+            if *id == "downloads" {
+                let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
+                if active > 0 {
+                    let badge = Rect::from_center_size(at + Vec2::new(12., -10.), Vec2::new(18., 15.));
+                    ui.painter().rect_filled(badge, badge.height() * 0.5, theme::accent(ctx));
+                    ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
+                }
+            }
+            buttons::focus_ring(ui, &response, *r, round);
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let response = if words.is_none() { response.on_hover_text(*label) } else { response };
+            if response.clicked() { go = Some(*id); }
         }
-        if !labels {
-            ui.add_space(space::S);
-            return;
+        if let Some(id) = go { self.go_to(ctx, id); }
+    }
+
+    /// Afterglow's dock: the menu, and the player beside it once there is something to play.
+    /// `player` runs from 0 to 1 as the player joins it.
+    pub(crate) fn afterglow_dock(&mut self, ctx: &egui::Context, rect: Rect, page: Rect, player: f32) {
+        let plan = dock_plan(page.width() - 32., PLACES.len(), true);
+        Self::region(ctx, "dock", rect, egui::Margin::ZERO, |ui| {
+            self.pane(ui, rect, rect.height() * 0.5);
+            let spots: Vec<_> = PLACES.into_iter().enumerate().map(|(i, (id, label))| {
+                (id, label, None, Rect::from_center_size(Pos2::new(rect.left() + DOCK_PAD + plan.cell * (i as f32 + 0.5), rect.center().y), Vec2::splat(plan.cell - 4.)))
+            }).collect();
+            self.place_buttons(ctx, ui, rect.min, &spots, plan.cell * 0.5);
+            if player > 0.6 && self.has_player() {
+                ui.set_opacity((player - 0.6) / 0.4);
+                let left = rect.left() + DOCK_PAD + PLACES.len() as f32 * plan.cell;
+                ui.painter().vline(left + DOCK_LINE * 0.5, egui::Rangef::new(rect.center().y - 17., rect.center().y + 17.), egui::Stroke::new(1_f32, Color32::from_white_alpha(46)));
+                self.player_row(ctx, ui, Rect::from_min_max(Pos2::new(left + DOCK_LINE, rect.top()), Pos2::new(rect.right() - DOCK_PAD, rect.bottom())), plan);
+            }
+        });
+    }
+
+    /// Mosaic's player at the foot, where the playing song's large tile isn't in sight.
+    pub(crate) fn mosaic_dock(&mut self, ctx: &egui::Context, rect: Rect, page: Rect, shown: f32) {
+        if shown < 0.01 { return; }
+        let rect = rect.translate(Vec2::new(0., (1. - shown) * 60.));
+        let plan = dock_plan((page.width() - 32.).min(820.), 0, true);
+        Self::region(ctx, "dock", rect, egui::Margin::ZERO, |ui| {
+            ui.set_opacity(shown);
+            self.pane(ui, rect, 26.);
+            self.player_row(ctx, ui, rect.shrink2(Vec2::new(DOCK_PAD, 0.)), plan);
+        });
+    }
+
+    /// The song with its place, the transport, volume, queue and what else can be done, in a row.
+    fn player_row(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, row: Rect, plan: Dock) {
+        let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()).or_else(|| self.featured());
+        let has_track = self.snapshot.current.is_some();
+        let has_queue = has_track || !self.queue.tracks.is_empty();
+        let y = row.center().y;
+        let open_label = if self.full_player { "Back to the library (Ctrl+L)" } else { "Open Now Playing (Ctrl+L)" };
+        let cover = Rect::from_center_size(Pos2::new(row.left() + DOCK_COVER * 0.5, y), Vec2::splat(DOCK_COVER));
+        self.dock_cover = Some(cover);
+        ui.painter().rect_filled(cover, radius::L, color::SKELETON);
+        if let Some(track) = &track { Self::cover(track, cover.size()).corner_radius(radius::L).paint_at(ui, cover); }
+        let response = ui.interact(cover, egui::Id::new("dock-cover"), egui::Sense::click());
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, open_label));
+        let hover = ctx.animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
+        if hover > 0.01 {
+            ui.painter().rect_filled(cover, radius::L, Color32::from_black_alpha((120. * hover) as u8));
+            icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), if self.full_player { Icon::Collapse } else { Icon::Expand }, Color32::WHITE.gamma_multiply(hover));
         }
-        // Song: the cover in the first column, the expand (or back) button in the last, and the
-        // title between them. With nothing to play, that row is the whole player.
-        let text_x = cover.right() + space::M;
-        let max_w = cols[4].center().x - size::HIT * 0.5 - space::XS - text_x;
+        buttons::focus_ring(ui, &response, cover, radius::L);
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(open_label).clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
+        // Title and artist over the place in the song.
+        let left = cover.right() + space::M;
         let (title, sub) = match &track {
             Some(t) => (lyrics::clean(t).0, if self.snapshot.preparing { if has_track { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(t) }),
             None => ("Nothing playing".to_string(), "Pick a song to start".to_string()),
         };
-        theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::BodyStrong), color::TEXT, max_w);
-        theme::paint_line(ui.painter(), Pos2::new(text_x, row.center().y + 3.), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2, max_w);
-        if track.is_some() {
-            let mut end = centred(ui, "side-expand", cols[4].center(), size::HIT);
-            if icons::button(&mut end, expand_icon, expand_label).clicked() { self.open_full_player(ctx); }
+        // A new song's name comes in as the old one's goes.
+        let fresh = icons::fresh(ctx, egui::Id::new("dock-title"), &title);
+        let slide = 6. * (1. - fresh);
+        theme::paint_line(ui.painter(), Pos2::new(left, y - 24. + slide), egui::Align2::LEFT_TOP, &title, font(Type::BodyStrong), color::TEXT.gamma_multiply(fresh), plan.title);
+        theme::paint_line(ui.painter(), Pos2::new(left, y - 6. + slide), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2.gamma_multiply(fresh), plan.title);
+        let bar = Rect::from_center_size(Pos2::new(left + plan.title * 0.5, y + 20.), Vec2::new(plan.title + 8., 20.));
+        let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("dock-seek").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
+        seek.set_clip_rect(bar.expand2(Vec2::new(8., 0.)));
+        self.seek_bar(&mut seek, bar.width());
+        if seek.rect_contains_pointer(bar) && self.snapshot.duration > 0. && has_track {
+            let words = format!("{} / {}", crate::fmt(self.seeking.unwrap_or(self.position())), crate::fmt(self.snapshot.duration));
+            egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), egui::Id::new("dock-time"), bar.translate(Vec2::new(0., -44.))).show(|ui| { ui.label(text(words, Type::Label)); });
         }
-        ui.add_space(space::XS);
+        // The buttons, from the title on.
+        let mut x = left + plan.title + space::S;
+        let mut next = |w: f32| { let c = Pos2::new(x + w * 0.5, y); x += w; c };
+        if plan.extras {
+            let mut at = centred(ui, "dock-shuffle", next(size::HIT_L), size::HIT);
+            if at.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() { self.toggle_shuffle(); }
+        }
+        if transport(&mut centred(ui, "dock-previous", next(size::HIT_L), size::HIT_L), -1, has_track, self.snapshot.playing).clicked() { self.skip(-1); }
+        let c = next(56.);
+        if play_button(&mut centred(ui, "dock-play", c, 50.), 50., Color32::WHITE, theme::ink(ctx), self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        if self.loading() { loading_ring(ui, c, 25.); }
+        if transport(&mut centred(ui, "dock-next", next(size::HIT_L), size::HIT_L), 1, has_track, self.snapshot.playing).clicked() { self.skip(1); }
+        if plan.extras { self.repeat_button(&mut centred(ui, "dock-repeat", next(size::HIT_L), size::HIT), has_queue); }
+        self.volume_button(&mut centred(ui, "dock-volume", next(size::HIT_L), size::HIT));
+        self.queue_button(&mut centred(ui, "dock-queue", next(size::HIT_L), size::HIT), has_queue);
+        self.player_menu(ctx, &mut centred(ui, "dock-more", next(size::HIT_L), size::HIT));
     }
 
-    /// The player at the sidebar's foot, in full screen as well as in the library. Open: seek
-    /// bar, transport, then more, volume and queue, all on a grid of five equal columns (see
-    /// `side_columns`) so each row is centred and mirrors itself. Folded: play / pause.
-    fn side_player(&mut self, ctx: &egui::Context, ui: &mut egui::Ui, width: f32, labels: bool) {
-        if !labels {
-            let (p_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
-            let mut centre = centred(ui, "side-play", p_row.center(), size::PLAY + 4.);
-            if transport(&mut centre, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
-            if self.loading() { loading_ring(ui, p_row.center()); }
-            return;
+    pub(crate) fn repeat_button(&mut self, ui: &mut egui::Ui, on: bool) {
+        if ui.add_enabled_ui(on, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() { self.next_repeat(); }
+    }
+    pub(crate) fn queue_button(&mut self, ui: &mut egui::Ui, on: bool) {
+        if ui.add_enabled_ui(on || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
+    }
+
+    /// The volume: its button opens a slider, and the wheel over it turns it up or down.
+    pub(crate) fn volume_button(&mut self, ui: &mut egui::Ui) {
+        let percent = crate::audio::volume_percent(self.snapshot.volume) as f32;
+        let icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
+        let button = icons::button(ui, icon, &format!("Volume {percent:.0}%"));
+        if button.contains_pointer() {
+            let turned = ui.input(|i| i.raw_scroll_delta.y);
+            if turned != 0. { self.set_volume_percent((percent + turned.signum() * 4.).clamp(0., 100.)); }
         }
-        if self.player_idle() { return; }
-        let has_track = self.snapshot.current.is_some();
-        let has_queue = has_track || !self.queue.tracks.is_empty();
-        // Seek bar between the outer columns, with the times centred under shuffle and repeat.
-        let (seek_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
-        let seek_cols = side_columns(seek_row);
-        let time_c = if has_track { color::TEXT_3 } else { color::TEXT_DISABLED };
-        ui.painter().text(seek_cols[0].center(), egui::Align2::CENTER_CENTER, if has_track { crate::fmt(self.seeking.unwrap_or(self.position())) } else { "–:––".into() }, font(Type::Caption), time_c);
-        ui.painter().text(seek_cols[4].center(), egui::Align2::CENTER_CENTER, if self.snapshot.duration > 0. && has_track { crate::fmt(self.snapshot.duration) } else { "–:––".into() }, font(Type::Caption), time_c);
-        let speed = self.snapshot.speed();
-        if speed != 1. && has_track {
-            ui.painter().text(seek_cols[4].center() + Vec2::new(0., 13.), egui::Align2::CENTER_CENTER, crate::audio::Shape::speed_label(speed), font(Type::Caption), theme::accent(ui.ctx()));
-        }
-        let seek = Rect::from_min_max(Pos2::new(seek_cols[0].right() - space::XS, seek_row.top()), Pos2::new(seek_cols[4].left() + space::XS, seek_row.bottom()));
-        let mut seek_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-seek").max_rect(seek).layout(Layout::left_to_right(Align::Center)));
-        self.seek_bar(&mut seek_ui, seek.width());
-        // Transport: one control centred in each column.
-        let (t_row, _) = ui.allocate_exact_size(Vec2::new(width, size::PLAY + 4.), egui::Sense::hover());
-        self.transport_controls(ui, side_columns(t_row), has_queue);
-        // More and queue under shuffle and repeat, with the volume centred between them.
-        ui.add_space(space::XS);
-        let (v_row, _) = ui.allocate_exact_size(Vec2::new(width, size::HIT), egui::Sense::hover());
-        let cols = side_columns(v_row);
-        let mut more_ui = centred(ui, "side-more", cols[0].center(), size::HIT);
-        self.player_menu(ctx, &mut more_ui);
-        let mut queue_ui = centred(ui, "side-queue", cols[4].center(), size::HIT);
-        if queue_ui.add_enabled_ui(has_queue || self.queue_open, |ui| icons::toggle(ui, Icon::Queue, "Queue", self.queue_open)).inner.clicked() { self.queue_open = !self.queue_open; }
-        let middle = Rect::from_min_max(cols[1].left_top(), cols[3].right_bottom());
-        let mut volume_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-volume").max_rect(middle).layout(Layout::left_to_right(Align::Center)));
-        volume_ui.spacing_mut().item_spacing.x = space::XS;
-        let mut percent = crate::audio::volume_percent(self.snapshot.volume);
-        let vol_icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
-        let (vr, mute) = volume_ui.allocate_exact_size(Vec2::new(20., size::HIT), egui::Sense::click());
-        icons::paint(volume_ui.painter(), Rect::from_center_size(vr.center(), Vec2::splat(size::ICON)), vol_icon, if mute.hovered() { color::TEXT } else { color::TEXT_2 });
-        buttons::focus_ring(&volume_ui, &mute, vr, radius::S);
-        let mute_label = if percent < 0.5 { "Unmute (Ctrl+0)" } else { "Mute (Ctrl+0)" };
-        mute.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, mute_label));
-        if mute.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(mute_label).clicked() { self.toggle_mute(); }
-        let number_w = 34.;
-        let slider_w = (middle.width() - 20. - number_w - 2. * space::XS).max(40.);
-        let mut volume = percent as f32;
-        let slider_changed = buttons::bar_slider(&mut volume_ui, egui::Id::new("side-volume-bar"), &mut volume, 0.0..=100.0, slider_w, "Volume").on_hover_text(format!("Player volume: {:.0}%", volume)).changed();
-        if slider_changed { percent = volume.round() as _; }
-        // The number gets its own box on the row's centre line, so it sits level with the slider.
-        let number_box = Rect::from_center_size(Pos2::new(middle.right() - number_w * 0.5, middle.center().y), Vec2::new(number_w, size::HIT));
-        let mut number_ui = ui.new_child(egui::UiBuilder::new().id_salt("side-volume-number").max_rect(number_box).layout(Layout::centered_and_justified(egui::Direction::LeftToRight)));
-        let number = number_ui.scope(|ui| {
-            ui.visuals_mut().override_text_color = Some(color::TEXT_2);
-            let v = ui.visuals_mut();
-            // No egui boxes: the number reads as text, with a light wash on hover.
-            for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
-                w.weak_bg_fill = Color32::TRANSPARENT;
-                w.bg_fill = Color32::TRANSPARENT;
-                w.bg_stroke = egui::Stroke::NONE;
-            }
-            v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(10);
-            v.widgets.inactive.fg_stroke.color = color::TEXT_2;
-            ui.style_mut().override_font_id = Some(font(Type::Caption));
-            ui.add(egui::DragValue::new(&mut percent).range(0.0..=100.0).speed(1.).fixed_decimals(0).suffix("%"))
-        }).inner;
-        let number_changed = number.on_hover_text("Player volume · drag or click to enter 0–100%").changed();
-        if number_changed || slider_changed {
-            self.set_volume_percent(percent as f32);
-        }
+        egui::Popup::menu(&button).align(egui::RectAlign::TOP).gap(space::XL).width(280.).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+            ui.set_width(280.);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::XS;
+                if icons::button(ui, icon, if percent < 0.5 { "Unmute (Ctrl+0)" } else { "Mute (Ctrl+0)" }).clicked() { self.toggle_mute(); }
+                let mut volume = percent;
+                if buttons::bar_slider(ui, egui::Id::new("dock-volume-bar"), &mut volume, 0.0..=100.0, 184., "Volume").changed() { self.set_volume_percent(volume.round()); }
+                let (r, _) = ui.allocate_exact_size(Vec2::new(44., size::HIT), egui::Sense::hover());
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, format!("{percent:.0}%"), font(Type::Label), color::TEXT_2);
+            });
+        });
     }
 
     /// What can be done with the song that is playing, the sleep timer and the mini player.
     /// While the timer runs, the button is a moon.
-    fn player_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+    pub(crate) fn player_menu(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
         let track = self.snapshot.current.clone();
         let left = self.sleep.map(|s| match s {
             Sleep::At(at) => { let m = at.saturating_duration_since(std::time::Instant::now()).as_secs().div_ceil(60).max(1); format!("Pausing in {m} min") }
             Sleep::EndOfSong => "Pausing after this song".into(),
         });
         let button = if let Some(left) = &left { icons::toggle(ui, Icon::Timer, &format!("{left} · more actions"), true) } else { icons::button(ui, Icon::More, "More actions") };
-        egui::Popup::menu(&button).align(egui::RectAlign::TOP_START).show(|ui| {
+        egui::Popup::menu(&button).align(egui::RectAlign::TOP_END).gap(space::XL).show(|ui| {
             let mut chosen = None;
             if let Some(track) = &track {
                 let menu = self.menu_for(track);
@@ -450,26 +508,6 @@ impl SkewPlay {
         } else if let Some(t) = self.featured() { self.play_selection(t); }
     }
 
-    /// Shuffle, previous, play / pause, next and repeat, each centred in its own column, so the
-    /// gaps between their centres are equal and the row mirrors around play.
-    fn transport_controls(&mut self, ui: &mut egui::Ui, cols: [Rect; SIDE_COLUMNS], has_queue: bool) {
-        let mut shuffle = centred(ui, "side-shuffle", cols[0].center(), size::HIT);
-        if shuffle.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() {
-            self.toggle_shuffle();
-        }
-        let mut previous = centred(ui, "side-previous", cols[1].center(), size::HIT_L);
-        if transport(&mut previous, -1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(-1); }
-        let mut play = centred(ui, "side-play-pause", cols[2].center(), size::PLAY);
-        if transport(&mut play, 0, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
-        if self.loading() { loading_ring(ui, cols[2].center()); }
-        let mut next = centred(ui, "side-next", cols[3].center(), size::HIT_L);
-        if transport(&mut next, 1, self.snapshot.current.is_some(), self.snapshot.playing).clicked() { self.skip(1); }
-        let mut repeat = centred(ui, "side-repeat", cols[4].center(), size::HIT);
-        if repeat.add_enabled_ui(has_queue, |ui| icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off)).inner.clicked() {
-            self.next_repeat();
-        }
-    }
-
     /// The bar that shows the place in the song, and moves it. While its handle is dragged only
     /// that and the time follow; the song goes there when it is let go.
     pub(crate) fn seek_bar(&mut self, ui: &mut egui::Ui, width: f32) {
@@ -481,7 +519,7 @@ impl SkewPlay {
     }
 
     /// Account avatar at the end of the toolbar; opens the account menu.
-    fn account_button(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn account_button(&mut self, ui: &mut egui::Ui) {
         let (r, response) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::click());
         let connected = self.snapshot.connected;
         let name = if connected && !self.home_profile.is_empty() { self.home_profile.clone() } else if connected { "Your account".into() } else { "Sign in".into() };
@@ -533,7 +571,7 @@ impl SkewPlay {
         }
     }
 
-    /// Opens a destination from the sidebar.
+    /// Opens one of the app's places.
     pub(crate) fn go_to(&mut self, ctx: &egui::Context, id: &str) {
         if id == "audio" { self.open_audio(); return; }
         if id == "lyrics" { self.open_lyrics(ctx); return; }
@@ -711,40 +749,44 @@ pub(crate) fn empty_note(ui: &mut egui::Ui, icon: Icon, title: &str, body: &str)
 }
 
 /// Runs around the Play button while the song's sound is on its way.
-pub(crate) fn loading_ring(ui: &egui::Ui, centre: Pos2) {
+pub(crate) fn loading_ring(ui: &egui::Ui, centre: Pos2, button: f32) {
     let turn = ui.input(|i| i.time) * 1.1 % 1. * std::f64::consts::TAU;
-    let radius = size::PLAY * 0.5 + 4.;
+    let radius = button + 4.;
     let points = (0..=24).map(|i| centre + Vec2::angled((turn + i as f64 / 24. * 1.6) as f32) * radius).collect();
     ui.painter().add(egui::Shape::line(points, egui::Stroke::new(2_f32, theme::accent(ui.ctx()))));
     ui.ctx().request_repaint();
 }
 
+/// A round Play button of any size and colour; its sign turns into the other one.
+pub(crate) fn play_button(ui: &mut egui::Ui, side: f32, fill: Color32, ink: Color32, enabled: bool, playing: bool) -> egui::Response {
+    let (r, response) = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(Vec2::splat(side), egui::Sense::click())).inner;
+    let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time * 1.5);
+    let down = ui.ctx().animate_bool_with_time(response.id.with("press"), enabled && response.is_pointer_button_down_on(), ui.style().animation_time);
+    let radius = side * 0.5 * (1. + 0.05 * hover - 0.09 * down);
+    let c = r.center();
+    let change = icons::Change::of(ui.ctx(), response.id, playing);
+    if enabled { change.ring(ui.painter(), c, side * 0.5, fill); }
+    ui.painter().circle_filled(c, radius, if enabled { fill } else { Color32::from_white_alpha(40) });
+    change.paint(ui.painter(), c, (side * 0.42 * (1. - 0.06 * down)).round(), if enabled { ink } else { color::TEXT_DISABLED });
+    if enabled && response.has_focus() { ui.painter().circle_stroke(c, side * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS)); }
+    let label = if playing { "Pause (Space)" } else { "Play (Space)" };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
+    response.on_hover_text(label)
+}
+
 /// Previous / play-pause / next transport buttons.
 pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bool) -> egui::Response {
-    let hit = if kind == 0 { size::PLAY } else { size::HIT_L };
-    let (r, response) = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(Vec2::splat(hit), egui::Sense::click())).inner;
+    if kind == 0 { let ink = theme::ink(ui.ctx()); return play_button(ui, size::PLAY, Color32::WHITE, ink, enabled, playing); }
+    let (r, response) = ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(Vec2::splat(size::HIT_L), egui::Sense::click())).inner;
     let enabled = enabled && ui.is_enabled();
     let hover = ui.ctx().animate_bool_with_time(response.id.with("hover"), enabled && response.hovered(), ui.style().animation_time);
-    let down = ui.ctx().animate_bool_with_time(response.id.with("press"), enabled && response.is_pointer_button_down_on(), ui.style().animation_time * 0.6);
-    let c = r.center();
-    let label = if kind < 0 { "Previous" } else if kind > 0 { "Next" } else if playing { "Pause" } else { "Play" };
-    if kind == 0 {
-        // Play is a milky glass bead: dense enough for the dark glyph, lit at the rim.
-        let pointer = if response.hovered() { ui.ctx().pointer_hover_pos() } else { None };
-        let tint = if enabled { color::PRIMARY } else { crate::theme::state::DISABLED };
-        buttons::liquid(ui.painter(), r, hit * 0.5, &buttons::Liquid { tint, body: if enabled { 0.92 } else { 1. }, hover, down, pointer });
-        let change = icons::Change::of(ui.ctx(), response.id, playing);
-        if enabled { change.ring(ui.painter(), c, hit * 0.5, theme::accent(ui.ctx())); }
-        change.paint(ui.painter(), c, (hit * 0.42).round(), if enabled { color::ON_PRIMARY } else { color::TEXT_DISABLED });
-        if enabled && response.has_focus() {
-            ui.painter().circle_stroke(c, hit * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS));
-        }
-    } else {
-        buttons::glass_surface(ui, r, &response, false, hit * 0.5);
-        let _ = down;
-        let tint = if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED };
-        icons::paint(ui.painter(), Rect::from_center_size(c, Vec2::splat(16.)), if kind < 0 { Icon::Previous } else { Icon::Next }, tint);
-    }
+    let label = if kind < 0 { "Previous" } else { "Next" };
+    buttons::glass_surface(ui, r, &response, false, size::HIT_L * 0.5);
+    let tint = if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED };
+    // The sign moves on the way it leads when it is pressed, and comes back.
+    let pushed = ui.ctx().animate_bool_with_time(response.id.with("push"), response.is_pointer_button_down_on(), ui.style().animation_time * 1.5);
+    icons::paint(ui.painter(), Rect::from_center_size(r.center() + Vec2::new(4. * pushed * kind as f32, 0.), Vec2::splat(16.)), if kind < 0 { Icon::Previous } else { Icon::Next }, tint);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
     response.on_hover_text(label)
@@ -753,59 +795,37 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
 #[cfg(test)]
 mod tests {
     use super::*;
+    const WINDOWS: [(f32, f32); 6] = [(900., 520.), (1040., 700.), (1280., 800.), (1366., 768.), (1920., 1080.), (2560., 1440.)];
     #[test]
-    fn shell_regions_do_not_overlap_with_the_sidebar_open_or_folded() {
-        for (w, h, rail) in [(900., 520., false), (1040., 700., false), (1160., 760., true), (1460., 960., true), (1920., 1080., true), (1280., 800., true)] {
-            for open in [0., 0.5, 1.] {
-                let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h)), rail, open);
-                assert!(s.sidebar.left() >= FLOAT_GAP && s.sidebar.bottom() <= h - FLOAT_GAP + 0.1, "sidebar floats inside the window");
-                assert!(s.main.left() >= s.sidebar.right(), "content starts after the sidebar");
-                assert!(!rail || s.main.right() + 8. <= s.rail.left(), "content keeps a gap before the floating rail");
-                assert!(s.main.right() <= s.rail.left() + 0.1);
-                assert!(s.toolbar.left() > s.main.left() && s.toolbar.right() < s.main.right());
-                assert!(s.top.bottom() + FLOAT_GAP <= s.main.top() + 0.1, "toolbar and content panes keep a gap");
-                assert!((s.top.left() - s.sidebar.right() - FLOAT_GAP).abs() < 0.01, "the gap after the sidebar matches the other gaps");
-                assert!(s.main.bottom() <= h - FLOAT_GAP + 0.1, "content pane floats inside the window");
-                assert!(s.main.width() >= 560., "main column too narrow at {w} (open {open})");
+    fn everything_that_floats_stays_inside_the_window_and_apart() {
+        for (w, h) in WINDOWS {
+            for look in Look::ALL {
+                for rail in [false, true] {
+                    for player in [0., 0.5, 1.] {
+                        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+                        let s = shell_layout(screen, look, rail, player);
+                        for r in [s.head, s.dock] { assert!(s.page.contains_rect(r), "{look:?} {w}×{h} rail {rail}: {r:?} outside {:?}", s.page); }
+                        assert!(s.dock.top() - s.head.bottom() > 300., "{look:?} {w}×{h}: room for the page");
+                        if rail { assert!(s.page.right() <= s.rail.left() && s.rail.right() <= w); } else { assert_eq!(s.page, screen); }
+                    }
+                }
             }
         }
     }
     #[test]
-    fn sidebar_content_fits_the_smallest_window() {
-        // Brand row, the destinations (2 pt apart) and the open player,
-        // inside the sidebar's 12 pt padding, in the shortest window (700 pt).
-        let s = shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(1040., 700.)), false, 1.);
-        let room = s.sidebar.height() - 24. - size::HIT;
-        let (gap, row) = side_rows(room, SIDE_PLAYER_OPEN);
-        let needed = gap + SIDEBAR_ITEMS.len() as f32 * (row + 2.) + SIDE_PLAYER_OPEN;
-        assert!(row >= 34. && needed <= room + 0.1, "{row} pt rows need {needed}, have {room}");
-        // The open player's rows: song, seek, transport and volume, with their gaps.
-        assert!(52. + space::XS + size::HIT + size::PLAY + 4. + space::XS + size::HIT + 4. * 2. <= SIDE_PLAYER_OPEN);
-        assert!(48. + space::S + size::PLAY + 4. + 2. <= SIDE_PLAYER_FOLDED);
-        assert!(SONG_OPEN < SIDE_PLAYER_OPEN && SONG_FOLDED + size::PLAY + 4. <= SIDE_PLAYER_FOLDED);
-        // Each of the open player's five columns holds its largest control (play) with room to spare.
-        assert!((SIDEBAR_OPEN - 24.) / SIDE_COLUMNS as f32 >= size::PLAY + space::XS);
-        // The shortest window allowed (520 pt) closes the rows up instead of overflowing.
-        let room = 520. - 2. * FLOAT_GAP - 24. - size::HIT;
-        let (gap, row) = side_rows(room, SIDE_PLAYER_OPEN);
-        assert!(row >= 24.1 && gap + SIDEBAR_ITEMS.len() as f32 * (row + 2.) + SIDE_PLAYER_OPEN <= room + 0.1, "{row} pt rows overflow the shortest window");
-        assert_eq!(side_rows(660., SIDE_PLAYER_OPEN), (space::XL, SIDE_ROW));
-        // Folded, each destination is still a comfortable target.
-        assert!(SIDEBAR_FOLDED - 24. >= size::HIT_L);
+    fn the_dock_holds_menu_and_player_at_every_width() {
+        for room in (560..2600).step_by(7) {
+            for nav in [0, PLACES.len()] {
+                let plan = dock_plan(room as f32, nav, true);
+                assert!(plan.width <= room as f32 && plan.cell >= size::HIT && plan.title >= 40., "{room}: {plan:?}");
+            }
+        }
+        // The smallest window still has room for a title that says something.
+        assert!(dock_plan(900. - 32., PLACES.len(), true).title >= 80., "{:?}", dock_plan(868., PLACES.len(), true));
+        assert!(dock_plan(1400., PLACES.len(), true).extras);
     }
     #[test]
-    fn player_columns_are_equal_and_mirror_around_the_centre() {
-        let row = Rect::from_min_size(Pos2::new(24., 600.), Vec2::new(SIDEBAR_OPEN - 24., 48.));
-        let cols = side_columns(row);
-        assert!((cols[0].left() - row.left()).abs() < 0.01 && (cols[4].right() - row.right()).abs() < 0.01, "the columns span the row");
-        for pair in cols.windows(2) {
-            assert!((pair[0].right() - pair[1].left()).abs() < 0.01, "columns touch");
-            assert!((pair[0].width() - pair[1].width()).abs() < 0.01, "columns are equal");
-        }
-        for i in 0..SIDE_COLUMNS {
-            let mirrored = cols[SIDE_COLUMNS - 1 - i].center().x;
-            assert!((cols[i].center().x - row.center().x + mirrored - row.center().x).abs() < 0.01, "column {i} mirrors its partner");
-        }
-        assert!((cols[2].center().x - row.center().x).abs() < 0.01, "play sits on the centre line");
+    fn greets_by_the_hour() {
+        assert_eq!([greeting(7), greeting(13), greeting(19), greeting(2)], ["Good morning", "Good afternoon", "Good evening", "Good evening"]);
     }
 }

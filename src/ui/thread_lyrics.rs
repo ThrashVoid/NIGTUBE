@@ -148,7 +148,7 @@ impl SkewPlay {
         let mut bubbles: Vec<Bubble> = shown.iter().map(|&index| {
             let lit = ctx.animate_bool_with_time(egui::Id::new(("thread-lit", &self.lyrics_key, index)), active == Some(index), if animate { 0.32 } else { 0. });
             let size = small + (big - small) * lit;
-            let font = if lit > 0.5 { egui::FontId::new(size, theme::strong()) } else { egui::FontId::proportional(size) };
+            let font = if lit > 0.5 { egui::FontId::new(size, theme::lyric()) } else { egui::FontId::proportional(size) };
             let pad = Vec2::new(14. + 6. * lit, 8. + 5. * lit) * scale;
             let galley = Laid::new(ui.painter(), &lines[index].text, &font, max_bubble - 2. * pad.x);
             let pace = (lit > 0.01).then(|| Singing::of(&lines[index], lines.get(index + 1).map(|n| n.time)));

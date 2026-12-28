@@ -45,6 +45,20 @@ pub struct Glass {
     vao: glow::VertexArray,
     /// Uploaded cover smudges, by track id. Only the two in use are kept.
     art: HashMap<String, glow::Texture>,
+    /// What was drawn behind the pane that is being drawn, copied off the screen.
+    behind: Option<glow::Texture>,
+}
+
+/// What one pass draws.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Pass {
+    /// The backdrop, with the panes set into it.
+    Window,
+    /// The first pane, as glass over everything drawn so far.
+    Over,
+    /// The backdrop once more along the top and bottom, so that what scrolls there melts away:
+    /// solid until the first height and gone at the second, gone at the third and solid from the last.
+    Melt([f32; 4]),
 }
 
 /// Everything the shader needs for one frame.
@@ -68,6 +82,10 @@ pub struct Frame {
     pub art_mix: f32,
     /// How much of the cover backdrop shows: 0 none (stopped), 1 all (playing).
     pub art_amount: f32,
+    pub pass: Pass,
+    pub alpha: f32,
+    /// Darkens the backdrop and the glass, 0 to 1.
+    pub dim: f32,
 }
 
 impl Glass {
@@ -95,7 +113,7 @@ impl Glass {
                 gl.delete_shader(shader)
             }
             let vao = gl.create_vertex_array()?;
-            Ok(Self { program, vao, art: HashMap::new() })
+            Ok(Self { program, vao, art: HashMap::new(), behind: None })
         }
     }
 
@@ -126,7 +144,34 @@ impl Glass {
         }
     }
 
-    pub fn paint(&mut self, gl: &glow::Context, f: &Frame) {
+    /// Copies the part of the screen under a pane, with smaller copies of it to blur from.
+    /// Gives its corner and size in pixels.
+    fn look_behind(&mut self, gl: &glow::Context, f: &Frame, scale: f32, screen: [i32; 2]) -> Option<[f32; 4]> {
+        const ROOM: f32 = 40.;
+        let [x, y, w, h] = f.panes[0];
+        let left = (((x - ROOM) * scale) as i32).max(0);
+        let right = (((x + w + ROOM) * scale) as i32).min(screen[0]);
+        let low = screen[1] - (((y + h + ROOM) * scale) as i32).min(screen[1]);
+        let high = screen[1] - (((y - ROOM) * scale) as i32).max(0);
+        if right <= left || high <= low { return None; }
+        unsafe {
+            if self.behind.is_none() {
+                let t = gl.create_texture().ok()?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                for (key, value) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+                }
+                self.behind = Some(t);
+            }
+            gl.bind_texture(glow::TEXTURE_2D, self.behind);
+            gl.copy_tex_image_2d(glow::TEXTURE_2D, 0, glow::RGB8, left, low, right - left, high - low, 0);
+            gl.generate_mipmap(glow::TEXTURE_2D);
+        }
+        Some([left as f32, low as f32, (right - left) as f32, (high - low) as f32])
+    }
+
+    /// `scale` is how many pixels a point has, and `screen` the window's size in pixels.
+    pub fn paint(&mut self, gl: &glow::Context, f: &Frame, scale: f32, screen: [i32; 2]) {
         let keep: Vec<&str> = [&f.art, &f.art_before].iter().filter_map(|a| a.as_ref().map(|s| s.id.as_str())).collect();
         let stale: Vec<String> = self.art.keys().filter(|k| !keep.contains(&k.as_str())).cloned().collect();
         for key in stale {
@@ -138,6 +183,9 @@ impl Glass {
         let before = f.art_before.as_ref().and_then(|s| self.texture(gl, s));
         // With one cover, both slots show it; the crossfade only matters between two.
         let (now, before) = (now.or(before), before.or(now));
+        unsafe { gl.active_texture(glow::TEXTURE2) }
+        let behind = if f.pass == Pass::Over { self.look_behind(gl, f, scale, screen) } else { None };
+        if f.pass == Pass::Over && behind.is_none() { return; }
         unsafe {
             gl.use_program(Some(self.program));
             gl.bind_vertex_array(Some(self.vao));
@@ -152,6 +200,13 @@ impl Glass {
             let flat: Vec<f32> = f.panes.iter().flatten().copied().collect();
             gl.uniform_4_f32_slice(at("u_panes[0]").as_ref(), &flat);
             gl.uniform_1_f32_slice(at("u_radii[0]").as_ref(), &f.radii);
+            gl.uniform_1_i32(at("u_mode").as_ref(), match f.pass { Pass::Window => 0, Pass::Over => 1, Pass::Melt(_) => 2 });
+            gl.uniform_1_f32(at("u_alpha").as_ref(), f.alpha);
+            gl.uniform_1_f32(at("u_dim").as_ref(), f.dim);
+            gl.uniform_1_f32(at("u_scale").as_ref(), scale);
+            gl.uniform_1_i32(at("u_behind").as_ref(), 2);
+            if let Some([x, y, w, h]) = behind { gl.uniform_4_f32(at("u_behind_at").as_ref(), x, y, w, h); }
+            if let Pass::Melt([a, b, c, d]) = f.pass { gl.uniform_4_f32(at("u_melt").as_ref(), a, b, c, d); }
             let amount = if now.is_some() { f.art_amount } else { 0. };
             gl.uniform_1_f32(at("u_art").as_ref(), amount);
             gl.uniform_1_f32(at("u_art_mix").as_ref(), f.art_mix);
@@ -161,7 +216,7 @@ impl Glass {
                 gl.uniform_1_i32(at(name).as_ref(), unit as i32);
             }
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
-            for unit in [1, 0] {
+            for unit in [2, 1, 0] {
                 gl.active_texture(glow::TEXTURE0 + unit);
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }
@@ -175,6 +230,7 @@ impl Glass {
             for (_, t) in self.art.drain() {
                 gl.delete_texture(t)
             }
+            if let Some(t) = self.behind.take() { gl.delete_texture(t) }
             gl.delete_program(self.program);
             gl.delete_vertex_array(self.vao)
         }

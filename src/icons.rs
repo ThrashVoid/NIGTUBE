@@ -5,9 +5,9 @@ use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
-    Play, Pause, Previous, Next, Volume, VolumeLow, Muted, Appearance, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut, Sidebar,
+    Play, Previous, Next, Volume, VolumeLow, Muted, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut,
     Heart, HeartFilled, Radio, Plus, Trash, Timer, Mini,
-    Person, Disc, Link, Edit,
+    Person, Disc, Link, Edit, Gear, Spotify,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -87,11 +87,6 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
             line((0.12, 0.5), (0.88, 0.5));
             line((0.12, 0.74), (0.5, 0.74));
             fill(&[(0.64, 0.6), (0.64, 0.9), (0.9, 0.75)]);
-        }
-        Icon::Sidebar => {
-            // A window with a panel down its left side: fold or open the sidebar.
-            p.rect_stroke(Rect::from_min_max(at(0.12, 0.18), at(0.88, 0.82)), r.width() * 0.12, stroke, egui::StrokeKind::Middle);
-            line((0.4, 0.2), (0.4, 0.8));
         }
         Icon::Library => {
             line((0.16, 0.14), (0.16, 0.86));
@@ -177,10 +172,6 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         }
         Icon::Check => poly(&[(0.18, 0.52), (0.4, 0.74), (0.82, 0.28)]),
         Icon::Play => fill(&[(0.26, 0.14), (0.26, 0.86), (0.86, 0.5)]),
-        Icon::Pause => {
-            p.rect_filled(Rect::from_min_max(at(0.27, 0.18), at(0.41, 0.82)), r.width() * 0.05, color);
-            p.rect_filled(Rect::from_min_max(at(0.59, 0.18), at(0.73, 0.82)), r.width() * 0.05, color);
-        }
         Icon::Previous => {
             fill(&[(0.84, 0.16), (0.84, 0.84), (0.3, 0.5)]);
             p.rect_filled(Rect::from_min_max(at(0.14, 0.16), at(0.26, 0.84)), r.width() * 0.04, color);
@@ -204,15 +195,20 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
                 }
             }
         }
-        Icon::Appearance => {
-            p.circle_stroke(at(0.5, 0.5), r.width() * 0.36, stroke);
-            let n = 16;
-            let mut pts: Vec<Pos2> = (0..=n).map(|i| { let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / n as f32; at(0.5 + a.cos() * 0.36, 0.5 + a.sin() * 0.36) }).collect();
-            pts.push(at(0.5, 0.5));
-            // Right half filled, drawn as a fan of triangles.
-            for i in 0..n {
-                p.add(egui::Shape::convex_polygon(vec![at(0.5, 0.5), pts[i], pts[i + 1]], color, Stroke::NONE));
+        Icon::Spotify => {
+            p.circle_stroke(at(0.5, 0.5), r.width() * 0.4, stroke);
+            for (y, half) in [(0.38, 0.23), (0.52, 0.19), (0.65, 0.15)] {
+                poly(&[(0.5 - half, y + 0.02), (0.5 - half * 0.35, y - 0.03), (0.5 + half * 0.35, y - 0.02), (0.5 + half, y + 0.05)]);
             }
+        }
+        Icon::Gear => {
+            // Eight blunt teeth around a hole.
+            let teeth: Vec<Pos2> = (0..8).flat_map(|i| [(-0.27, 0.32), (-0.15, 0.43), (0.15, 0.43), (0.27, 0.32)].map(|(by, far)| {
+                let a = std::f32::consts::TAU * (i as f32 + by) / 8.;
+                at(0.5 + a.cos() * far, 0.5 + a.sin() * far)
+            })).collect();
+            p.add(egui::Shape::closed_line(teeth, stroke));
+            p.circle_stroke(at(0.5, 0.5), r.width() * 0.14, stroke);
         }
         Icon::Person => {
             p.circle_stroke(at(0.5, 0.32), r.width() * 0.17, stroke);
@@ -285,6 +281,50 @@ impl Change {
     }
 }
 
+/// One sign giving way to another on the same button: the old one shrinks away as the new one
+/// grows into its place, a little past its size and back.
+#[derive(Clone, Copy, Debug)]
+pub struct Swap { from: Icon, to: Icon, along: f32 }
+impl Swap {
+    pub fn of(ctx: &egui::Context, id: egui::Id, icon: Icon) -> Self {
+        let id = id.with("swap");
+        let time = ctx.input(|i| i.time);
+        let long = ctx.style().animation_time as f64 * 2.8;
+        let (from, to, at) = match ctx.data(|d| d.get_temp::<(Icon, Icon, f64)>(id)) {
+            Some(s) if s.1 == icon => s,
+            Some(s) => (s.1, icon, time),
+            None => (icon, icon, time - 9.),
+        };
+        ctx.data_mut(|d| d.insert_temp(id, (from, to, at)));
+        let along = if long <= 0. { 1. } else { ((time - at) / long).clamp(0., 1.) as f32 };
+        if along < 1. { ctx.request_repaint(); }
+        Self { from, to, along }
+    }
+    pub fn paint(self, p: &egui::Painter, r: Rect, color: Color32) {
+        if self.along >= 1. || self.from == self.to { return paint(p, r, self.to, color); }
+        let old = (1. - self.along * 2.2).max(0.);
+        if old > 0. { paint(p, Rect::from_center_size(r.center(), r.size() * (0.5 + 0.5 * old)), self.from, color.gamma_multiply(old)); }
+        let t = ((self.along - 0.25) / 0.75).clamp(0., 1.);
+        let back = t - 1.;
+        let grown = 1. + 2.7 * back * back * back + 1.7 * back * back;
+        if t > 0. { paint(p, Rect::from_center_size(r.center(), r.size() * (0.4 + 0.6 * grown)), self.to, color.gamma_multiply(t.min(1.))); }
+    }
+}
+
+/// How far words that just changed have come in, 0 to 1.
+pub fn fresh(ctx: &egui::Context, id: egui::Id, words: &str) -> f32 {
+    let id = id.with("words");
+    let time = ctx.input(|i| i.time);
+    let long = ctx.style().animation_time as f64 * 2.2;
+    let at = match ctx.data(|d| d.get_temp::<(String, f64)>(id)) {
+        Some((old, at)) if old == words => at,
+        old => { let at = if old.is_some() { time } else { time - 9. }; ctx.data_mut(|d| d.insert_temp(id, (words.to_owned(), at))); at }
+    };
+    let t = if long <= 0. { 1. } else { ((time - at) / long).clamp(0., 1.) as f32 };
+    if t < 1. { ctx.request_repaint(); }
+    t
+}
+
 /// A square icon button with the standard hit target.
 pub fn button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     toggle(ui, icon, label, false)
@@ -302,14 +342,9 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     // Round, like the transport buttons beside them.
     crate::buttons::glass_surface(ui, r, &response, selected, hit * 0.5);
     let hover = ui.ctx().animate_bool_with_time(response.id.with("icon-hover"), enabled && (response.hovered() || response.has_focus()), ui.style().animation_time);
-    let tint = if !enabled {
-        color::TEXT_DISABLED
-    } else if selected {
-        crate::theme::accent(ui.ctx())
-    } else {
-        lerp(color::TEXT_2, color::TEXT, hover)
-    };
-    paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size)), icon, tint);
+    let on = ui.ctx().animate_bool_with_time(response.id.with("icon-on"), selected, ui.style().animation_time * 2.);
+    let tint = if !enabled { color::TEXT_DISABLED } else { lerp(lerp(color::TEXT_2, color::TEXT, hover), crate::theme::accent(ui.ctx()), on) };
+    Swap::of(ui.ctx(), response.id, icon).paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size)), tint);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
     response.on_hover_text(label)

@@ -37,8 +37,11 @@ impl SkewPlay {
     pub(crate) fn home_page(&mut self, ui: &mut egui::Ui) {
         let expired = self.snapshot.connected && !self.home_error.is_empty();
         let guest = !self.snapshot.connected || expired || self.home_guest;
-        let caption = if !guest && !self.home_profile.is_empty() { Some(format!("Made for {}", self.home_profile)) } else { None };
-        page_header(ui, "Home", caption.as_deref(), self.home_refreshing());
+        // In Afterglow the window's top row says hello instead.
+        if self.look == super::look::Look::Mosaic {
+            let caption = if !guest && !self.home_profile.is_empty() { Some(format!("Made for {}", self.home_profile)) } else { None };
+            page_header(ui, "Home", caption.as_deref(), self.home_refreshing());
+        }
         if !self.home_notice.is_empty() && !self.home_loading {
             let lead = if self.home.is_empty() { "Home could not be loaded." } else { "Couldn't refresh Home; showing the last loaded version." };
             if super::banner(ui, &format!("{lead} {}", self.home_notice), true) { self.home_notice.clear(); }
@@ -67,12 +70,87 @@ impl SkewPlay {
                 super::shell::empty_note(ui, Icon::Music, "Your Home is empty for now", if guest { "Search for a song to start listening, or refresh to try again." } else { "Play a few songs on YouTube Music and refresh to get recommendations here." });
             }
         } else {
-            event = self.shelf_rows(ui, 0, &self.home).or(event);
+            // The first songs stand beside the one that is playing.
+            let beside = self.look == super::look::Look::Afterglow && ui.available_width() >= 820. && self.featured().is_some() && self.home[0].tracks.len() >= 4;
+            if beside {
+                if let Some(e) = self.front(ui) { event = Some(((0, 0), e)); }
+                if self.home.len() > 1 { ui.add_space(space::SECTION); }
+            }
+            let skip = usize::from(beside);
+            for (index, shelf) in self.home.iter().enumerate().skip(skip) {
+                if index > skip { ui.add_space(space::SECTION); }
+                if let Some(e) = self.shelf(ui, (0, index), shelf) { event = Some(((0, index), e)); }
+            }
         }
         if let Some((key, event)) = event {
             let shelf = if key.1 == RECENT_ROW { recent } else { self.home[key.1].clone() };
             self.shelf_event(key, event, shelf);
         }
+    }
+
+    /// The head of Afterglow's Home: the playing song's cover, large, and the first songs beside
+    /// it, the first four as covers and more of them as rows, down to the cover's foot.
+    fn front(&mut self, ui: &mut egui::Ui) -> Option<ShelfEvent> {
+        let track = self.featured()?;
+        let mut event = None;
+        let width = ui.available_width();
+        let side = (width * 0.31).clamp(270., 460.);
+        let gap = (width * 0.022).clamp(18., 32.);
+        let (whole, _) = ui.allocate_exact_size(Vec2::new(width, side), egui::Sense::hover());
+        let cover = Rect::from_min_size(whole.min, Vec2::splat(side));
+        // The large cover, with the song's name on it.
+        let round = 26.;
+        let response = ui.interact(cover, egui::Id::new("front-cover"), egui::Sense::click());
+        let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time * 2.);
+        theme::art_shadow(ui.painter(), cover, round, 40.);
+        ui.painter().rect_filled(cover, round, color::SKELETON);
+        Self::cover(&track, cover.size()).corner_radius(round).paint_at(ui, cover);
+        foot_shade(ui.painter(), cover, round, 0.62);
+        let (title, _) = lyrics::clean(&track);
+        let size = if side > 380. { 30. } else { 24. };
+        let fresh = icons::fresh(ui.ctx(), response.id, &title);
+        theme::paint_title(ui.painter(), Pos2::new(cover.left() + 24., cover.bottom() - 46.), egui::Align2::LEFT_BOTTOM, &title, size, color::TEXT.gamma_multiply(fresh), side - 48.);
+        theme::paint_line(ui.painter(), Pos2::new(cover.left() + 24., cover.bottom() - 24.), egui::Align2::LEFT_BOTTOM, &presentation::artist(&track), font(Type::Body), color::TEXT_2.gamma_multiply(fresh), side - 48. - 60.);
+        let current = self.snapshot.current.is_some();
+        let c = cover.right_top() + Vec2::new(-46., 46.);
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open Now Playing"));
+        let opened = response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+        if !current || hover > 0.01 {
+            let shown = if current { hover } else { 1. };
+            let mut at = super::shell::centred(ui, "front-play", c, 48.);
+            at.set_opacity(shown);
+            if super::shell::play_button(&mut at, 48., Color32::WHITE, theme::ink(ui.ctx()), true, self.snapshot.playing).clicked() { self.play_pause(); }
+            else if opened { let ctx = ui.ctx().clone(); self.open_full_player(&ctx); }
+        } else if opened { let ctx = ui.ctx().clone(); self.open_full_player(&ctx); }
+        // Beside it.
+        let shelf = &self.home[0];
+        let right = Rect::from_min_max(Pos2::new(cover.right() + gap, whole.top()), whole.max);
+        theme::paint_line(ui.painter(), Pos2::new(right.left(), right.top() + 12.), egui::Align2::LEFT_CENTER, &shelf.title, font(Type::Title), color::TEXT, right.width() - 100.);
+        let mut all = ui.new_child(egui::UiBuilder::new().id_salt("front-all").max_rect(Rect::from_min_max(Pos2::new(right.right() - 100., right.top() - 6.), Pos2::new(right.right(), right.top() + 30.))).layout(Layout::right_to_left(Align::Center)));
+        if shelf.tracks.len() > 8 && buttons::link(&mut all, "Show all").clicked() { event = Some(ShelfEvent::ShowAll); }
+        const ROW: f32 = 50.;
+        // As large as leaves two rows of songs under them, and as many as that makes room for.
+        let most = (side - 40. - CARD_TEXT - 2. * ROW - space::S).max(110.);
+        let columns = ((right.width() + gap) / (most + gap)).ceil().clamp(3., 8.) as usize;
+        let card = ((right.width() - gap * (columns - 1) as f32) / columns as f32).min(most);
+        let step = (right.width() - card) / (columns - 1) as f32;
+        for (i, track) in shelf.tracks.iter().enumerate().take(columns) {
+            let r = Rect::from_min_size(Pos2::new(right.left() + i as f32 * step, right.top() + 40.), Vec2::new(card, card + CARD_TEXT));
+            if let Some(action) = self.track_card(ui, r, track) { event = Some(ShelfEvent::Card(action, i)); }
+        }
+        let top = right.top() + 40. + card + CARD_TEXT + space::S;
+        let rows = ((right.bottom() - top + 4.) / ROW).floor().max(0.) as usize;
+        let half = (right.width() - gap) * 0.5;
+        for (place, (i, track)) in shelf.tracks.iter().enumerate().skip(columns).take(rows * 2).enumerate() {
+            let r = Rect::from_min_size(Pos2::new(right.left() + (place % 2) as f32 * (half + gap), right.bottom() - (rows - place / 2) as f32 * ROW), Vec2::new(half, ROW));
+            let mut at = ui.new_child(egui::UiBuilder::new().id_salt(("front-row", i)).max_rect(r));
+            let row = super::shell::compact_row(&mut at, track, ROW, self.snapshot.current.as_ref().is_some_and(|c| c.id == track.id), i);
+            let mut action = None;
+            egui::Popup::context_menu(&row).show(|ui| super::lists::row_menu(ui, &mut action, self.menu_for(track)));
+            if row.clicked() { action = Some(CardAction::Open); }
+            if let Some(action) = action { event = Some(ShelfEvent::Card(action, i)); }
+        }
+        event
     }
 
     /// Rows of cards under each other, for Home and artist pages. `scope` tells the pages apart.
@@ -150,7 +228,7 @@ impl SkewPlay {
         let collection = track.id.starts_with("browse:");
         let art = cover.translate(Vec2::new(0., -2. * hover));
         // Artists are round, as people are everywhere else.
-        let corner = if track.id.starts_with("browse:UC") { art.width() * 0.5 } else { radius::M };
+        let corner = if track.id.starts_with("browse:UC") { art.width() * 0.5 } else { CARD_ROUND };
         let p = ui.painter();
         p.rect_filled(art.translate(Vec2::new(0., 6.)).shrink(6.), corner, Color32::from_black_alpha((70. * hover) as u8));
         p.rect_filled(art, corner, color::SKELETON);
@@ -244,8 +322,30 @@ impl SkewPlay {
     }
 }
 
+/// Darkness that rises from the foot of a round-cornered picture, over `part` of its height.
+fn foot_shade(p: &egui::Painter, r: Rect, round: f32, part: f32) {
+    // In slices that follow the round corners.
+    let start = r.bottom() - r.height() * part;
+    let mut mesh = egui::Mesh::default();
+    let steps = 40;
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let y = start + (r.bottom() - start) * t;
+        let into = (y - (r.bottom() - round)).max(0.);
+        let inset = round - (round * round - into * into).max(0.).sqrt();
+        let c = Color32::from_black_alpha((215. * t * t * (3. - 2. * t)) as u8);
+        mesh.colored_vertex(Pos2::new(r.left() + inset, y), c);
+        mesh.colored_vertex(Pos2::new(r.right() - inset, y), c);
+        if i > 0 { let n = 2 * i as u32; mesh.add_triangle(n - 2, n - 1, n); mesh.add_triangle(n - 1, n, n + 1); }
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
 /// The key of Home's "Recently played" row, which isn't one of the fetched ones.
 const RECENT_ROW: usize = usize::MAX;
+
+/// The round of a cover on a card.
+const CARD_ROUND: f32 = 16.;
 
 /// Height of the text block under a card's artwork.
 pub(crate) const CARD_TEXT: f32 = space::M + 18. + 22.;
@@ -273,7 +373,7 @@ pub(crate) fn skeleton_shelves(ui: &mut egui::Ui, live: bool, count: usize) {
         let p = ui.painter();
         for i in 0..columns {
             let x = row.left() + i as f32 * (card + space::GUTTER);
-            buttons::skeleton(p, Rect::from_min_size(Pos2::new(x, row.top()), Vec2::splat(card)), radius::M, time, live);
+            buttons::skeleton(p, Rect::from_min_size(Pos2::new(x, row.top()), Vec2::splat(card)), CARD_ROUND, time, live);
             let widths = [0.72, 0.84, 0.6, 0.78, 0.66, 0.8, 0.7, 0.62];
             buttons::skeleton(p, Rect::from_min_size(Pos2::new(x, row.top() + card + space::M + 2.), Vec2::new(card * widths[(i + s) % 8], 12.)), radius::XS, time, live);
             buttons::skeleton(p, Rect::from_min_size(Pos2::new(x, row.top() + card + space::M + 24.), Vec2::new(card * widths[(i + s + 3) % 8] * 0.6, 10.)), radius::XS, time, live);

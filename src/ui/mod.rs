@@ -11,6 +11,7 @@ pub mod keys;
 pub mod kinetic;
 mod solid;
 pub mod library;
+pub mod look;
 pub mod lists;
 pub mod mini;
 pub mod overlays;
@@ -19,18 +20,17 @@ pub mod services;
 pub mod settings;
 pub mod shell;
 pub mod thread_lyrics;
+pub mod wall;
 
 use crate::buttons;
 use crate::icons::{self, Icon};
-use crate::theme::{color, radius, space, text, Type};
+use crate::theme::{color, radius, size, space, text, Type};
 use crate::SkewPlay;
 use eframe::egui::{self, Align, Color32, Layout, Rect, Vec2};
 
 /// Inner margins for the fixed window regions.
 pub(crate) mod margins {
     use eframe::egui::Margin;
-    pub const DEFAULT: Margin = Margin::same(24);
-    pub const TOOLBAR: Margin = Margin::symmetric(10, 8);
     pub const NOW: Margin = Margin { left: 20, right: 20, top: 12, bottom: 16 };
 }
 
@@ -54,32 +54,69 @@ impl SkewPlay {
             });
     }
 
-    pub(crate) fn main_panel(&mut self, ctx: &egui::Context, rect: Rect) {
-        Self::region(ctx, "main", rect, margins::DEFAULT, |ui| {
+    /// Problems, on top of the page they concern. They go when dismissed or solved.
+    fn problems(&mut self, ui: &mut egui::Ui) {
+        if !self.error.is_empty() {
+            let message = self.error.clone();
+            if banner(ui, &message, true) { self.error.clear(); }
+        }
+        if !self.snapshot.error.is_empty() {
+            let message = self.snapshot.error.clone();
+            if banner(ui, &message, true) {
+                self.snapshot.error.clear();
+                #[cfg(feature = "desktop")] crate::native::clear_error();
+            }
+        }
+        // A sound-device problem comes back every second until it is fixed, so dismissing
+        // it hides that message rather than clearing it.
+        if !self.snapshot.audio.error.is_empty() && self.snapshot.audio.error != self.hidden_audio_error {
+            let message = self.snapshot.audio.error.clone();
+            if banner(ui, &message, true) { self.hidden_audio_error = message; }
+        }
+    }
+
+    /// The page. It fills the window and scrolls under what floats over it.
+    pub(crate) fn main_panel(&mut self, ctx: &egui::Context, shell: &shell::Shell) {
+        // A page that opens comes up into its place.
+        let key = (self.nav.view.page.clone(), self.nav.view.id, self.look);
+        let id = egui::Id::new("page-shown");
+        let time = ctx.input(|i| i.time);
+        let since = match ctx.data(|d| d.get_temp::<((String, u64, look::Look), f64)>(id)) {
+            Some((old, at)) if old == key => at,
+            old => { let at = if old.is_some() { time } else { time - 9. }; ctx.data_mut(|d| d.insert_temp(id, (key, at))); at }
+        };
+        let long = ctx.style().animation_time as f64 * 3.2;
+        let t = if long <= 0. { 1. } else { ((time - since) / long).clamp(0., 1.) as f32 };
+        if t < 1. { ctx.request_repaint(); }
+        let shown = 1. - (1. - t).powi(3);
+        let page = shell.page;
+        if self.has_wall() {
+            Self::region(ctx, "main", page, egui::Margin::ZERO, |ui| {
+                ui.set_opacity(shown);
+                self.wall(ui, page);
+            });
+            let trouble = !self.error.is_empty() || !self.snapshot.error.is_empty() || (!self.snapshot.audio.error.is_empty() && self.snapshot.audio.error != self.hidden_audio_error);
+            if trouble {
+                let at = Rect::from_min_size(egui::Pos2::new(page.center().x - 300., shell.head.bottom() + space::M), Vec2::new(600., 130.));
+                egui::Area::new(egui::Id::new("wall-problems")).order(egui::Order::Foreground).fixed_pos(at.min).show(ctx, |ui| {
+                    ui.set_width(at.width());
+                    egui::Frame::NONE.fill(crate::theme::raised()).corner_radius(radius::L).show(ui, |ui| self.problems(ui));
+                });
+            }
+            return;
+        }
+        Self::region(ctx, "main", page.translate(Vec2::new(0., 14. * (1. - shown))), egui::Margin::ZERO, |ui| {
+            ui.set_opacity(shown);
             ui.spacing_mut().item_spacing.y = space::S;
-            if !self.error.is_empty() {
-                let message = self.error.clone();
-                if banner(ui, &message, true) { self.error.clear(); }
-            }
-            if !self.snapshot.error.is_empty() {
-                let message = self.snapshot.error.clone();
-                if banner(ui, &message, true) {
-                    self.snapshot.error.clear();
-                    #[cfg(feature = "desktop")] crate::native::clear_error();
-                }
-            }
-            // A sound-device problem comes back every second until it is fixed, so dismissing
-            // it hides that message rather than clearing it.
-            if !self.snapshot.audio.error.is_empty() && self.snapshot.audio.error != self.hidden_audio_error {
-                let message = self.snapshot.audio.error.clone();
-                if banner(ui, &message, true) { self.hidden_audio_error = message; }
-            }
-            let page = self.nav.view.page.clone();
+            let name = self.nav.view.page.clone();
+            let side = shell.side as i8;
+            let top = (shell.head.bottom() - page.top() + if page.height() < 640. { 18. } else { 30. }) as i8;
             // Each history entry keeps its own scroll position.
-            crate::main_scroll(ui, rect, &format!("{page}-{}", self.nav.view.id), |ui| {
-                egui::Frame::NONE.inner_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 32 }).show(ui, |ui| {
+            crate::main_scroll(ui, page, &format!("{name}-{}", self.nav.view.id), |ui| {
+                egui::Frame::NONE.inner_margin(egui::Margin { left: side, right: side, top, bottom: 126 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    match page.as_str() {
+                    self.problems(ui);
+                    match name.as_str() {
                         "downloads" => self.downloads(ui),
                         "settings" => self.settings_page(ui),
                         "home" => self.home_page(ui),
@@ -121,10 +158,10 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
         .stroke(egui::Stroke::new(1_f32, Color32::from_rgba_unmultiplied(255, 130, 130, 50)))
         .corner_radius(radius::L)
         .inner_margin(egui::Margin::symmetric(14, 8))
-        .outer_margin(egui::Margin { left: 8, right: 16, top: 0, bottom: 8 })
+        .outer_margin(egui::Margin { left: 0, right: 0, top: 0, bottom: 8 })
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                let (r, _) = ui.allocate_exact_size(Vec2::new(18., 22.), egui::Sense::hover());
+                let (r, _) = ui.allocate_exact_size(Vec2::new(18., size::HIT), egui::Sense::hover());
                 ui.painter().circle_stroke(r.center(), 8., egui::Stroke::new(1.6_f32, color::DANGER));
                 ui.painter().line_segment([r.center() + Vec2::new(0., -4.), r.center() + Vec2::new(0., 1.5)], egui::Stroke::new(1.6_f32, color::DANGER));
                 ui.painter().circle_filled(r.center() + Vec2::new(0., 4.5), 1., color::DANGER);
@@ -133,7 +170,7 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
                 let mut job = egui::text::LayoutJob::simple(message.to_owned(), crate::theme::font(Type::Label), color::TEXT, width);
                 job.wrap.max_rows = 5;
                 let galley = ui.painter().layout_job(job);
-                let (at, response) = ui.allocate_exact_size(Vec2::new(width, galley.size().y.max(22.)), egui::Sense::hover());
+                let (at, response) = ui.allocate_exact_size(Vec2::new(width, galley.size().y.max(size::HIT)), egui::Sense::hover());
                 ui.painter().galley(at.min + Vec2::new(0., (at.height() - galley.size().y) * 0.5), galley.clone(), color::TEXT);
                 if galley.elided { response.on_hover_text(message); }
                 if dismissible {

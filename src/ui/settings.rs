@@ -10,6 +10,11 @@ impl SkewPlay {
         super::page_header(ui, "Settings", Some("Look, playback and downloads"), false);
         let before = (self.liquid, self.live, self.fullscreen_now_playing, self.lyrics_style);
 
+        section(ui, "Design");
+        note(ui, "How the whole window is laid out. Ctrl B changes it from anywhere.");
+        ui.add_space(space::M);
+        if let Some(look) = super::look::picker(ui, self.look) { let ctx = ui.ctx().clone(); self.set_look(&ctx, look); }
+
         section(ui, "Glass style");
         if self.shader.is_none() {
             note(ui, "Glass needs OpenGL 3.3 graphics, so SkewPlay is using solid panels on this computer.");
