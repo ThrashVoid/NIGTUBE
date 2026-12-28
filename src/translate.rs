@@ -1,14 +1,17 @@
-//! Lyrics in another language, line by line, from Google's Cloud Translation. Off until the
-//! person turns it on with a key of their own: the words of the songs they play then go to Google.
+//! Lyrics in another language, line by line, from Google Translate. Off until the person turns it
+//! on: the words of the songs they play then go to Google. It works without a key, through the
+//! address that Google's own browser extension uses; with a key of their own it goes through
+//! Google's Cloud Translation instead.
 use serde::{Deserialize, Serialize};
 
-/// Languages SkewPlay's text drawing shows properly. Scripts that join or stack their letters
-/// (Arabic, Hindi, Telugu, Thai and others) would come out broken.
-pub const LANGUAGES: [(&str, &str); 24] = [
-    ("cs", "Czech"), ("da", "Danish"), ("de", "German"), ("el", "Greek"), ("en", "English"), ("es", "Spanish"),
-    ("et", "Estonian"), ("fi", "Finnish"), ("fr", "French"), ("hr", "Croatian"), ("hu", "Hungarian"), ("id", "Indonesian"),
-    ("it", "Italian"), ("lt", "Lithuanian"), ("lv", "Latvian"), ("nl", "Dutch"), ("no", "Norwegian"), ("pl", "Polish"),
-    ("pt", "Portuguese"), ("ro", "Romanian"), ("ru", "Russian"), ("sv", "Swedish"), ("tr", "Turkish"), ("uk", "Ukrainian"),
+pub const LANGUAGES: [(&str, &str); 43] = [
+    ("ar", "Arabic"), ("bn", "Bengali"), ("zh-CN", "Chinese (simplified)"), ("zh-TW", "Chinese (traditional)"), ("hr", "Croatian"),
+    ("cs", "Czech"), ("da", "Danish"), ("nl", "Dutch"), ("en", "English"), ("et", "Estonian"), ("fi", "Finnish"), ("fr", "French"),
+    ("de", "German"), ("el", "Greek"), ("gu", "Gujarati"), ("he", "Hebrew"), ("hi", "Hindi"), ("hu", "Hungarian"), ("id", "Indonesian"),
+    ("it", "Italian"), ("ja", "Japanese"), ("kn", "Kannada"), ("ko", "Korean"), ("lv", "Latvian"), ("lt", "Lithuanian"),
+    ("ml", "Malayalam"), ("mr", "Marathi"), ("no", "Norwegian"), ("fa", "Persian"), ("pl", "Polish"), ("pt", "Portuguese"),
+    ("pa", "Punjabi"), ("ro", "Romanian"), ("ru", "Russian"), ("es", "Spanish"), ("sv", "Swedish"), ("ta", "Tamil"), ("te", "Telugu"),
+    ("th", "Thai"), ("tr", "Turkish"), ("uk", "Ukrainian"), ("ur", "Urdu"), ("vi", "Vietnamese"),
 ];
 /// Lines sent in one request, the most Google takes.
 const PART: usize = 128;
@@ -53,7 +56,7 @@ fn translate_with(lines: &[&str], to: &str, ask: impl Fn(&[&str]) -> Result<Vec<
 #[cfg(feature = "desktop")]
 pub use service::*;
 
-/// Google's Cloud Translation, with the person's own key, which is kept in Windows Credential Manager.
+/// Google Translate, and the person's own key if they have one, kept in Windows Credential Manager.
 #[cfg(feature = "desktop")]
 mod service {
     use super::{translate_with, Translation};
@@ -62,6 +65,8 @@ mod service {
     use std::sync::{Mutex, OnceLock};
 
     const API: &str = "https://translation.googleapis.com/language/translate/v2";
+    /// Google Translate without a key. Not a promised service: it can slow down or refuse.
+    const FREE: &str = "https://translate.googleapis.com/translate_a/t";
     /// Read once; `None` until then.
     static KEY: Mutex<Option<String>> = Mutex::new(None);
     fn vault() -> Result<keyring::Entry, String> { keyring::Entry::new("NIGTUBE-Rust", "google-translate").map_err(|e| e.to_string()) }
@@ -78,13 +83,27 @@ mod service {
     /// Google finds out the song's language by itself. Takes a moment, so not for the UI thread.
     pub fn translate(lines: &[&str], to: &str) -> Result<Translation, String> {
         let key = key();
-        translate_with(lines, to, |words| ask(API, &key, words, to))
+        translate_with(lines, to, |words| if key.is_empty() { ask_free(FREE, words, to) } else { ask(API, &key, words, to) })
+    }
+    fn client() -> &'static reqwest::blocking::Client {
+        static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+        CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("SkewPlay").timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default())
+    }
+    /// Answers with a pair for each line: its translation, and the language it was in.
+    pub(super) fn ask_free(api: &str, words: &[&str], to: &str) -> Result<Vec<String>, String> {
+        let fields: Vec<(&str, &str)> = words.iter().map(|w| ("q", *w)).collect();
+        let answer = client().post(api).query(&[("client", "gtx"), ("sl", "auto"), ("tl", to), ("format", "text")]).form(&fields).send().map_err(|_| "Couldn't reach Google Translate.")?;
+        let code = answer.status().as_u16();
+        let answer: Value = answer.json().unwrap_or_default();
+        match (code, answer.as_array()) {
+            (200, Some(all)) => all.iter().map(|t| t[0].as_str().or(t.as_str()).map(|w| w.replace('\u{200b}', "").trim().to_owned())).collect::<Option<_>>().ok_or_else(|| "Google Translate gave an answer SkewPlay can't read.".into()),
+            (403 | 429, _) => Err("Google Translate is taking a break from free translations. Try again later.".into()),
+            _ => Err(format!("Google Translate has a problem (HTTP {code}).")),
+        }
     }
     pub(super) fn ask(api: &str, key: &str, words: &[&str], to: &str) -> Result<Vec<String>, String> {
-        static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-        let client = CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("SkewPlay").timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default());
         let fields: Vec<(&str, &str)> = [("target", to), ("format", "text")].into_iter().chain(words.iter().map(|w| ("q", *w))).collect();
-        let answer = client.post(api).header("X-goog-api-key", key).form(&fields).send().map_err(|_| "Couldn't reach Google Translate.")?;
+        let answer = client().post(api).header("X-goog-api-key", key).form(&fields).send().map_err(|_| "Couldn't reach Google Translate.")?;
         let code = answer.status().as_u16();
         let answer: Value = answer.json().unwrap_or_default();
         match (code, answer["data"]["translations"].as_array()) {
@@ -139,5 +158,33 @@ mod tests {
         });
         assert_eq!(ask(&api, "AIza-good", &["me & you", "ñ"], "de").unwrap(), ["me & you!", "ñ!"]);
         assert!(ask(&api, "AIza-bad", &["a"], "de").unwrap_err().contains("key"));
+    }
+    #[cfg(feature = "desktop")]
+    #[test]
+    fn free_translations_are_read_and_refusals_explained() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let api = format!("http://{}/t", server.server_addr().to_ip().unwrap());
+        std::thread::spawn(move || for mut request in server.incoming_requests() {
+            let mut body = String::new();
+            request.as_reader().read_to_string(&mut body).unwrap();
+            let words: Vec<_> = url::form_urlencoded::parse(body.as_bytes()).filter(|(k, _)| k == "q").map(|(_, w)| serde_json::json!([format!("{w}!"), "fr"])).collect();
+            let busy = request.url().contains("tl=de");
+            let answer = if busy { "<html>sorry</html>".to_owned() } else { serde_json::json!(words).to_string() };
+            let _ = request.respond(tiny_http::Response::from_string(answer).with_status_code(if busy { 429 } else { 200 }));
+        });
+        assert_eq!(ask_free(&api, &["me & you", "\u{f1}"], "hi").unwrap(), ["me & you!", "\u{f1}!"]);
+        assert_eq!(ask_free(&api, &["one"], "hi").unwrap(), ["one!"]);
+        assert!(ask_free(&api, &["a"], "de").unwrap_err().contains("later"));
+    }
+    #[cfg(feature = "desktop")]
+    #[test]
+    #[ignore = "asks Google"]
+    fn google_translates_a_song_for_free() {
+        let song = ["Alouette, gentille alouette", "Je te plumerai", "", "Je te plumerai la t\u{ea}te", "Alouette, gentille alouette"];
+        for (to, _) in LANGUAGES {
+            let t = translate(&song, to).unwrap();
+            println!("{to}: {:?}", t.lines);
+            assert!(t.lines.len() == 5 && t.lines[2].is_empty() && t.lines[0] == t.lines[4] && (to == "fr" || !t.lines[1].is_empty()), "{to}");
+        }
     }
 }

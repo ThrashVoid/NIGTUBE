@@ -119,9 +119,9 @@ Set SKEWPLAY_TRACE=1 to print phase timings to stderr (release builds have no co
 
 ## Translation, Discord and Last.fm
 
-All three are off until they are set up in Settings, and each needs something only you can make.
+All three are off until you turn them on in Settings. Discord and Last.fm each need something only you can make; translation doesn't.
 
-- **Lyrics translation** (`src/translate.rs`) shows each line in another language under the original, in every lyrics style. It uses Google's Cloud Translation API with your own API key, kept in Windows Credential Manager. The words of the songs you play are sent to Google. A translation is kept with the saved lyrics, so a song is translated once. The languages offered are those the text renderer draws properly; it doesn't shape scripts such as Hindi, Telugu or Arabic yet.
+- **Lyrics translation** (`src/translate.rs`) shows each line in another language under the original, in every lyrics style, in 43 languages. It is free and needs no key: it asks Google Translate through the address its browser extension uses, which Google doesn't promise to keep open and which can refuse for a while. With your own Google Cloud key, kept in Windows Credential Manager, it uses the Cloud Translation API instead. Either way the words of the songs you play are sent to Google. A translation is kept with the saved lyrics, so a song is translated once.
 - **Discord** (`src/discord.rs`) shows the song, artist, cover and time as "Listening to". It talks to the Discord app over its local pipe and needs an application ID from https://discord.com/developers/applications. Builds made with `SKEWPLAY_DISCORD_APP_ID` set have it built in.
 - **Last.fm** (`src/lastfm.rs`) gets the playing song, and adds songs of more than 30 seconds to your history after half their length or four minutes of real listening. Songs heard offline wait in `lastfm-waiting.json` for up to two weeks. It needs an API key and shared secret from https://www.last.fm/api/account/create, kept in Windows Credential Manager with the session. Builds made with `SKEWPLAY_LASTFM_KEY` and `SKEWPLAY_LASTFM_SECRET` set have them built in.
 

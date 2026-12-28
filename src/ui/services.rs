@@ -66,7 +66,7 @@ impl SkewPlay {
             });
             return;
         }
-        note(ui, "Google asks for a key of your own, from a Google Cloud project with the Cloud Translation API turned on. SkewPlay keeps it in Windows Credential Manager.");
+        note(ui, "Not needed. Only if the free translation often takes a break: a key from a Google Cloud project with the Cloud Translation API turned on. SkewPlay keeps it in Windows Credential Manager.");
         ui.add_space(space::S);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;

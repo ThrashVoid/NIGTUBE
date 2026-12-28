@@ -23,8 +23,12 @@ impl SkewPlay {
             send(ViewportCommand::MinInnerSize(MIN_WINDOW.into()));
             if let Some(at) = before.at { send(ViewportCommand::OuterPosition(at)); }
             if before.maximized { send(ViewportCommand::Maximized(true)); }
+            // Windows knows its exact place, also the one under a maximized window.
+            self.place_again = self.place.is_some();
+            ctx.request_repaint();
             return;
         }
+        self.window_moved();
         let (before, monitor) = ctx.input(|i| {
             let v = i.viewport();
             (Before { size: v.inner_rect.map(|r| r.size()), at: v.outer_rect.map(|r| r.min), maximized: v.maximized == Some(true) }, v.monitor_size)

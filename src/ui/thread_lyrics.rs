@@ -203,7 +203,7 @@ impl SkewPlay {
             let target = targets[n] + self.thread_scroll;
             let spring = self.thread_springs[b.index].get_or_insert(Spring { offset: if animate { target + 28. } else { target }, velocity: 0. });
             if animate {
-                step(spring, target, if manual { 420. } else { 190. }, dt);
+                step(spring, target, if manual { 1200. } else { 190. }, dt);
                 if (spring.offset - target).abs() > 0.3 || spring.velocity.abs() > 0.3 { moving = true; }
             } else {
                 *spring = Spring { offset: target, velocity: 0. };

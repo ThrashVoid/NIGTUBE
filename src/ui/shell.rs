@@ -88,9 +88,9 @@ pub fn shell_layout(screen: Rect, look: Look, rail: bool, player: f32) -> Shell 
     Shell { page, head, dock, rail, side }
 }
 
-/// The width of Mosaic's pill, how many of its places show their name, and its search field's width.
+/// The width of Mosaic's pill, which leaves room at both ends for Now Playing's buttons, how many of its places show their name, and its search field's width.
 pub fn pill_plan(room: f32) -> (f32, usize, f32) {
-    if room >= 1240. { (1010., 5, 230.) } else if room >= 1060. { (900., 3, 220.) } else { ((room - 48.).min(760.), 0, 250.) }
+    if room >= 1240. { (1010., 5, 230.) } else if room >= 1100. { (900., 3, 220.) } else { ((room - 230.).min(760.), 0, 250.) }
 }
 
 /// What the hour calls for.
@@ -429,8 +429,8 @@ impl SkewPlay {
         let icon = if percent < 0.5 { Icon::Muted } else if percent < 50. { Icon::VolumeLow } else { Icon::Volume };
         let button = icons::button(ui, icon, &format!("Volume {percent:.0}%"));
         if button.contains_pointer() {
-            let turned = ui.input(|i| i.raw_scroll_delta.y);
-            if turned != 0. { self.set_volume_percent((percent + turned.signum() * 4.).clamp(0., 100.)); }
+            let turned = self.wheel.notches;
+            if turned != 0. { self.set_volume_percent((percent + turned * 4.).clamp(0., 100.)); }
         }
         egui::Popup::menu(&button).align(egui::RectAlign::TOP).gap(space::XL).width(280.).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
             ui.set_width(280.);

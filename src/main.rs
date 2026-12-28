@@ -30,6 +30,8 @@ mod stream_audio;
 mod player_api;
 mod trace;
 mod translate;
+mod wheel;
+mod window;
 mod palette;
 mod presentation;
 mod queue;
@@ -87,10 +89,12 @@ fn main() -> eframe::Result {
     if !["--render-preview","--online-check","--bridge-check","--integration-report"].iter().any(|a|trace::flag(a)) && !tray::only_copy(hidden) { return Ok(()); }
     native::init();
     let size=std::env::args().position(|a|a=="--preview-size").and_then(|i|std::env::args().nth(i+1)).and_then(|v|v.split_once('x').and_then(|(w,h)|Some([w.parse::<f32>().ok()?,h.parse::<f32>().ok()?]))).unwrap_or([1460.,960.]);
+    // The window opens as it was left: maximized, or at its own size and place (see `window`).
+    let maximized = window::Place::load(&native::preferences()).is_none_or(|p| p.maximized);
     let mut viewport = egui::ViewportBuilder::default()
             .with_title("SkewPlay")
             .with_icon(brand::icon())
-            .with_maximized(!preview && !hidden)
+            .with_maximized(maximized && !preview && !hidden)
             .with_visible(!preview)
             .with_inner_size(size)
             // Fits a 1366×768 laptop at 125% and a 1080p one at 150%, taskbar and title bar included.
@@ -266,6 +270,13 @@ struct SkewPlay {
     /// Started without a window, which goes away once eframe has shown it (see `main`).
     #[cfg_attr(not(all(windows,feature="desktop")),allow(dead_code))]
     hide_first: bool,
+    /// Where the window was last, for the next start.
+    place: Option<window::Place>,
+    /// The window goes back there, now that it isn't the mini player any more.
+    place_again: bool,
+    was_minimized: bool,
+    #[cfg(all(windows,feature="desktop"))]
+    hwnd: Option<windows::Win32::Foundation::HWND>,
     /// Closing the window keeps SkewPlay by the clock, playing.
     background: bool,
     /// Where the window goes was explained once.
@@ -368,6 +379,9 @@ struct SkewPlay {
     tapped: Option<(f64, bool)>,
     /// A menu or a dialog was open over the lyrics a frame ago.
     over: bool,
+    /// The pointer went down while a click would pause the song.
+    tap_began: bool,
+    pub(crate) wheel: wheel::Wheel,
     /// How hard the words on the screen are sung.
     stressed: stress::Stressed,
     /// What `now.json` last said, the position in it and when that was.
@@ -445,11 +459,17 @@ impl SkewPlay {
         #[cfg(all(windows,feature="desktop"))]
         let lock_screen = desktop.as_ref().map(|d| lockscreen::LockScreen::new(d.window()));
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
+        let place=window::Place::load(&preferences);
+        #[cfg(all(windows,feature="desktop"))]
+        let hwnd=window::handle(cc).filter(|_|!trace::flag("--render-preview"));
+        // Nothing of it is on screen before the first frame is drawn.
+        #[cfg(all(windows,feature="desktop"))]
+        if let Some(hwnd)=hwnd.filter(|_|!hide_first){window::put(hwnd,place,false);}
         #[cfg(all(windows,feature="desktop"))]
         let tray = if std::env::args().any(|a|a=="--render-preview") {None} else {
             let tx=tx.clone();
             tray::refresh_start();
-            tray::Tray::new(cc,hide_first,move |event|{let _=tx.send(Message::Tray(event));}).map_err(|e|eprintln!("No icon by the clock: {e}")).ok()
+            tray::Tray::new(cc,hide_first.then_some(place),move |event|{let _=tx.send(Message::Tray(event));}).map_err(|e|eprintln!("No icon by the clock: {e}")).ok()
         };
         #[cfg(all(windows,feature="desktop"))]
         // The online player (a WebView2 page) costs well over 100 MB, so it is only opened when a
@@ -531,6 +551,11 @@ impl SkewPlay {
             lock_lyrics: preferences["lockLyrics"].as_bool().unwrap_or(true),
             lock_told: String::new(),
             hide_first,
+            place,
+            place_again: false,
+            was_minimized: false,
+            #[cfg(all(windows,feature="desktop"))]
+            hwnd,
             background: preferences["background"].as_bool().unwrap_or(true),
             background_told: preferences["backgroundTold"].as_bool().unwrap_or(false),
             #[cfg(all(windows,feature="desktop"))]
@@ -618,6 +643,8 @@ impl SkewPlay {
             clean: preferences["hideExplicit"].as_bool().unwrap_or(false),
             tapped: None,
             over: false,
+            tap_began: false,
+            wheel: Default::default(),
             stressed: Default::default(),
             told_others: Default::default(),
             lyrics_offsets: serde_json::from_value(preferences["lyricsOffsets"].clone()).unwrap_or_default(),
@@ -1118,7 +1145,7 @@ impl SkewPlay {
     fn translate_lyrics(&mut self) {
         #[cfg(feature = "desktop")]
         {
-            if !self.translate || !self.full_player || self.preview_path.is_some() || !translate::has_key() { return; }
+            if !self.translate || !self.full_player || self.preview_path.is_some() { return; }
             let Some(lyrics) = self.lyrics.as_ref().filter(|l| !l.instrumental && (l.synced || !l.plain.is_empty())) else { return };
             if lyrics.translation.as_ref().is_some_and(|t| t.to == self.translate_to) { return; }
             let wanted = (self.lyrics_key.clone(), self.translate_to.clone());
@@ -1145,8 +1172,6 @@ impl SkewPlay {
         let language = translate::name(&self.translate_to).unwrap_or_default();
         if let Some(t) = self.translation() { return t.nothing_new().then(|| format!("Already in {language}")); }
         if !self.translate_error.is_empty() { return Some(self.translate_error.clone()); }
-        #[cfg(feature = "desktop")]
-        if !translate::has_key() { return Some("Translation needs a key: see Settings".into()); }
         self.translating.is_some().then(|| "Translating…".to_owned())
     }
     /// Looks up the next song's lyrics once this song's are here.
@@ -1174,7 +1199,8 @@ impl SkewPlay {
             match message {
                 Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
                 #[cfg(all(windows,feature="desktop"))]
-                Message::Tray(tray::Event::Opened) => {}
+                // Opened while it was still starting out of sight: then it stays.
+                Message::Tray(tray::Event::Opened) => self.hide_first = false,
                 #[cfg(all(windows,feature="desktop"))]
                 Message::Tray(tray::Event::Quit) => self.quit(ctx),
                 #[cfg(all(windows,feature="desktop"))]
@@ -1600,6 +1626,8 @@ impl SkewPlay {
             }
             Look::Mosaic => {
                 self.mosaic_head(ctx, head, page);
+                // Nothing in Now Playing may lie over the pill and take its clicks.
+                if self.full_player { ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new("head"))); }
                 let needed = self.has_player() && !self.full_player && !(self.has_wall() && self.large_in_sight);
                 let shown = ctx.animate_bool_with_time(egui::Id::new("mosaic-player"), needed, step * 4.);
                 let shown = 1. - (1. - shown).powi(3);
@@ -1711,6 +1739,11 @@ impl SkewPlay {
     pub(crate) fn tap_on(&mut self, ctx: &egui::Context, screen: egui::Rect, taken: &[egui::Rect]) {
         // Something open over the view is what the click was for, if only to close it.
         let over = self.over;
+        // A click that began on something else, such as the button to full screen, isn't one on this.
+        let (down, up) = ctx.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
+        let began = self.tap_began || down;
+        self.tap_began = began && !up;
+        if up && !began { return; }
         self.over = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer().is_some());
         if over || self.over || self.snapshot.current.is_none() { return; }
         let at = ctx.input(|i| i.pointer.primary_clicked().then(|| i.pointer.interact_pos()).flatten());
@@ -1767,7 +1800,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -1813,10 +1846,19 @@ impl SkewPlay {
         self.show_notice(&format!("Skipped “{}”: it couldn't be played", lyrics::clean(&failed).0), Some(NoticeAction::Queue));
         self.start(next);
     }
+    /// Whether the window has another place now than the one that is remembered, and remembers it.
+    fn window_moved(&mut self) -> bool {
+        #[cfg(all(windows, feature = "desktop"))]
+        if let Some(now) = self.hwnd.filter(|_| self.mini.is_none() && !self.place_again).and_then(window::now) {
+            return self.place.replace(now) != Some(now);
+        }
+        false
+    }
     /// Keeps the queue and the place in the song on disk, for the next time SkewPlay opens.
     fn save_session(&mut self, now: bool) {
         if self.preview_path.is_some() || (!now && self.saved_at.elapsed() < std::time::Duration::from_secs(5)) { return; }
         self.saved_at = std::time::Instant::now();
+        if self.window_moved() { self.save_preferences(); }
         #[cfg(feature = "desktop")]
         {
             if trace::flag("--online-check") || trace::flag("--bridge-check") { return; }
@@ -2056,6 +2098,12 @@ impl eframe::App for SkewPlay {
             self.online_player(ctx, frame);
             return;
         }
+        // Back from the taskbar by another way than its own button, winit would go on taking the
+        // window for minimized, and full screen would keep the title bar.
+        let small = minimized(ctx);
+        if std::mem::replace(&mut self.was_minimized, small) && !small { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false)); }
+        #[cfg(all(windows, feature = "desktop"))]
+        if self.mini.is_none() && std::mem::take(&mut self.place_again) { if let Some(hwnd) = self.hwnd { window::put(hwnd, self.place, true); } }
         // Minimized, only the state above is kept up to date; there is nothing to draw.
         if minimized(ctx) && !self.needs_native_views() { return; }
         if ctx.style().animation_time!=if self.live{theme::MOTION}else{0.}{ctx.style_mut(|s|theme::set_motion(s,self.live));}
@@ -2122,7 +2170,8 @@ impl eframe::App for SkewPlay {
         }
         self.online_player(ctx, frame);
     }
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if self.wheel.glide(raw, self.live) { ctx.request_repaint(); }
         // Previews render without the real pointer; a fixture may place one to show hover states.
         if self.preview_path.is_some() {
             raw.events.retain(|e|!matches!(e,egui::Event::PointerMoved(_)|egui::Event::PointerButton{..}|egui::Event::MouseWheel{..}|egui::Event::PointerGone));
@@ -2138,6 +2187,7 @@ impl eframe::App for SkewPlay {
         }
     }
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.window_moved();
         #[cfg(feature = "desktop")]
         self.save_preferences();
         self.save_session(true);

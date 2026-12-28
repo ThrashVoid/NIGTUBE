@@ -42,7 +42,7 @@ pub(crate) fn step(spring: &mut Spring, target: f32, stiffness: f32, dt: f32) {
 /// How stiff line `index`'s spring is: lines at and above the sung line move briskly; lines
 /// below it are a little softer the further down they are, which makes the wave.
 pub(crate) fn stiffness(index: usize, active: Option<usize>, manual: bool) -> f32 {
-    if manual { return 420.; }
+    if manual { return 1200.; }
     let below = active.map_or(0, |a| index.saturating_sub(a)) as f32;
     150. / (1. + 0.16 * below.min(10.))
 }

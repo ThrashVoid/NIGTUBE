@@ -1,5 +1,5 @@
 //! Now Playing: the cover (or the online player's video) and the song, with the lyrics beside
-//! them. In full screen what floats over them leaves while nobody moves the pointer.
+//! them. What floats over them leaves while nobody moves the pointer.
 use super::kinetic::{Face, Style};
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
@@ -9,6 +9,18 @@ use super::shell::Shell;
 use crate::{lyrics, presentation, SkewPlay};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
+/// The two ends of the top row: the way back, and the lyrics' tools. In Mosaic the pill is in the
+/// middle, and they keep clear of it so that all three can be clicked.
+fn tools_ends(look: Look, shell: &Shell) -> (Rect, Rect) {
+    if look == Look::Afterglow { return shell.head.split_left_right_at_fraction(0.25); }
+    let (top, bottom) = (shell.head.top() + 7., shell.head.bottom() - 7.);
+    // Beside a wide pill they move closer to the window's edges.
+    let beside = shell.head.left() - 10. - shell.page.left();
+    let edge = shell.side.min(beside - 124.).max(6.);
+    (Rect::from_min_max(Pos2::new(shell.page.left() + edge, top), Pos2::new(shell.head.left() - 10., bottom)),
+     Rect::from_min_max(Pos2::new(shell.head.right() + 10., top), Pos2::new(shell.page.right() - edge, bottom)))
+}
+
 impl SkewPlay {
     /// Whether the window is in operating-system full screen right now.
     pub(crate) fn os_fullscreen(ctx: &egui::Context) -> bool {
@@ -16,15 +28,19 @@ impl SkewPlay {
         *PREVIEW.get_or_init(|| std::env::args().any(|a| a == "--preview-fullscreen")) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
     }
 
-    /// The top row of Now Playing in Afterglow: the way back, and what the lyrics can do.
-    fn full_tools(&mut self, ctx: &egui::Context, top: Rect, shown: f32) {
-        Self::region(ctx, "full-tools", top.expand(4.), egui::Margin::same(4), |ui| {
+    /// The top row of Now Playing: the way back at `ends.0`, and what the lyrics can do at `ends.1`.
+    fn full_tools(&mut self, ctx: &egui::Context, ends: (Rect, Rect), shown: f32) {
+        Self::region(ctx, "full-back", ends.0.expand(4.), egui::Margin::same(4), |ui| {
             ui.set_opacity(shown);
             ui.horizontal_centered(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S;
-                if buttons::pill(ui, Some(Icon::ChevronDown), "Library", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Back to library (Esc)").clicked() { self.close_full_player(ctx); }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.spacing_mut().item_spacing.x = space::XS; self.lyrics_tools(ctx, ui, top.bottom()); });
+                let words = ends.0.width() >= 122.;
+                let back = if words { buttons::pill(ui, Some(Icon::ChevronDown), "Library", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Back to library (Esc)") } else { icons::button(ui, Icon::ChevronDown, "Back to library (Esc)") };
+                if back.clicked() { self.close_full_player(ctx); }
             });
+        });
+        Self::region(ctx, "full-tools", ends.1.expand(4.), egui::Margin::same(4), |ui| {
+            ui.set_opacity(shown);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| { ui.spacing_mut().item_spacing.x = space::XS; self.lyrics_tools(ctx, ui, ends.1.bottom()); });
         });
     }
 
@@ -86,7 +102,7 @@ impl SkewPlay {
                         });
                     });
                     if let Some(note) = self.translation_note() {
-                        ui.label(text(note, Type::Caption));
+                        ui.add(egui::Label::new(text(note, Type::Caption)).truncate());
                         if !self.translate_error.is_empty() && buttons::pill(ui, None, "Try again", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.set_translation(true, None); }
                         ui.add_space(space::S);
                     }
@@ -113,11 +129,16 @@ impl SkewPlay {
         let online = crate::embedded::active();
         #[cfg(not(all(windows, feature = "desktop")))]
         let online = false;
-        let resting = fullscreen && !online && self.live && self.snapshot.playing && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !egui::Popup::is_any_open(ctx) && !self.queue_open;
+        // What floats over the lyrics leaves a moment after the pointer last moved, in the window as
+        // in full screen, and is back as soon as it moves. The dock stays while it is pointed at.
+        let on_dock = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| self.look == Look::Afterglow && shell.dock.contains(p));
+        let resting = !online && self.live && self.snapshot.playing && self.snapshot.current.is_some() && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !on_dock && !egui::Popup::is_any_open(ctx) && !self.queue_open;
         let away = ctx.animate_bool_with_time(egui::Id::new("now-rest"), resting, if self.live { 0.45 } else { 0. });
-        if away > 0.9 && resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
+        if fullscreen && away > 0.9 && resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
         self.background(ctx, screen, &[]);
-        let floats = if away > 0.5 { [Rect::NOTHING; 2] } else { [shell.head, shell.dock] };
+        let ends = tools_ends(self.look, &shell);
+        // A click on these is for them and never for the song.
+        let floats = if away > 0.5 { [Rect::NOTHING; 2] } else { [ends.0.union(ends.1).expand(4.).union(shell.head), shell.dock] };
         let has_song = self.snapshot.current.is_some();
         let stage = self.lyrics_style.moves() && !online && has_song;
         if self.look == Look::Mosaic && !online && !fullscreen {
@@ -131,9 +152,8 @@ impl SkewPlay {
         }
         if away < 0.98 {
             if self.look == Look::Afterglow || online || fullscreen {
-                let row = if self.look == Look::Afterglow { shell.head } else { Rect::from_min_max(Pos2::new(shell.page.left() + shell.side, shell.head.top() + 7.), Pos2::new(shell.page.right() - shell.side, shell.head.bottom() - 7.)) };
-                // In Mosaic the pill is in the middle, between the two ends of this row.
-                self.full_tools(ctx, row.translate(Vec2::new(0., -90. * away)), 1. - away);
+                let up = Vec2::new(0., -90. * away);
+                self.full_tools(ctx, (ends.0.translate(up), ends.1.translate(up)), 1. - away);
             }
             self.chrome(ctx, &shell, 1., away);
         }
@@ -195,9 +215,9 @@ impl SkewPlay {
                 self.short_controls(ui, row);
             }
         });
-        if fullscreen { self.tap_on(ctx, page, &[floats[0], floats[1], Rect::from_min_max(cover.left_bottom(), Pos2::new(cover.right() + 8., bottom))]); self.tap_sign(ctx, page.center()); }
+        if fullscreen { self.tap_on(ctx, page, &[floats[0], floats[1], Rect::from_min_max(cover.left_bottom() - Vec2::new(8., 0.), Pos2::new(cover.right() + 8., bottom))]); self.tap_sign(ctx, page.center()); }
         let gap = (page.width() * 0.05).clamp(32., 110.);
-        let words = Rect::from_min_max(Pos2::new(cover.right() + gap, shell.head.bottom() + 6.), Pos2::new(page.right() - shell.side * 0.7, if self.look == Look::Mosaic { page.bottom() - 12. } else { shell.dock.top() - 6. + (page.bottom() - shell.dock.top()) * away }));
+        let words = Rect::from_min_max(Pos2::new(cover.right() + gap, shell.head.bottom() + if self.look == Look::Mosaic { 22. } else { 6. }), Pos2::new(page.right() - shell.side * 0.7, if self.look == Look::Mosaic { page.bottom() - 12. } else { shell.dock.top() - 6. + (page.bottom() - shell.dock.top()) * away }));
         self.lyrics_in(ctx, words, fullscreen);
     }
 
@@ -251,5 +271,18 @@ impl SkewPlay {
                 theme::paint_line(ui.painter(), Pos2::new(foot.right() - (foot.width() * 0.5) * (1. - named), foot.center().y), if named > 0.5 { egui::Align2::RIGHT_CENTER } else { egui::Align2::CENTER_CENTER }, &words, egui::FontId::proportional(17.), tone.gamma_multiply(fresh), foot.width() * 0.52);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_top_row_keeps_clear_of_the_pill() {
+        for width in [900., 1060., 1240., 1280., 1366., 1536., 1920., 3440.] {
+            let shell = super::super::shell::shell_layout(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 800.)), Look::Mosaic, false, 1.);
+            let (back, tools) = tools_ends(Look::Mosaic, &shell);
+            for end in [back, tools] { assert!(!end.expand(4.).intersects(shell.head) && shell.page.contains_rect(end) && end.width() >= 2. * size::HIT, "{width}: {end:?}"); }
+        }
     }
 }

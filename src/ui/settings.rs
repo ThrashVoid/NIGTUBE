@@ -80,18 +80,16 @@ impl SkewPlay {
         let mut on = self.translate;
         buttons::switch(ui, &mut on, "Translate lyrics");
         if on != self.translate { self.set_translation(on, None); }
-        note(ui, "Shows each line in your language under the original. The words of the songs you play are sent to Google Translate.");
+        note(ui, "Shows each line in your language under the original. Free, with nothing to set up. The words of the songs you play are sent to Google Translate.");
         if self.translate {
             ui.add_space(space::S);
             let mut chosen = None;
             buttons::select(ui, 240., crate::translate::name(&self.translate_to).unwrap_or_default(), "Language", |ui| {
-                let mut all = crate::translate::LANGUAGES;
-                all.sort_by_key(|(_, name)| *name);
-                for (code, name) in all { if buttons::select_option(ui, code == self.translate_to, name).clicked() { chosen = Some(code); } }
+                for (code, name) in crate::translate::LANGUAGES { if buttons::select_option(ui, code == self.translate_to, name).clicked() { chosen = Some(code); } }
             });
             if chosen.is_some() { self.set_translation(true, chosen); }
             #[cfg(feature = "desktop")]
-            self.translation_key(ui);
+            buttons::disclosure(ui, ui.id().with("translation-key"), "Use your own Google key", |ui| self.translation_key(ui));
         }
 
         section(ui, "Playback");

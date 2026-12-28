@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, RECT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
+use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_BINARY, REG_SZ, RRF_RT_REG_BINARY, RRF_RT_REG_SZ};
 use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
 use windows::Win32::UI::Shell::*;
@@ -41,7 +41,9 @@ struct Hook {
     look: RefCell<Look>,
     hidden: Cell<bool>,
     /// Started out of sight, so the window has no proper place yet.
-    unplaced: Cell<bool>,
+    unplaced: Cell<Option<Option<crate::window::Place>>>,
+    /// When the title bar last went or came back, for full screen.
+    reframed: Cell<Option<Instant>>,
     painted: Cell<Instant>,
     tried: Cell<Instant>,
     /// How often in a row the app did nothing when it should have.
@@ -95,6 +97,10 @@ impl Hook {
             }
         }
     }
+    /// In full screen, or on the way into it or back.
+    fn changing_frame(&self) -> bool {
+        self.reframed.get().is_some_and(|t| t.elapsed() < Duration::from_millis(700)) || unsafe { GetWindowLongW(self.hwnd, GWL_STYLE) } as u32 & WS_CAPTION.0 != WS_CAPTION.0
+    }
     fn hide(&self) {
         if self.hidden.replace(true) { return; }
         // Not right now: the app asks for this while it paints.
@@ -124,19 +130,10 @@ impl Hook {
         unsafe {
             let _ = EndMenu();
             if self.hidden.replace(false) { let _ = KillTimer(Some(self.hwnd), TICK); }
-            if self.unplaced.replace(false) {
-                let mut area = RECT::default();
-                let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default());
-                let (w, h) = (area.right - area.left, area.bottom - area.top);
-                let place = WINDOWPLACEMENT {
-                    length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
-                    showCmd: SW_SHOWMAXIMIZED.0 as u32,
-                    rcNormalPosition: RECT { left: area.left + w / 10, top: area.top + h / 10, right: area.right - w / 10, bottom: area.bottom - h / 10 },
-                    ..Default::default()
-                };
-                let _ = SetWindowPlacement(self.hwnd, &place);
-            }
-            let _ = ShowWindow(self.hwnd, if IsIconic(self.hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+            if let Some(place) = self.unplaced.take() { crate::window::put(self.hwnd, place, true); }
+            let _ = ShowWindow(self.hwnd, SW_SHOW);
+            // As the taskbar does it, so that winit hears of it too. A maximized window is maximized again.
+            if IsIconic(self.hwnd).as_bool() { SendMessageW(self.hwnd, WM_SYSCOMMAND, Some(WPARAM(SC_RESTORE as usize)), None); }
             let _ = SetForegroundWindow(self.hwnd);
         }
         self.ctx.request_repaint();
@@ -211,11 +208,24 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
             }
             return LRESULT(0);
         }
+        // Undocumented messages that have Windows draw the title bar of its classic look, as it does
+        // for a moment on the way into full screen and back. The real one is not drawn by the window.
+        WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => return LRESULT(0),
+        WM_STYLECHANGING if wp.0 as i32 == GWL_STYLE.0 => {
+            let style = &*(lp.0 as *const STYLESTRUCT);
+            if (style.styleOld ^ style.styleNew) & WS_CAPTION.0 != 0 { hook.reframed.set(Some(Instant::now())); }
+        }
+        WM_NCPAINT | WM_NCACTIVATE if hook.changing_frame() => {
+            // -1 leaves the frame as it is and only passes on whether the window is in use.
+            return if msg == WM_NCPAINT { LRESULT(0) } else { DefSubclassProc(hwnd, msg, wp, LPARAM(-1)) };
+        }
         WM_NCDESTROY => { let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS); }
         _ => {}
     }
     DefSubclassProc(hwnd, msg, wp, lp)
 }
+const WM_NCUAHDRAWCAPTION: u32 = 0xae;
+const WM_NCUAHDRAWFRAME: u32 = 0xaf;
 /// `NIN_SELECT` with the keyboard bit.
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
@@ -232,14 +242,14 @@ fn small_icon() -> Result<HICON, String> {
 }
 
 impl Tray {
-    pub fn new(cc: &eframe::CreationContext<'_>, unplaced: bool, send: impl Fn(Event) + 'static) -> Result<Self, String> {
+    pub fn new(cc: &eframe::CreationContext<'_>, unplaced: Option<Option<crate::window::Place>>, send: impl Fn(Event) + 'static) -> Result<Self, String> {
         let RawWindowHandle::Win32(handle) = cc.window_handle().map_err(|e| e.to_string())?.as_raw() else { return Err("Not a Windows window".into()) };
         let hwnd = HWND(handle.hwnd.get() as *mut _);
         let hook = Rc::new(Hook {
             hwnd, ctx: cc.egui_ctx.clone(), send: Box::new(send), icon: small_icon()?, show: show_message(),
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
             look: Default::default(), hidden: Cell::new(false), unplaced: Cell::new(unplaced),
-            painted: Cell::new(Instant::now()), tried: Cell::new(Instant::now()), silent: Cell::new(0),
+            reframed: Cell::new(None), painted: Cell::new(Instant::now()), tried: Cell::new(Instant::now()), silent: Cell::new(0),
         });
         if !unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, Rc::as_ptr(&hook) as usize) }.as_bool() { return Err("Could not listen to the window".into()); }
         Ok(Self(hook))
