@@ -173,8 +173,9 @@ impl SkewPlay {
             let c = art.right_bottom() + Vec2::new(-28., -28. + 6. * (1. - hover));
             p.circle_filled(c + Vec2::new(0., 2.), 21., Color32::from_black_alpha((90. * hover) as u8));
             p.circle_filled(c, 20., color::PRIMARY.gamma_multiply(hover));
-            let glyph = if current && self.snapshot.playing { Icon::Pause } else if collection { Icon::Forward } else { Icon::Play };
-            icons::paint(p, Rect::from_center_size(c + Vec2::new(if glyph == Icon::Play { 1.5 } else { 0. }, 0.), Vec2::splat(15.)), glyph, color::ON_PRIMARY.gamma_multiply(hover));
+            let ink = color::ON_PRIMARY.gamma_multiply(hover);
+            if collection { icons::paint(p, Rect::from_center_size(c, Vec2::splat(15.)), Icon::Forward, ink); }
+            else { icons::Change::of(ui.ctx(), response.id, current && self.snapshot.playing).paint(p, c, 15., ink); }
         }
         // Overflow menu (also available on right-click).
         let more_rect = Rect::from_min_size(art.right_top() + Vec2::new(-42., 6.), Vec2::splat(size::HIT));

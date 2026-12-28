@@ -1628,7 +1628,10 @@ impl SkewPlay {
         let r = if self.live { 34. + 12. * (1. - (1. - t).powi(3)) } else { 40. };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("tap-sign")));
         painter.circle_filled(middle, r, egui::Color32::from_black_alpha((150. * fade) as u8));
-        icons::paint(&painter, egui::Rect::from_center_size(middle, egui::Vec2::splat(r * 0.95)), if playing { icons::Icon::Play } else { icons::Icon::Pause }, egui::Color32::from_white_alpha((235. * fade) as u8));
+        // The sign it was turns into the one it is.
+        let change = icons::Change { playing, along: if self.live { (t * 1.7).min(1.) } else { 1. } };
+        change.ring(&painter, middle, r, egui::Color32::WHITE.gamma_multiply(fade));
+        change.paint(&painter, middle, r * 0.95, egui::Color32::from_white_alpha((235. * fade) as u8));
         ctx.request_repaint();
     }
     /// Goes to where the words timed at `time` are sung.

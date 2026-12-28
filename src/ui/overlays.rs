@@ -63,12 +63,15 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(space::S);
 }
 
+/// The layer of the list under the search field.
+pub(super) const SUGGESTIONS: &str = "search-suggestions";
+
 impl SkewPlay {
     pub(crate) fn suggestions_popup(&mut self, ctx: &egui::Context, bounds: Rect) {
         if !self.suggestions.open { return; }
         let mut chosen = None;
         let items = self.suggestions.items.clone();
-        let popup = egui::Area::new(egui::Id::new("search-suggestions")).order(egui::Order::Foreground).fixed_pos(bounds.left_bottom() + Vec2::new(0., space::S)).show(ctx, |ui| {
+        let popup = egui::Area::new(egui::Id::new(SUGGESTIONS)).order(egui::Order::Foreground).fixed_pos(bounds.left_bottom() + Vec2::new(0., space::S)).show(ctx, |ui| {
             panel_frame(ctx).corner_radius(radius::L).inner_margin(space::S).show(ui, |ui| {
                 ui.set_width(bounds.width() - 2. * space::S);
                 ui.spacing_mut().item_spacing.y = 2.;

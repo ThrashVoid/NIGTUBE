@@ -158,7 +158,9 @@ impl SkewPlay {
                     let local = self.suggestion_terms();
                     self.suggestions.edit(&self.query, local, std::time::Instant::now());
                 }
-                if input.lost_focus() && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
+                // A click on a suggestion takes the focus away before it is one: it still counts.
+                let on_list = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.id == egui::Id::new(super::overlays::SUGGESTIONS));
+                if input.lost_focus() && !on_list && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
                 if let Some(wait) = self.suggestions.due(std::time::Instant::now()) { ctx.request_repaint_after(wait); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.account_button(ui);
@@ -731,10 +733,9 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
         let pointer = if response.hovered() { ui.ctx().pointer_hover_pos() } else { None };
         let tint = if enabled { color::PRIMARY } else { crate::theme::state::DISABLED };
         buttons::liquid(ui.painter(), r, hit * 0.5, &buttons::Liquid { tint, body: if enabled { 0.92 } else { 1. }, hover, down, pointer });
-        let glyph = if playing { Icon::Pause } else { Icon::Play };
-        let g = (hit * 0.42).round();
-        let offset = if playing { 0. } else { g * 0.06 };
-        icons::paint(ui.painter(), Rect::from_center_size(c + Vec2::new(offset, 0.), Vec2::splat(g)), glyph, if enabled { color::ON_PRIMARY } else { color::TEXT_DISABLED });
+        let change = icons::Change::of(ui.ctx(), response.id, playing);
+        if enabled { change.ring(ui.painter(), c, hit * 0.5, theme::accent(ui.ctx())); }
+        change.paint(ui.painter(), c, (hit * 0.42).round(), if enabled { color::ON_PRIMARY } else { color::TEXT_DISABLED });
         if enabled && response.has_focus() {
             ui.painter().circle_stroke(c, hit * 0.5 + theme::FOCUS_GAP + 1., egui::Stroke::new(theme::FOCUS_WIDTH, color::FOCUS));
         }

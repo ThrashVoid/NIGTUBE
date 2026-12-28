@@ -244,6 +244,47 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     }
 }
 
+/// Play turning into Pause, or back: the triangle parts in the middle and its halves become the
+/// two bars. `playing` is where it goes to, and `along` how far it is, from 0 to 1.
+#[derive(Clone, Copy, Debug)]
+pub struct Change { pub playing: bool, pub along: f32 }
+impl Change {
+    /// The change of the button `id`, which starts whenever `playing` turns.
+    pub fn of(ctx: &egui::Context, id: egui::Id, playing: bool) -> Self {
+        // Without animations this is over at once.
+        let t = ctx.animate_bool_with_time(id.with("play-pause"), playing, ctx.style().animation_time * 2.6);
+        Self { playing, along: if playing { t } else { 1. - t } }
+    }
+    /// How much of a pause sign it is. It runs a little past its end and comes back.
+    fn paused(self) -> f32 {
+        let t = self.along.clamp(0., 1.) - 1.;
+        let on = 1. + 2.4 * t * t * t + 1.4 * t * t;
+        if self.playing { on } else { 1. - on }
+    }
+    /// The corners of its two halves, in a square from 0 to 1.
+    fn halves(self) -> [[(f32, f32); 4]; 2] {
+        // Just over half each, so that no seam shows between them.
+        const PLAY: [[(f32, f32); 4]; 2] = [[(0.29, 0.14), (0.61, 0.332), (0.61, 0.668), (0.29, 0.86)], [(0.57, 0.308), (0.89, 0.49), (0.89, 0.51), (0.57, 0.692)]];
+        const PAUSE: [[(f32, f32); 4]; 2] = [[(0.25, 0.17), (0.42, 0.17), (0.42, 0.83), (0.25, 0.83)], [(0.58, 0.17), (0.75, 0.17), (0.75, 0.83), (0.58, 0.83)]];
+        let t = self.paused();
+        [0, 1].map(|h| [0, 1, 2, 3].map(|c| (PLAY[h][c].0 + (PAUSE[h][c].0 - PLAY[h][c].0) * t, PLAY[h][c].1 + (PAUSE[h][c].1 - PLAY[h][c].1) * t.clamp(0., 1.))))
+    }
+    pub fn paint(self, p: &egui::Painter, middle: Pos2, side: f32, color: Color32) {
+        // It dips as it changes, like something pressed.
+        let side = side * (1. - 0.22 * (self.along.clamp(0., 1.) * std::f32::consts::PI).sin());
+        for half in self.halves() {
+            p.add(egui::Shape::convex_polygon(half.map(|(x, y)| middle + Vec2::new(x - 0.5, y - 0.5) * side).to_vec(), color, Stroke::NONE));
+        }
+    }
+    /// A ring of light that leaves a button of this radius as it changes.
+    pub fn ring(self, p: &egui::Painter, middle: Pos2, radius: f32, color: Color32) {
+        let t = self.along;
+        if t <= 0. || t >= 1. { return; }
+        let out = 1. - (1. - t).powi(3);
+        p.circle_stroke(middle, radius * (1. + 0.42 * out), Stroke::new(2.5 * (1. - t), color.gamma_multiply(0.8 * (1. - t))));
+    }
+}
+
 /// A square icon button with the standard hit target.
 pub fn button(ui: &mut egui::Ui, icon: Icon, label: &str) -> egui::Response {
     toggle(ui, icon, label, false)
@@ -278,4 +319,16 @@ pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {
     let t = t.clamp(0., 1.);
     let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
     Color32::from_rgba_premultiplied(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()), m(a.a(), b.a()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn play_and_pause_end_as_their_signs() {
+        let edge = |playing, along| Change { playing, along }.halves();
+        // Two bars with a gap between them, and a triangle without one.
+        for (playing, along) in [(true, 1.), (false, 0.)] { let [a, b] = edge(playing, along); assert!(a[1].0 + 0.1 < b[0].0 && (a[0].1 - a[1].1).abs() < 0.001); }
+        for (playing, along) in [(false, 1.), (true, 0.)] { let [a, b] = edge(playing, along); assert!(a[1].0 > b[0].0 && (b[1].1 - b[2].1).abs() < 0.03); }
+    }
 }
