@@ -64,7 +64,7 @@ What floats is glass drawn by a small GLSL shader (src/glass.rs, src/glass.frag)
 
 Now Playing grows out of the dock's cover in Afterglow, with the cover and lyrics side by side; in Mosaic the cover fills the left of the window, with Lyrics or Up next beside it. In full screen the controls leave after a moment without pointer movement. In narrow windows menu names give way to icons and less used player buttons leave the dock; shuffle and repeat are also in the queue.
 
-Figtree (Afterglow) and Gabarito (Mosaic), both under the SIL Open Font License, are built in, with the installed Segoe UI, Segoe UI Symbols, Segoe UI Emoji and Nirmala behind them for other scripts. Missing system fonts are skipped safely.
+Figtree (Afterglow) and Gabarito (Mosaic), both under the SIL Open Font License, are built in, and so are the symbols of one lyrics style (a selection of the filled Phosphor icons, MIT), with the installed Segoe UI, Segoe UI Symbols, Segoe UI Emoji and Nirmala behind them for other scripts. Missing system fonts are skipped safely.
 
 The accent colour and the full-screen player's backdrop follow the selected song or album artwork. A Rust palette extractor ignores black letterboxing and neutral highlights and chooses the dominant hue; the backdrop mixes that hue into a dark solid colour so text stays readable over any cover. Monochrome covers use a neutral palette. Appearance's Animations switch stops playing indicators, loading shimmer and transitions. WebP cover art is supported alongside JPEG/PNG.
 

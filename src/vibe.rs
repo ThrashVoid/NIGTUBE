@@ -25,13 +25,13 @@ impl Vibe {
     /// Movements that suit it, ordered so that neighbours differ.
     fn styles(self) -> &'static [Style] {
         match self {
-            Self::Tender => &[Style::Haze, Style::Clusters, Style::Wave, Style::Burst],
-            Self::Dreamy => &[Style::Haze, Style::Tunnel, Style::Wave, Style::Layers],
+            Self::Tender => &[Style::Haze, Style::Signs, Style::Clusters, Style::Wave, Style::Burst],
+            Self::Dreamy => &[Style::Haze, Style::Stars, Style::Tunnel, Style::Wave, Style::Layers],
             Self::Party => &[Style::Cards, Style::Wave, Style::Grid, Style::Stretch, Style::Tunnel],
             Self::Hype => &[Style::Scatter, Style::Stretch, Style::Ticker, Style::Cards, Style::Burst],
-            Self::Dark => &[Style::Layers, Style::Tunnel, Style::Scatter, Style::Haze],
+            Self::Dark => &[Style::Layers, Style::Stars, Style::Tunnel, Style::Scatter, Style::Haze],
             Self::Anthem => &[Style::Burst, Style::Layers, Style::Stretch, Style::Grid, Style::Ticker],
-            Self::Easy => &[Style::Wave, Style::Cards, Style::Clusters, Style::Burst],
+            Self::Easy => &[Style::Wave, Style::Signs, Style::Cards, Style::Clusters, Style::Burst],
         }
     }
     /// The beginnings of words that speak for it, in a few languages.

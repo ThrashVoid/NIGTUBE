@@ -347,7 +347,7 @@ pub fn install_fonts(ctx: &egui::Context, look: crate::ui::look::Look) {
     };
     let mut fonts = egui::FontDefinitions::default();
     fonts.families.insert(strong(), fonts.families[&FontFamily::Proportional].clone());
-    for face in ["clean", "heavy", "poster", "serif", "slab", "bubble", "groovy", "brush", "future", "gothic"] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
+    for face in ["clean", "heavy", "poster", "serif", "slab", "bubble", "groovy", "brush", "future", "gothic", crate::signs::FAMILY] { fonts.families.insert(FontFamily::Name(face.into()), fonts.families[&FontFamily::Proportional].clone()); }
     #[cfg(feature = "desktop")]
     {
         let first = |paths: &[&str]| paths.iter().find_map(|p| std::fs::read(p).ok());
@@ -389,6 +389,8 @@ pub fn install_fonts(ctx: &egui::Context, look: crate::ui::look::Look) {
         if family == lyric() { fonts.families.insert(family.clone(), behind.clone()); }
         fonts.families.entry(family).or_default().insert(0, name.into());
     }
+    fonts.font_data.insert("Signs".into(), egui::FontData::from_static(include_bytes!("../assets/fonts/PhosphorSigns.ttf")).into());
+    fonts.families.entry(FontFamily::Name(crate::signs::FAMILY.into())).or_default().insert(0, "Signs".into());
     ctx.set_fonts(fonts);
 }
 

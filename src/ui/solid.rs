@@ -29,7 +29,7 @@ pub(super) struct Mark { pub quad: Quad, pub at: [Pos2; 4], pub tint: Color32,
     /// How hard it is sung, at its left and at its right.
     pub force: [f32; 2] }
 pub(super) struct Word { id: usize, kind: Kind, alone: bool, depth: f32, way: Vec2, clip: Rect, tall: f32, glow: f32, marks: Vec<Mark> }
-pub(super) enum Drawn { Word(Word), Sheet(Rect, f32, Color32) }
+pub(super) enum Drawn { Word(Word), Sheet(Rect, f32, Color32), Shapes(Vec<egui::Shape>) }
 pub(super) type Page = RefCell<Vec<Drawn>>;
 
 /// Takes down what is drawn, in order.
@@ -51,6 +51,8 @@ impl<'a> Brush<'a> {
     pub fn of(&self, kind: Kind) -> Self { Self { kind, ..self.clone() } }
     pub fn with_clip_rect(&self, clip: Rect) -> Self { Self { painter: self.painter.with_clip_rect(clip), ..self.clone() } }
     pub fn sheet(&self, rect: Rect, radius: f32, tint: Color32) { self.page.borrow_mut().push(Drawn::Sheet(rect, radius, tint)); }
+    /// Behind the words that come after them.
+    pub fn shapes(&self, shapes: impl Iterator<Item = egui::Shape>) { self.page.borrow_mut().insert(0, Drawn::Shapes(shapes.collect())); }
     /// `glow` is how much light it gives off, from 0 to 1.
     pub fn word(&self, id: usize, tall: f32, glow: f32, marks: Vec<Mark>) {
         if marks.iter().all(|m| m.tint.a() == 0) { return; }
@@ -61,6 +63,41 @@ impl<'a> Brush<'a> {
 fn smooth(t: f32) -> f32 { let t = t.clamp(0., 1.); t * t * (3. - 2. * t) }
 /// Light of a colour: added to what is behind it, which it doesn't cover.
 pub(super) fn light(c: Color32, k: f32) -> Color32 { let f = |v: u8| (v as f32 * k).round().clamp(0., 255.) as u8; Color32::from_rgba_premultiplied(f(c.r()), f(c.g()), f(c.b()), 0) }
+/// A star of four points, with soft edges.
+pub(super) fn star(at: Pos2, r: f32, tint: Color32) -> egui::Shape {
+    const STEPS: u32 = 64;
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(at, tint);
+    for n in 0..STEPS {
+        let way = Vec2::angled(n as f32 / STEPS as f32 * std::f32::consts::TAU);
+        let far = r / (way.x.abs().powf(0.58) + way.y.abs().powf(0.58)).powf(1. / 0.58);
+        mesh.colored_vertex(at + way * (far - 0.4).max(0.), tint);
+        mesh.colored_vertex(at + way * (far + 0.8), Color32::TRANSPARENT);
+        let (a, b) = (1 + n * 2, 1 + (n + 1) % STEPS * 2);
+        mesh.add_triangle(0, a, b);
+        mesh.add_triangle(a, a + 1, b);
+        mesh.add_triangle(b, a + 1, b + 1);
+    }
+    egui::Shape::mesh(mesh)
+}
+/// Light around a point, that falls off to nothing.
+pub(super) fn shine(at: Pos2, r: f32, tint: Color32, strength: f32) -> Option<egui::Shape> {
+    const STEPS: u32 = 40;
+    const RINGS: u32 = 7;
+    if strength <= 0.01 { return None; }
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(at, light(tint, strength));
+    for ring in 1..=RINGS {
+        let t = ring as f32 / RINGS as f32;
+        let tone = light(tint, strength * (1. - t).powf(2.4));
+        for n in 0..STEPS {
+            mesh.colored_vertex(at + Vec2::angled(n as f32 / STEPS as f32 * std::f32::consts::TAU) * r * t, tone);
+            let (a, b) = (1 + (ring - 1) * STEPS + n, 1 + (ring - 1) * STEPS + (n + 1) % STEPS);
+            if ring == 1 { mesh.add_triangle(0, a, b); } else { mesh.add_triangle(a, b, a - STEPS); mesh.add_triangle(b, b - STEPS, a - STEPS); }
+        }
+    }
+    Some(egui::Shape::mesh(mesh))
+}
 /// The furthest any corner of a word has moved.
 fn moved(now: &Word, then: &Word) -> f32 {
     now.marks.iter().zip(&then.marks).flat_map(|(a, b)| a.at.iter().zip(b.at)).map(|(a, b)| (*a - b).length_sq()).fold(0., f32::max).sqrt()
@@ -87,6 +124,7 @@ pub(super) fn paint(painter: &egui::Painter, stage: Rect, paints: Paints, deep: 
     for drawn in now {
         match drawn {
             Drawn::Sheet(rect, radius, tint) => { words(painter, stage, paints, deep, glow, &std::mem::take(&mut group), then); painter.rect_filled(rect, radius, tint); }
+            Drawn::Shapes(shapes) => { words(painter, stage, paints, deep, glow, &std::mem::take(&mut group), then); painter.extend(shapes); }
             Drawn::Word(word) => {
                 // Shadows and words that lie on others keep their order.
                 if word.alone || group.last().is_some_and(|w: &Word| w.alone) { words(painter, stage, paints, deep, glow, &std::mem::take(&mut group), then); }

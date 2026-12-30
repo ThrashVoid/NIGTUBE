@@ -49,6 +49,7 @@ mod feed;
 mod levels;
 #[cfg(feature = "desktop")]
 mod tempo;
+mod signs;
 mod vibe;
 mod theme;
 mod ui;

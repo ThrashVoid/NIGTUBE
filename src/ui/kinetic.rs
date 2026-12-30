@@ -12,10 +12,10 @@ use std::{cell::RefCell, rc::Rc};
 
 /// How lyrics are shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Style { Thread, Floating, Plain, Match, Mix, Burst, Clusters, Grid, Stretch, Layers, Wave, Tunnel, Ticker, Scatter, Haze, Drum, Cards }
+pub(crate) enum Style { Thread, Floating, Plain, Match, Mix, Burst, Clusters, Grid, Stretch, Layers, Wave, Tunnel, Ticker, Scatter, Haze, Drum, Cards, Stars, Signs }
 
 impl Style {
-    const LIST: [(Self, &'static str, &'static str); 17] = [
+    const LIST: [(Self, &'static str, &'static str); 19] = [
         (Self::Thread, "thread", "Text thread"), (Self::Floating, "floating", "Floating lines"),
         (Self::Plain, "plain", "Plain"), (Self::Match, "match", "Match the song"), (Self::Mix, "mix", "Mix of all"), (Self::Burst, "burst", "Newest biggest"),
         (Self::Clusters, "clusters", "Word clusters"), (Self::Grid, "grid", "Moving grid"),
@@ -23,10 +23,11 @@ impl Style {
         (Self::Wave, "wave", "Wave"), (Self::Tunnel, "tunnel", "Tunnel"),
         (Self::Ticker, "ticker", "Giant ticker"), (Self::Scatter, "scatter", "Scatter"),
         (Self::Haze, "haze", "Soft haze"), (Self::Drum, "drum", "Rolling drum"),
-        (Self::Cards, "cards", "Colour cards"),
+        (Self::Cards, "cards", "Colour cards"), (Self::Stars, "stars", "Constellation"),
+        (Self::Signs, "signs", "Words and symbols"),
     ];
     /// What `Mix` goes through, ordered so that neighbours look nothing alike.
-    const TURNS: [Self; 11] = [Self::Burst, Self::Grid, Self::Scatter, Self::Stretch, Self::Haze, Self::Cards, Self::Clusters, Self::Tunnel, Self::Layers, Self::Ticker, Self::Wave];
+    const TURNS: [Self; 13] = [Self::Burst, Self::Grid, Self::Stars, Self::Scatter, Self::Stretch, Self::Haze, Self::Cards, Self::Clusters, Self::Tunnel, Self::Layers, Self::Ticker, Self::Signs, Self::Wave];
     pub fn all() -> impl Iterator<Item = Self> { Self::LIST.into_iter().map(|l| l.0) }
     fn listed(self) -> &'static (Self, &'static str, &'static str) { Self::LIST.iter().find(|l| l.0 == self).unwrap_or(&Self::LIST[0]) }
     pub fn key(self) -> &'static str { self.listed().1 }
@@ -305,6 +306,11 @@ struct Line<'a> {
     inks: Vec<Ink>,
     /// The words laid out very small, for `soft`.
     mist: Vec<Ink>,
+    /// The pictures that stand before words, and where each phrase of the line ends.
+    signs: Vec<Option<Ink>>,
+    ends: Vec<usize>,
+    /// Seconds from the line's beginning to the next one's.
+    until: f32,
     /// Seconds since the line began at which each word begins, and how long the line is sung.
     begins: Vec<f32>,
     length: f32,
@@ -328,8 +334,8 @@ impl Line<'_> {
             Style::Burst => self.burst(), Style::Clusters => self.clusters(), Style::Grid => self.grid(),
             Style::Stretch => self.stretch(), Style::Layers => self.layers(), Style::Wave => self.wave(),
             Style::Tunnel => self.tunnel(), Style::Ticker => self.ticker(), Style::Scatter => self.scatter(),
-            Style::Haze => self.haze(), Style::Cards => self.cards(), Style::Plain => self.plain(),
-            Style::Thread | Style::Floating | Style::Match | Style::Mix | Style::Drum => {}
+            Style::Haze => self.haze(), Style::Cards => self.cards(), Style::Signs => self.signed(), Style::Plain => self.plain(),
+            Style::Thread | Style::Floating | Style::Match | Style::Mix | Style::Drum | Style::Stars => {}
         }
     }
     fn age(&self, word: usize) -> f32 { if self.still { 1e3 } else { self.since - self.begins[word] } }
@@ -735,6 +741,74 @@ impl Line<'_> {
         }
     }
 
+    /// A few words at a time in the middle, with little pictures of what they speak of. Letters
+    /// come in as they are sung, and the phrase before rises and goes out word by word.
+    fn signed(&self) {
+        const SPACE: f32 = 0.46;
+        let shapes = self.shapes();
+        let sign = |i: usize| self.signs.get(i).and_then(Option::as_ref);
+        // Wide pictures are made as large as tall ones, not as tall.
+        let size = |ink: &Ink| { let k = 1.34 / ink.shape().max(1.); Vec2::new(ink.shape() * k, k) };
+        let mut from = 0;
+        let runs: Vec<(usize, usize, f32)> = self.ends.iter().map(|&end| {
+            let run = (from..end).map(|i| shapes[i] + SPACE + sign(i).map_or(0., |s| size(s).x + SPACE * 0.75)).sum::<f32>() - SPACE;
+            let own = (from, end, run);
+            from = end;
+            own
+        }).collect();
+        let count = runs.len() as f32;
+        let widest = runs.iter().map(|r| r.2).fold(0.01, f32::max);
+        let tall = (self.stage.width() * 0.86 / widest).min(self.stage.height() * if self.still { 0.8 / (count * 1.7).max(4.7) } else { 0.17 });
+        let settled = theme::mix(self.paints.first, self.paints.text, 0.42);
+        for (n, &(from, end, run)) in runs.iter().enumerate() {
+            let begin = self.begins[from];
+            if !self.still && self.since < begin - 0.12 { break; }
+            // The next one pushes it up, a little before it is sung.
+            let next = runs.get(n + 1).map_or(self.until, |r| self.begins[r.0]);
+            let left = if self.still { -1. } else { self.since - next + 0.12 };
+            if left > RISE + 0.12 { continue; }
+            let up = ease(left / 0.42);
+            let y = self.stage.center().y - tall * 0.5 + if self.still { (n as f32 - (count - 1.) * 0.5) * tall * 1.7 } else { -up * tall * 1.75 };
+            let away = Turn { pivot: Pos2::new(self.stage.center().x, y + tall * 0.5), grow: 1. - 0.12 * up, ..Turn::NONE };
+            let place = |r: Rect| if self.rtl { mirrored(r, self.stage) } else { r };
+            let mut x = self.stage.center().x - run * tall * 0.5;
+            for i in from..end {
+                let age = self.age(i);
+                let over = if self.still { 1. } else { smooth((self.since - self.begins.get(i + 1).copied().unwrap_or(self.length + 0.6)) / 0.35) };
+                // The oldest words go out first.
+                let gone = if left <= 0. { 1. } else { 1. - smooth((left - 0.10 - 0.30 * (i - from) as f32 / (end - from) as f32) / 0.36) };
+                let old = if self.still { 1. } else { 1. - 0.35 * smooth((self.since - self.begins.get(i + 2).copied().unwrap_or(f32::MAX)) / 0.5) };
+                let a = gone * old;
+                if let Some(ink) = sign(i) {
+                    let wide = size(ink) * tall;
+                    let rect = place(Rect::from_min_size(Pos2::new(x, y + (tall - wide.y) * 0.5), wide));
+                    x += wide.x + SPACE * 0.75 * tall;
+                    // It is there a moment before its word.
+                    let t = if self.still { 1. } else { spring(age + 0.10) };
+                    let on = smooth((age + 0.10) / 0.12);
+                    let tone = theme::mix(self.paints.text, theme::mix(self.paints.first, self.paints.text, 0.2), if self.still { 1. } else { smooth((age - 0.12) / 0.5) });
+                    letters(&self.painter, ink, rect, self.leaving(away), &|_, _| (Vec2::ZERO, between(0.5, 1., t), self.shade(tone, on * a)));
+                }
+                let rect = place(Rect::from_min_size(Pos2::new(x, y), Vec2::new(shapes[i] * tall, tall)));
+                x += (shapes[i] + SPACE) * tall;
+                let reached = if self.still { f32::MAX } else { self.pace.reached(self.since) - self.from[i] as f32 };
+                let joined = self.inks[i].laid.joined();
+                let side = if self.rtl { -1. } else { 1. };
+                letters(&self.painter, &self.inks[i], rect, self.leaving(away), &|n, _| {
+                    // A letter is on its way in as the one before it is sung.
+                    let t = if self.still { 1. } else if joined { ease((age + 0.05) / 0.25) } else { (age / 0.07).clamp(0., 1.).min(ease((reached - n as f32 + 1.) / 1.6)).max(smooth((age - 0.35) / 0.2)) };
+                    let tone = theme::mix(self.paints.text, settled, over);
+                    (Vec2::new(side * (1. - t) * 0.45, (1. - t) * 0.12) * tall, between(0.9, 1., t), self.shade(tone, smooth(t) * a * between(1., 0.85, over)))
+                });
+            }
+        }
+    }
+    /// `turn`, on the way out along with the line.
+    fn leaving(&self, turn: Turn) -> Turn {
+        let out = self.out;
+        Turn { grow: turn.grow * out.grow, shift: out.shift + (turn.pivot - out.pivot) * (out.grow - 1.), ..turn }
+    }
+
     /// Solid colour sweeps in with each line, and the words are printed on it.
     fn cards(&self) {
         let sheets = [self.paints.first, Color32::from_rgb(20, 19, 23), theme::mix(self.paints.second, Color32::BLACK, 0.5), Color32::from_rgb(244, 241, 234)];
@@ -763,6 +837,99 @@ impl Line<'_> {
         }
     }
 }
+
+/// Words of a constellation: this many share a sky before the next one takes over.
+const SKY: usize = 15;
+/// Seconds before its word that a star starts to show and the line sets out for it, at most.
+const AHEAD: f64 = 0.5;
+/// Which lines share a sky, by how many words each has. Lines without any belong to none, and
+/// `apart` tells that a line has nothing to do with the one before it.
+fn skies(counts: &[usize], apart: &dyn Fn(usize) -> bool) -> Vec<std::ops::Range<usize>> {
+    let mut out: Vec<(std::ops::Range<usize>, usize)> = Vec::new();
+    for (i, &count) in counts.iter().enumerate().filter(|c| *c.1 > 0) {
+        match out.last_mut() {
+            Some((range, sum)) if range.end == i && *sum + count <= SKY && !apart(i) => { range.end = i + 1; *sum += count; }
+            _ => out.push((i..i + 1, count)),
+        }
+    }
+    out.into_iter().map(|o| o.0).collect()
+}
+/// Whether the way from `a` to `b` leads through `r`.
+fn crosses(a: Pos2, b: Pos2, r: Rect) -> bool {
+    let (d, mut from, mut to) = (b - a, 0f32, 1f32);
+    for (start, way, low, high) in [(a.x, d.x, r.left(), r.right()), (a.y, d.y, r.top(), r.bottom())] {
+        if way.abs() < 1e-4 { if start < low || start > high { return false; } continue; }
+        let (x, y) = ((low - start) / way, (high - start) / way);
+        from = from.max(x.min(y));
+        to = to.min(x.max(y));
+    }
+    from <= to
+}
+/// Scatters stars over `stage`, each a stretch away from the one before it, with its word above
+/// or below it. `words` are the sizes of the words and `stars` the radii of their stars. Of many
+/// places tried, the one is taken where the word covers nothing and no line runs through it.
+fn constellation(words: &[Vec2], stars: &[f32], stage: Rect, seed: usize) -> Vec<(Pos2, Rect)> {
+    let mut out: Vec<(Pos2, Rect)> = Vec::new();
+    let reach = (stage.width() * stage.height()).sqrt();
+    for (i, (&size, &r)) in words.iter().zip(stars).enumerate() {
+        let mut best = (f32::MAX, (stage.center(), Rect::from_center_size(stage.center(), size)));
+        for n in 0..900 {
+            // Close by first, and anywhere at all where that is full.
+            let near = n < 120;
+            if !near && best.0 < 2. { break; }
+            let luck = |salt: usize| chance(seed * 7919 + i * 613 + n * 31 + salt) * 0.5 + 0.5;
+            let from = out.last().map(|o| o.0);
+            let at = match from {
+                Some(from) if near => from + Vec2::angled(luck(1) * std::f32::consts::TAU) * Vec2::new(1.25, 0.8) * reach * between(0.17, 0.42, luck(2)),
+                None if near => stage.min + stage.size() * Vec2::new(between(0.12, 0.5, luck(1)), between(0.2, 0.8, luck(2))),
+                _ => stage.min + stage.size() * Vec2::new(luck(1), luck(2)),
+            };
+            let side = if n % 2 == 0 { 1. } else { -1. };
+            let (rim, hang) = (r * 1.4, r * 1.75 + size.y * 1.12);
+            let (above, below) = if side > 0. { (rim, hang) } else { (hang, rim) };
+            let at = Pos2::new(at.x.clamp(stage.left() + rim, (stage.right() - rim).max(stage.left() + rim)), at.y.clamp(stage.top() + above, (stage.bottom() - below).max(stage.top() + above)));
+            let middle = at + Vec2::new((luck(3) - 0.5) * size.x * 0.3, side * (r * 1.75 + size.y * 0.62));
+            let word = Rect::from_center_size(middle, size);
+            let word = word.translate(Vec2::new((stage.left() - word.left()).max(0.) + (stage.right() - word.right()).min(0.), 0.));
+            let star = Rect::from_center_size(at, Vec2::splat(r * 2.8));
+            let own = word.union(star);
+            let mut bad = 0.;
+            let room = own.expand(size.y * 0.35);
+            for (j, (other, their)) in out.iter().enumerate() {
+                let theirs = their.union(Rect::from_center_size(*other, Vec2::splat(stars[j] * 2.8)));
+                if room.intersects(theirs) { let both = room.intersect(theirs); bad += 6. + 30. * both.area() / own.area().min(theirs.area()).max(1.); }
+                if from.is_some_and(|from| crosses(from, at, *their)) { bad += 2.2; }
+                if j + 1 < out.len() && from.is_some_and(|from| crosses(from, at, Rect::from_center_size(*other, Vec2::splat(stars[j] * 2.2)))) { bad += 2.5; }
+                if j > 0 && crosses(out[j - 1].0, *other, word.expand(size.y * 0.1)) { bad += 2.2; }
+                // Lines may cross, but a web of few crossings is the clearer one.
+                if let (Some(from), true) = (from, j > 0 && j + 1 < out.len()) { if meet(from, at, out[j - 1].0, *other) { bad += 0.5; } }
+            }
+            if from.is_some_and(|from| crosses(from, at, word)) { bad += 2.; }
+            // Nor straight back along the line that led here.
+            if let (Some(from), true) = (from, i > 1) { if (at - from).normalized().dot((out[i - 2].0 - from).normalized()) > 0.95 { bad += 2.5; } }
+            bad += luck(4) * 0.4;
+            if bad < best.0 { best = (bad, (at, word)); }
+        }
+        out.push(best.1);
+    }
+    out
+}
+/// Whether two lines cross.
+fn meet(a: Pos2, b: Pos2, c: Pos2, d: Pos2) -> bool {
+    let side = |p: Pos2, q: Pos2, r: Pos2| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x) > 0.;
+    side(a, b, c) != side(a, b, d) && side(c, d, a) != side(c, d, b)
+}
+/// The word of a line that is the largest in its sky, if any: one that is held or comes back
+/// throughout the song, but no short one. Each is its letters, how long it is sung, and how often.
+fn leading(words: &[(usize, f32, usize)]) -> Option<usize> {
+    let worth = |w: &(usize, f32, usize)| w.1.min(2.) + 0.12 * w.2.min(10) as f32 + 0.03 * w.0.min(10) as f32;
+    if words.len() < 2 { return None; }
+    (0..words.len()).filter(|&i| words[i].0 >= 4).max_by(|&a, &b| worth(&words[a]).total_cmp(&worth(&words[b])))
+}
+
+/// A word of a constellation, and its star.
+struct Star { line: usize, ink: Ink, begin: f64, end: f64, at: Pos2, rect: Rect, r: f32, leads: bool }
+struct Sky { stars: Vec<Star>, from: f64, until: f64 }
 
 /// The light of a word sung from `begin` to `end`: it flares up, and dies away slowly.
 fn glow(since: f32, begin: f32, end: f32) -> f32 {
@@ -801,8 +968,84 @@ fn ink(painter: &egui::Painter, s: &str, font: &egui::FontId, widths: &[f32], wi
     if let Some(row) = laid.rows(painter.ctx()).first().filter(|_| !widest.is_empty()) { let to = script::stretched(row, widest, f32::INFINITY); (left, right) = (to(left), to(right)); }
     Ink { id: 0, cell: Rect::from_min_max(Pos2::new(left, top), Pos2::new(right, foot)), laid, widths: widths.to_vec(), letters: s.chars().count(), forces: Vec::new(), glow: 0., light: None, below: ((own.bottom() - foot) / (foot - top).max(1.)).max(0.), text: s.to_owned(), font: font.clone(), rows: Default::default() }
 }
+/// A picture as a word of one letter, whose cell is just what can be seen of it.
+fn sign_ink(painter: &egui::Painter, sign: char, size: f32) -> Ink {
+    let mut ink = ink(painter, &sign.to_string(), &egui::FontId::new(size, egui::FontFamily::Name(crate::signs::FAMILY.into())), &[], &[]);
+    let seen = ink.laid.rows(painter.ctx()).iter().flat_map(|r| &r.quads).fold(Rect::NOTHING, |b, q| b.union(q.rect));
+    if seen.is_positive() { ink.cell = seen; }
+    ink.below = 0.;
+    ink
+}
+/// Where the phrases of a line end: a few words each, about as long as one another.
+fn phrases(shapes: &[f32]) -> Vec<usize> {
+    if shapes.is_empty() { return Vec::new(); }
+    let widths: Vec<f32> = shapes.iter().map(|s| s + 0.5).collect();
+    let wide: f32 = widths.iter().sum();
+    split(&widths, ((shapes.len() as f32 / 4.).ceil()).max((wide / 15.).ceil()).max(1.) as usize)
+}
+/// Seconds a phrase takes to rise out of sight after the next one began.
+const RISE: f32 = 0.75;
 /// The part of a line's letter widths that belongs to one of its words.
 fn own<'a>(widths: &'a [f32], from: usize, word: &str) -> &'a [f32] { widths.get(from..(from + word.chars().count()).min(widths.len())).unwrap_or(&[]) }
+
+/// Every word is a star, and a line runs from each to the next as the song goes on. What has
+/// been sung stays in the sky, pale, until the next sky takes over.
+fn draw_web(brush: &Brush, web: &[Sky], song: f64, paints: Paints, still: Option<usize>, shine: bool, alpha: f32) {
+    let (mut back, mut front) = (Vec::new(), Vec::new());
+    let mut last: Option<(Pos2, f64, f32)> = None;
+    let pale = theme::mix(paints.first, paints.text, 0.55);
+    for sky in web {
+        let count = sky.stars.len() as f32;
+        let ended = sky.stars.last().map_or(0., |s| s.end);
+        // Through a long break it steps back.
+        let rests = if still.is_some() { 1. } else { 1. - 0.7 * smooth((song - ended - 3.5) as f32 / 1.5) };
+        for (i, star) in sky.stars.iter().enumerate() {
+            let age = (song - star.begin) as f32;
+            let (on, over, gone) = match still {
+                Some(line) => (if star.line <= line { 1. } else { 0. }, if star.line < line { 1. } else { 0. }, 0.),
+                // The oldest leave first.
+                None => (smooth(age / 0.12), smooth((song - star.end.max(star.begin + 0.12)) as f32 / 0.45), smooth(((song - sky.until) as f32 + 0.45 - 0.5 * i as f32 / count) / 0.5)),
+            };
+            let a = alpha * rests * (1. - gone);
+            let before = last.filter(|_| i > 0 || sky.from < f64::MAX);
+            last = Some((star.at, star.begin, star.r * 0.62));
+            if a <= 0. { continue; }
+            let float = |p: Pos2, seed: usize| if still.is_some() { p } else { p + Vec2::new((song as f32 * 0.55 + seed as f32 * 1.9).sin(), (song as f32 * 0.43 + seed as f32 * 2.7).cos()) * star.rect.height().min(60.) * 0.05 };
+            let drift = float(star.at, star.ink.id) - star.at;
+            // It sets out in time to arrive with the voice.
+            let ahead = before.map_or(AHEAD, |b| (star.begin - b.1).clamp(0.08, AHEAD)) as f32;
+            let comes = if still.is_some() { on } else { smooth(age / ahead + 1.) };
+            if let Some((from, _, r)) = before.filter(|_| comes > 0.) {
+                let way = star.at + drift - from;
+                let long = way.length().max(1.);
+                let (start, end) = (from + way * (r * 1.2 / long).min(0.4), from + way * (comes * (1. - (star.r * 0.75 / long).min(0.4))));
+                // The line over from the sky before goes with it.
+                let a = if i == 0 { a * (1. - smooth((song - sky.from - 0.1) as f32 / 0.5)) } else { a };
+                if (end - start).dot(way) > 0. {
+                    let fresh = on * (1. - over);
+                    let wide = (star.rect.height() * if star.leads { 0.018 } else { 0.034 }).clamp(1., 2.6);
+                    back.push(egui::Shape::line_segment([start, end], egui::Stroke::new(wide, theme::mix(pale, paints.first, (1. - on).max(fresh)).gamma_multiply(a * between(0.42, 0.85, (1. - on).max(fresh))))));
+                }
+            }
+            let at = star.at + drift;
+            let waits = i == 0 && before.is_none() && age < 0. && still.is_none();
+            let small = if waits { 0.30 + 0.08 * (song as f32 * 2.4).sin() } else { 0.26 * comes };
+            let r = star.r * if on <= 0. { small } else { between(0.26, 1., if still.is_some() { 1. } else { spring(age) }) * between(1., 0.62, over) };
+            if r > 0.3 {
+                if shine { front.extend(solid::shine(at, r * 3.2, paints.first, a * between(0.30, 0.62, on) * (1. - over))); }
+                front.push(solid::star(at, r, theme::mix(paints.first, pale, over).gamma_multiply(a * between(1., 0.8, over))));
+                // A thin ring goes out from it and stays while its word lasts.
+                if !star.leads && on > 0. && over < 1. { front.push(egui::Shape::circle_stroke(at, star.r * between(0.7, 1.42, if still.is_some() { 1. } else { ease(age / 0.3) }), egui::Stroke::new((star.r * 0.07).clamp(1., 2.4), paints.first.gamma_multiply(a * on * (1. - over) * 0.9)))); }
+            }
+            if on <= 0. { continue; }
+            let settled = between(1., if star.leads { 0.68 } else { 0.8 }, over);
+            let turn = Turn { shift: drift, ..Turn::grown(star.at, settled * between(0.84, 1., if still.is_some() { 1. } else { spring(age) })) };
+            let tint = theme::mix(theme::mix(paints.text, paints.first, if star.leads { 0.28 } else { 0. }), pale, over);
+            fill(&Brush { depth: 0.07, rise: 0.2, ..brush.clone() }, &star.ink, star.rect, turn, tint.gamma_multiply(a * on * between(1., 0.62, over)));
+        }
+    }
+    brush.shapes(back.into_iter().chain(front));
+}
 
 impl SkewPlay {
     /// How this song looks where that is left to it.
@@ -829,7 +1072,7 @@ impl SkewPlay {
         let edge = (area.width() * 0.025).clamp(12., 40.);
         let stage = area.shrink2(Vec2::new(edge, (area.height() * 0.035).clamp(14., 36.)));
         let look = self.look(&lines);
-        let face = match self.lyrics_face { Face::Match if style == Style::Plain => Face::Clean, Face::Match => look.face, face => face };
+        let face = match self.lyrics_face { Face::Match if matches!(style, Style::Plain | Style::Stars | Style::Signs) => Face::Clean, Face::Match => look.face, face => face };
         let style_on = |i: usize| style.on(i, &look);
 
         let pictures = ctx.fonts(|f| f.font_image_size());
@@ -850,6 +1093,24 @@ impl SkewPlay {
         let shine = self.glow_lyrics;
         // Paused, or with Animations off, everything stands sharp.
         let shutter = if animate && self.snapshot.playing { solid::SHUTTER * self.snapshot.speed() } else { 0. };
+        let still = if animate { None } else { active };
+        let web = active.filter(|&i| style_on(i) == Style::Stars || i > 0 && style_on(i - 1) == Style::Stars)
+            .or(if style_on(0) == Style::Stars { Some(0) } else { None })
+            .map(|_| self.web(&painter, face, stage, &lines, &|i| style_on(i) == Style::Stars, song, still)).unwrap_or_default();
+        let weave = |alpha: f32| {
+            draw_web(&Brush::new(&painter, &page), &web, song, paints, still, shine, alpha);
+            if shutter > 0. { draw_web(&Brush::new(&painter, &past), &web, song - shutter as f64, paints, still, false, alpha); }
+        };
+        // The pictures before the words of a line, which light up along with them.
+        let signs = |i: usize, ends: &[usize], inks: &[Ink]| -> Vec<Option<Ink>> {
+            let parts = words(&lines[i].text);
+            let mut from = 0;
+            let found: Vec<Option<char>> = ends.iter().flat_map(|&end| { let own: Vec<&str> = parts[from..end].iter().map(|w| w.1.as_str()).collect(); from = end; crate::signs::phrase(&own) }).collect();
+            found.into_iter().enumerate().map(|(n, sign)| sign.map(|sign| {
+                let set = |size: f32| sign_ink(&painter, sign, size);
+                Ink { id: i * 1000 + 500 + n, light: inks[n].light.as_ref().map(|l| Box::new(Ink { glow: l.glow * 0.7, ..set(LIGHT) })), ..set(SIZES[2]) }
+            })).collect()
+        };
         let make = |i: usize, stage: Rect| {
             let line = &lines[i];
             let words = words(&line.text);
@@ -869,9 +1130,11 @@ impl SkewPlay {
                     ink.light = Some(Box::new(light));
                 }
             }
+            let ends = if style_on(i) == Style::Signs { phrases(&inks.iter().map(Ink::shape).collect::<Vec<_>>()) } else { Vec::new() };
             Line {
                 painter: Brush::new(&painter, &page), stage, face, paints, index: i, begins: words.iter().map(|w| pace.begin(w.0)).collect(),
                 rtl: Laid::new(&painter, &line.text, &egui::FontId::new(MIST, face.family()), f32::INFINITY).rtl(),
+                signs: signs(i, &ends, &inks), ends, until: lines.get(i + 1).map_or(f32::MAX, |n| (n.time - line.time) as f32),
                 mist: if style_on(i) == Style::Haze { set(Some(MIST)) } else { Vec::new() },
                 inks, length: pace.length, from: words.iter().map(|w| w.0).collect(), pace,
                 since, song: song as f32, still: !animate, alpha: 1., out: Turn::NONE,
@@ -883,13 +1146,25 @@ impl SkewPlay {
             self.drum(&Brush::new(&painter, &page), face, stage, &lines, active, song, paints);
             if shutter > 0. { self.drum(&Brush::new(&painter, &past), face, stage, &lines, active, song - shutter as f64, paints); }
             finish();
+        } else if !web.is_empty() && active.is_none_or(|i| style_on(i) == Style::Stars) {
+            let since = active.map_or(f64::MAX, |i| song - lines[i].time);
+            if let Some(i) = active.filter(|&i| animate && since < LEAVE && i > 0 && !empty(i - 1) && style_on(i - 1) != Style::Stars) {
+                show(make(i - 1, stage), style_on(i - 1), &past, shutter, &|last| last.alpha = 1. - smooth((since / LEAVE) as f32 * 1.6));
+                finish();
+            }
+            weave(1.);
+            finish();
+            let response = ui.interact(stage, egui::Id::new(("moving-lyrics", &self.lyrics_key)), egui::Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, active.map_or("", |i| lines[i].text.as_str())));
         } else if let Some(i) = active.filter(|&i| !empty(i)) {
             let line = make(i, stage);
             let since = song - lines[i].time;
+            if animate && since < LEAVE && !web.is_empty() { weave(1. - smooth((since / LEAVE) as f32 * 1.6)); finish(); }
             // The line before leaves as this one arrives.
-            if animate && since < LEAVE && i > 0 && !empty(i - 1) {
+            let rises = i > 0 && style_on(i - 1) == Style::Signs && style_on(i) == Style::Signs;
+            if animate && since < if rises { RISE as f64 } else { LEAVE } && i > 0 && !empty(i - 1) && style_on(i - 1) != Style::Stars {
                 let last = make(i - 1, stage);
-                let stays = style_on(i) == Style::Cards && style_on(i - 1) == Style::Cards;
+                let stays = rises || style_on(i) == Style::Cards && style_on(i - 1) == Style::Cards;
                 let start = (lines[i].time - lines[i - 1].time) as f32;
                 show(last, style_on(i - 1), &past, shutter, &|last| if !stays {
                     let gone = smooth((last.since - start) / LEAVE as f32);
@@ -917,6 +1192,66 @@ impl SkewPlay {
         // points at the wrong part of it.
         if ctx.fonts(|f| f.font_image_size()) != pictures { ctx.request_discard("new letters in the lyrics"); }
         if animate && self.snapshot.playing { ctx.request_repaint(); } else { self.wake_for_next_line(&ctx, &lines, active, song); }
+    }
+
+    /// The skies that can be seen now, with every word in its place.
+    #[allow(clippy::too_many_arguments)]
+    fn web(&self, painter: &egui::Painter, face: Face, stage: Rect, lines: &[lyrics::Line], mine: &dyn Fn(usize) -> bool, song: f64, still: Option<usize>) -> Vec<Sky> {
+        let parts: Vec<Vec<(usize, String)>> = lines.iter().enumerate().map(|(i, l)| if mine(i) { words(&l.text) } else { Vec::new() }).collect();
+        let counts: Vec<usize> = parts.iter().map(Vec::len).collect();
+        let ranges = skies(&counts, &|i| i > 0 && lines[i].time - lines[i - 1].time > 9.);
+        let bare = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+        let live = still.is_none();
+        let mut out = Vec::new();
+        for (n, range) in ranges.iter().enumerate() {
+            let (from, until) = (lines[range.start].time, ranges.get(n + 1).map_or(f64::MAX, |r| lines[r.start].time));
+            // The first one is there from the start, as a star that waits.
+            if until + 0.7 < song || from - AHEAD > song && n > 0 { continue; }
+            if !live && !still.is_some_and(|i| range.contains(&i)) { continue; }
+            let total: usize = counts[range.clone()].iter().sum();
+            let unit = (stage.width() * stage.height()).sqrt() * 0.062 * (11. / total.max(8) as f32).sqrt().min(1.);
+            let mut stars = Vec::new();
+            for i in range.clone() {
+                let line = &lines[i];
+                let pace = Singing::of(line, lines.get(i + 1).map(|n| n.time));
+                let since = (song - line.time) as f32;
+                let (now, most) = if live { (pace.widths(&line.text, since, 1.), pace.widest(&line.text)) } else { Default::default() };
+                let ends = |n: usize| parts[i].get(n + 1).map_or(pace.length, |w| pace.begin(w.0));
+                let heard: Vec<(usize, f32, usize)> = parts[i].iter().enumerate().map(|(n, (at, w))| {
+                    let plain = bare(w);
+                    (plain.chars().count(), ends(n) - pace.begin(*at), if plain.chars().count() < 4 { 0 } else { parts.iter().flatten().filter(|p| p.1.len() < w.len() + 3 && bare(&p.1) == plain).count() })
+                }).collect();
+                let leads = leading(&heard);
+                for (n, (at, w)) in parts[i].iter().enumerate() {
+                    let text = face.set(w);
+                    let set = |size: egui::FontId| Ink { id: i * 1000 + n, forces: self.stressed.word(i, *at, w.chars().count()), ..ink(painter, &text, &size, own(&now, *at, w), own(&most, *at, w)) };
+                    let mut ink = set(font_for(&text, face));
+                    if live && self.glow_lyrics {
+                        let mut light = set(egui::FontId::new(LIGHT, face.family()));
+                        light.glow = glow(since, pace.begin(*at), ends(n)) * if leads == Some(n) { 0.6 } else { 1. };
+                        ink.light = Some(Box::new(light));
+                    }
+                    let leads = leads == Some(n);
+                    stars.push(Star { line: i, ink, begin: line.time + pace.begin(*at) as f64, end: line.time + ends(n) as f64, at: Pos2::ZERO, rect: Rect::ZERO, r: unit * if leads { 0.62 } else { 0.36 }, leads });
+                }
+            }
+            let sizes: Vec<Vec2> = stars.iter().map(|s| { let tall = (unit * if s.leads { 1.9 } else { 1. }).min(stage.width() * 0.6 / s.ink.shape().max(0.1)); Vec2::new(s.ink.shape() * tall, tall) }).collect();
+            let radii: Vec<f32> = stars.iter().map(|s| s.r).collect();
+            // Finding the places takes a while, so they are kept as long as nothing changes size.
+            let key = egui::Id::new((range.start, total, stage.min.x.to_bits(), stage.min.y.to_bits(), sizes.iter().map(|s| (s.x.round() as i32, s.y.round() as i32)).collect::<Vec<_>>()));
+            type Places = std::sync::Arc<Vec<(egui::Id, Vec<(Pos2, Rect)>)>>;
+            let kept = egui::Id::new("lyric-constellations");
+            let known: Places = painter.ctx().data(|d| d.get_temp(kept)).unwrap_or_default();
+            let places = known.iter().find(|k| k.0 == key).map(|k| k.1.clone()).unwrap_or_else(|| {
+                let new = constellation(&sizes, &radii, stage, range.start + 1);
+                let all: Places = known.iter().rev().take(3).rev().cloned().chain([(key, new.clone())]).collect::<Vec<_>>().into();
+                painter.ctx().data_mut(|d| d.insert_temp(kept, all));
+                new
+            });
+            for (star, (at, rect)) in stars.iter_mut().zip(places) { (star.at, star.rect) = (at, rect); }
+            out.push(Sky { stars, from, until });
+        }
+        out
     }
 
     /// Lines on a drum that rolls the one being sung to the front.
@@ -1032,6 +1367,53 @@ mod tests {
     fn words_glow_while_they_are_sung() {
         assert_eq!((glow(0.9, 1., 2.), glow(4., 1., 2.)), (0., 0.));
         assert!(glow(1.12, 1., 2.) > glow(1.8, 1., 2.) && glow(1.8, 1., 2.) > 0.95 && glow(2.4, 1., 2.) < 0.6);
+    }
+    #[test]
+    fn phrases_are_short_and_hold_every_word() {
+        assert_eq!(phrases(&[]), [0; 0]);
+        for n in 1..20 {
+            let ends = phrases(&vec![2.; n]);
+            assert!(*ends.last().unwrap() == n && ends[0] <= 5 && ends.windows(2).all(|w| w[0] < w[1] && w[1] - w[0] <= 5), "{n}: {ends:?}");
+        }
+    }
+    #[test]
+    fn a_sky_is_full_after_some_lines_and_ends_at_breaks() {
+        assert_eq!(skies(&[5, 6, 4, 3, 0, 4, 30, 2, 2], &|i| i == 8), [0..3, 3..4, 5..6, 6..7, 7..8, 8..9]);
+        assert!(skies(&[0, 0], &|_| false).is_empty());
+    }
+    #[test]
+    fn stars_and_their_words_stay_apart_and_inside() {
+        for (w, h) in [(1800., 1000.), (900., 620.), (520., 700.)] {
+            let stage = Rect::from_min_size(Pos2::new(40., 30.), Vec2::new(w, h));
+            let unit = (w * h).sqrt() * 0.062 * (11f32 / 15.).sqrt();
+            let mut through = 0;
+            for seed in 0..40 {
+                let sizes: Vec<Vec2> = (0..15).map(|i| { let tall = unit * if i % 6 == 2 { 1.9 } else { 1. }; Vec2::new(tall * (0.9 + (i * 53 % 26) as f32 / 9.), tall) }).collect();
+                let radii: Vec<f32> = (0..15).map(|i| unit * if i % 6 == 2 { 0.62 } else { 0.36 }).collect();
+                let set = constellation(&sizes, &radii, stage, seed);
+                assert_eq!(set.len(), 15);
+                assert!(set.iter().all(|(at, r)| stage.expand(1.).contains(*at) && stage.expand(1.).contains_rect(*r)), "{w} {seed}");
+                let hidden = set.iter().enumerate().map(|(i, a)| set[i + 1..].iter().filter(|b| a.1.intersects(b.1)).count()).sum::<usize>();
+                assert!(hidden == 0, "{w}x{h}, {seed}: {hidden} words on others");
+                let covered = set.iter().enumerate().map(|(i, a)| set.iter().enumerate().filter(|(j, b)| i != *j && b.1.contains(a.0)).count()).sum::<usize>();
+                assert!(covered == 0, "{w}x{h}, {seed}: {covered} stars on words");
+                through += set.windows(2).map(|w| set.iter().filter(|b| b.0 != w[0].0 && b.0 != w[1].0 && crosses(w[0].0, w[1].0, b.1)).count()).sum::<usize>();
+            }
+            // Of 560 lines, few run through a word.
+            assert!(through < 40, "{w}x{h}: {through}");
+        }
+    }
+    #[test]
+    fn lines_know_what_they_run_through() {
+        let r = Rect::from_min_size(Pos2::new(10., 10.), Vec2::splat(10.));
+        assert!(crosses(Pos2::ZERO, Pos2::new(30., 30.), r) && crosses(Pos2::new(15., 0.), Pos2::new(15., 40.), r));
+        assert!(!crosses(Pos2::ZERO, Pos2::new(9., 9.), r) && !crosses(Pos2::ZERO, Pos2::new(40., 5.), r));
+    }
+    #[test]
+    fn the_word_that_leads_a_line_is_held_or_comes_back() {
+        assert_eq!(leading(&[(2, 0.9, 0), (7, 0.5, 8), (5, 0.4, 1)]), Some(1));
+        assert_eq!(leading(&[(4, 0.3, 1), (4, 1.6, 1)]), Some(1));
+        assert_eq!((leading(&[(2, 3., 0), (3, 1., 0)]), leading(&[(8, 3., 2)])), (None, None));
     }
     #[test]
     fn springs_settle_and_turns_keep_their_middle() {
