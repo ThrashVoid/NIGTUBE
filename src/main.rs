@@ -5,6 +5,7 @@ mod buttons;
 #[cfg(not(target_arch = "wasm32"))]
 mod cover_loader;
 mod glass;
+mod living;
 mod hold;
 mod icons;
 mod lyrics;
@@ -150,6 +151,8 @@ enum Message {
     Translated(String, String, Result<translate::Translation, String>),
     /// A cover's colours and backdrop, by track id; `None` if the picture can't be read.
     Art(String, Option<cover_loader::Art>),
+    /// The large cover of a song, for behind its lyrics.
+    Picture(String, Option<Arc<living::Picture>>),
     /// The smudged cover of a song, for the backdrop while it plays.
     Suggestions(u64,Result<Vec<String>,String>),
     /// Songs like the one with this id.
@@ -325,6 +328,12 @@ struct SkewPlay {
     live: bool,
     /// Frosted-glass backdrop shader; `None` when the GPU can't run it (the solid look is used).
     shader: Option<Arc<Mutex<glass::Glass>>>,
+    /// The cover that opens behind moving lyrics, and what it is drawn with.
+    living: living::State,
+    living_shader: Option<Arc<Mutex<living::Living>>>,
+    /// Whether the cover opens and moves behind lyrics, and light runs around the edge.
+    living_cover: bool,
+    edge_light: bool,
     /// Glass panels. Always on; false only when rendering the no-GPU fallback preview.
     glass: bool,
     /// Appearance: how much of the desktop shows through the window (0–1). The window is
@@ -448,6 +457,11 @@ impl SkewPlay {
         let shader = match cc.gl.as_ref().map(|gl| glass::Glass::new(gl)) {
             Some(Ok(s)) => Some(Arc::new(Mutex::new(s))),
             Some(Err(e)) => { eprintln!("Glass backdrop unavailable, using the solid look: {e}"); None }
+            None => None,
+        };
+        let living_shader = match cc.gl.as_ref().map(|gl| living::Living::new(gl)) {
+            Some(Ok(s)) => Some(Arc::new(Mutex::new(s))),
+            Some(Err(e)) => { eprintln!("Living cover unavailable: {e}"); None }
             None => None,
         };
         #[cfg(all(windows,feature="desktop"))]
@@ -598,6 +612,10 @@ impl SkewPlay {
             rx,
             live: preferences["live"].as_bool().unwrap_or(true),
             shader,
+            living: Default::default(),
+            living_shader,
+            living_cover: preferences["livingCover"].as_bool().unwrap_or(true),
+            edge_light: preferences["edgeLight"].as_bool().unwrap_or(true),
             // Always glass; `--preview-solid` only renders the fallback used without OpenGL 3.3.
             glass: !std::env::args().any(|a| a == "--preview-solid"),
             liquid: preferences["glassStyle"].as_str() == Some("liquid") || std::env::args().any(|a| a == "--preview-liquid"),
@@ -1374,6 +1392,7 @@ impl SkewPlay {
                     #[cfg(not(feature = "desktop"))]
                     let _ = folder;
                 }
+                Message::Picture(id, picture) => if id == self.living.wanted { self.living.show(picture); },
                 Message::Art(id, art) => {
                     if let Some(art) = art.as_ref().filter(|_| id == self.art_key) {
                         self.target_accent = art.palette.primary;
@@ -1801,7 +1820,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -1998,9 +2017,29 @@ impl SkewPlay {
         #[cfg(target_arch = "wasm32")]
         let _ = ctx;
     }
-    fn cover(track: &Track, size: Vec2) -> egui::Image<'static> {
+    /// The cover opens to the whole window behind the lyrics and moves with the song, and light
+    /// runs around the window's edge. `soft` leaves only its colours of it.
+    pub(crate) fn living_cover(&mut self, ctx: &egui::Context, screen: Rect, soft: bool) {
+        let Some(shader) = self.living_shader.clone().filter(|_| self.living_cover || self.edge_light) else { return };
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(track) = self.snapshot.current.clone().filter(|t| self.living_cover && !t.image.is_empty() && self.living.wanted != t.id) {
+            let (tx, id) = (self.tx.clone(), track.id.clone());
+            if cover_loader::picture(ctx, &track.id, &Self::cover_url(&track, 768.), move |picture| { let _ = tx.send(Message::Picture(id, picture)); }) { self.living.wanted = track.id; }
+        }
+        let playing = self.snapshot.playing;
+        let beat = if self.snapshot.spotify { 0. } else { stress::beat(self.sound_delay() / 1000.) };
+        self.living.step(ctx.input(|i| i.stable_dt).min(0.1), ctx.cumulative_pass_nr(), playing, beat, self.edge_light, soft, self.live);
+        let frame = self.living.frame([screen.width(), screen.height()], self.accent, self.secondary, self.living_cover, 1.);
+        ctx.layer_painter(egui::LayerId::background()).add(egui::PaintCallback {
+            rect: screen,
+            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| shader.hold().paint(painter.gl(), &frame))),
+        });
+        if self.live && self.living.moves(playing) { ctx.request_repaint(); }
+    }
+    /// Where a song's cover is, large enough to be shown `edge` points wide.
+    fn cover_url(track: &Track, edge: f32) -> String {
         let mut url = track.image.clone();
-        if size.max_elem() > 120.
+        if edge > 120.
             && url::Url::parse(&url)
                 .ok()
                 .and_then(|u| u.host_str().map(|h| h.ends_with(".googleusercontent.com")))
@@ -2008,11 +2047,15 @@ impl SkewPlay {
         {
             if let Some((base, suffix)) = url.rsplit_once('=') {
                 if suffix.starts_with('w') || suffix.starts_with('s') {
-                    let edge=if size.max_elem()>320.{768}else if size.max_elem()>200.{512}else{384};
+                    let edge=if edge>320.{768}else if edge>200.{512}else{384};
                     url = format!("{base}=w{edge}-h{edge}-l90-rj");
                 }
             }
         }
+        url
+    }
+    fn cover(track: &Track, size: Vec2) -> egui::Image<'static> {
+        let url = Self::cover_url(track, size.max_elem());
         #[cfg(not(target_arch = "wasm32"))]
         if !url.is_empty() { cover_loader::mark_used(&url); }
         #[cfg(not(target_arch = "wasm32"))]
@@ -2199,6 +2242,7 @@ impl eframe::App for SkewPlay {
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
             shader.hold().destroy(gl);
         }
+        if let (Some(shader), Some(gl)) = (&self.living_shader, gl) { shader.hold().destroy(gl); }
     }
 }
 fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui::Response{

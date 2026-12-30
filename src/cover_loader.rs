@@ -300,6 +300,14 @@ pub fn art(ctx: &eframe::egui::Context, id: &str, uri: &str, done: impl FnOnce(O
     true
 }
 
+/// The same for the large picture that opens behind the lyrics.
+pub fn picture(ctx: &eframe::egui::Context, id: &str, uri: &str, done: impl FnOnce(Option<Arc<crate::living::Picture>>) + Send + 'static) -> bool {
+    let bytes = match ctx.try_load_bytes(uri) { Ok(BytesPoll::Ready { bytes, .. }) => bytes, Ok(_) => return false, Err(_) => { done(None); return true } };
+    let id = id.to_owned();
+    std::thread::spawn(move || done(image::load_from_memory(&bytes).ok().map(square).map(|image| Arc::new(crate::living::Picture::new(id, image)))));
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

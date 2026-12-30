@@ -10,6 +10,7 @@ pub mod home;
 pub mod keys;
 pub mod kinetic;
 mod solid;
+mod words_wall;
 pub mod library;
 pub mod look;
 pub mod lists;

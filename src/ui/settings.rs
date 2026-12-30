@@ -72,6 +72,14 @@ impl SkewPlay {
         if glow != self.glow_lyrics { self.save_preferences(); }
         note(ui, "Words light up in the song's colour as they are sung, and stressed ones more.");
         ui.add_space(space::M);
+        let moving = (self.living_cover, self.edge_light);
+        buttons::switch(ui, &mut self.living_cover, "Living cover");
+        note(ui, "In Now Playing with moving lyrics, the album cover opens to the whole screen and drifts and ripples with the song. Off saves graphics power.");
+        ui.add_space(space::M);
+        buttons::switch(ui, &mut self.edge_light, "Light around the edge");
+        if moving != (self.living_cover, self.edge_light) { self.save_preferences(); }
+        note(ui, "A light in the cover's colours runs around the edge of the screen and follows the beat.");
+        ui.add_space(space::M);
         let mut censor = self.censor;
         buttons::switch(ui, &mut censor, "Censor swear words in lyrics");
         if censor != self.censor { self.set_censor(censor); }

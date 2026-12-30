@@ -8,27 +8,35 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 const RATE: usize = 50;
 const KEPT: usize = 64;
 static HEARD: [AtomicU32; KEPT] = [const { AtomicU32::new(0) }; KEPT];
+static BEATS: [AtomicU32; KEPT] = [const { AtomicU32::new(0) }; KEPT];
 static STEP: AtomicUsize = AtomicUsize::new(0);
 
 /// The stress heard `delay` seconds ago, from 0 to 1.
-pub fn heard(delay: f32) -> f32 {
+pub fn heard(delay: f32) -> f32 { recall(&HEARD, delay) }
+/// How hard the drums and the bass struck `delay` seconds ago, from 0 to 1.
+pub fn beat(delay: f32) -> f32 { recall(&BEATS, delay) }
+fn recall(kept: &[AtomicU32; KEPT], delay: f32) -> f32 {
     let back = ((delay.max(0.) * RATE as f32) as usize).min(KEPT - 2);
-    f32::from_bits(HEARD[(STEP.load(Relaxed) + KEPT - back) % KEPT].load(Relaxed))
+    f32::from_bits(kept[(STEP.load(Relaxed) + KEPT - back) % KEPT].load(Relaxed))
 }
-fn tell(stress: f32) {
+fn tell(stress: f32, beat: f32) {
     let next = (STEP.load(Relaxed) + 1) % KEPT;
     HEARD[next].store(stress.to_bits(), Relaxed);
+    BEATS[next].store(beat.to_bits(), Relaxed);
     STEP.store(next, Relaxed);
 }
 
 /// Listens to the sound on its way out.
-pub struct Listener { low: [f32; 2], high: [f32; 2], soft: [f32; 2], frames: usize, size: usize, sum: [f32; 2], usual: f32, spread: f32, steps: u32 }
+pub struct Listener { low: [f32; 2], high: [f32; 2], soft: [f32; 2], frames: usize, size: usize, sum: [f32; 2], usual: f32, spread: f32, steps: u32, bass: Bass }
+/// The low end of the sound: its level now, how loud it usually is, and how hard it last struck.
+#[derive(Default)]
+struct Bass { deep: f32, pole: f32, sum: f32, usual: f32, loud: f32, beat: f32 }
 impl Listener {
     pub fn new(rate: u32) -> Self {
         let pole = |hz: f32| 1. - (-std::f32::consts::TAU * hz / rate.max(8000) as f32).exp();
-        Self { low: [0.; 2], high: [0.; 2], soft: [pole(250.), pole(3500.)], frames: 0, size: (rate as usize / RATE).max(1), sum: [0.; 2], usual: -60., spread: 3., steps: 0 }
+        Self { low: [0.; 2], high: [0.; 2], soft: [pole(250.), pole(3500.)], frames: 0, size: (rate as usize / RATE).max(1), sum: [0.; 2], usual: -60., spread: 3., steps: 0, bass: Bass { pole: pole(130.), ..Default::default() } }
     }
-    pub fn hear(&mut self, frame: [f32; 2]) { if let Some(stress) = self.step(frame) { tell(stress); } }
+    pub fn hear(&mut self, frame: [f32; 2]) { if let Some(stress) = self.step(frame) { tell(stress, self.bass.beat); } }
     fn step(&mut self, [l, r]: [f32; 2]) -> Option<f32> {
         // The middle of the recording and its sides, without the bass and the hiss.
         for (i, v) in [(l + r) * 0.5, (l - r) * 0.5].into_iter().enumerate() {
@@ -36,10 +44,13 @@ impl Listener {
             self.high[i] += (v - self.low[i] - self.high[i]) * self.soft[1];
             self.sum[i] += self.high[i] * self.high[i];
         }
+        self.bass.deep += ((l + r) * 0.5 - self.bass.deep) * self.bass.pole;
+        self.bass.sum += self.bass.deep * self.bass.deep;
         self.frames += 1;
         if self.frames < self.size { return None; }
         let voice = (self.sum[0] - self.sum[1]).max(0.) / self.frames as f32;
         (self.frames, self.sum) = (0, [0.; 2]);
+        self.bass.step();
         let level = 10. * (voice + 1e-7).log10();
         // Compared with the last few seconds, quiet moments left out.
         if level < -52. { return Some(0.); }
@@ -50,6 +61,18 @@ impl Listener {
         self.spread += (over.abs() - self.spread) * ease;
         if self.steps < RATE as u32 { return Some(0.); }
         Some(((over - self.spread * 0.9) / (self.spread * 1.6).max(2.5)).clamp(0., 1.))
+    }
+}
+
+impl Bass {
+    /// Every fiftieth of a second: a beat is bass that is louder than it was just before, measured
+    /// by how loud this song's bass gets.
+    fn step(&mut self) {
+        let now = (std::mem::take(&mut self.sum)).sqrt();
+        self.loud = (self.loud * 0.9985).max(now);
+        let over = (now - self.usual) / (self.loud * 0.45).max(0.02);
+        self.usual += (now - self.usual) * if now > self.usual { 0.10 } else { 0.16 };
+        self.beat = (self.beat * 0.86).max(over.clamp(0., 1.));
     }
 }
 
@@ -129,6 +152,23 @@ mod tests {
         assert!(listen(1., false).0 < 0.35);
         // Something loud at the sides isn't the singer.
         assert!(listen(1., true).0 < 0.35);
+    }
+    #[test]
+    fn drums_are_beats_and_a_steady_bass_is_not() {
+        let listen = |drum: bool| {
+            let mut ear = Listener::new(48000);
+            let (mut on, mut off) = (0f32, 0f32);
+            for i in 0..48000 * 6 {
+                let t = i as f32 / 48000.;
+                let within = t % 0.5;
+                let v = (t * 55. * std::f32::consts::TAU).sin() * if drum { 0.5 * (-within * 14.).exp() } else { 0.3 };
+                if ear.step([v, v]).is_some() && t > 3. { if within < 0.08 { on = on.max(ear.bass.beat); } else if within > 0.4 { off = off.max(ear.bass.beat); } }
+            }
+            (on, off)
+        };
+        let (on, off) = listen(true);
+        assert!(on > 0.7 && off < 0.35, "{on} and {off} between");
+        assert!(listen(false).0 < 0.2);
     }
     #[test]
     fn stress_moves_on_with_the_words() {

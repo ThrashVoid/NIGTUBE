@@ -27,11 +27,11 @@ impl Vibe {
         match self {
             Self::Tender => &[Style::Haze, Style::Signs, Style::Clusters, Style::Wave, Style::Burst],
             Self::Dreamy => &[Style::Haze, Style::Stars, Style::Tunnel, Style::Wave, Style::Layers],
-            Self::Party => &[Style::Cards, Style::Wave, Style::Grid, Style::Stretch, Style::Tunnel],
-            Self::Hype => &[Style::Scatter, Style::Stretch, Style::Ticker, Style::Cards, Style::Burst],
+            Self::Party => &[Style::Cards, Style::Flight, Style::Wave, Style::Grid, Style::Stretch, Style::Tunnel],
+            Self::Hype => &[Style::Scatter, Style::Flight, Style::Stretch, Style::Ticker, Style::Cards, Style::Burst],
             Self::Dark => &[Style::Layers, Style::Stars, Style::Tunnel, Style::Scatter, Style::Haze],
-            Self::Anthem => &[Style::Burst, Style::Layers, Style::Stretch, Style::Grid, Style::Ticker],
-            Self::Easy => &[Style::Wave, Style::Signs, Style::Cards, Style::Clusters, Style::Burst],
+            Self::Anthem => &[Style::Wall, Style::Burst, Style::Layers, Style::Stretch, Style::Grid, Style::Ticker],
+            Self::Easy => &[Style::Wave, Style::Signs, Style::Wall, Style::Cards, Style::Clusters, Style::Burst],
         }
     }
     /// The beginnings of words that speak for it, in a few languages.

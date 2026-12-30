@@ -84,6 +84,10 @@ impl SkewPlay {
                             let glow = self.glow_lyrics;
                             ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.glow_lyrics, "Glow"); });
                             if glow != self.glow_lyrics { self.save_preferences(); }
+                            let before = (self.living_cover, self.edge_light);
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.living_cover, "Living cover").on_hover_text("The album cover opens to the whole screen behind the lyrics and moves with the song."); });
+                            ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut self.edge_light, "Light around the edge"); });
+                            if before != (self.living_cover, self.edge_light) { self.save_preferences(); }
                             let mut censor = self.censor;
                             ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, &mut censor, "Censor swear words"); });
                             if censor != self.censor { self.set_censor(censor); }
@@ -144,6 +148,7 @@ impl SkewPlay {
         if self.look == Look::Mosaic && !online && !fullscreen {
             self.mosaic_now(ctx, &shell, |app, words| app.lyrics_in(ctx, words, fullscreen), opened);
         } else if stage {
+            self.living_cover(ctx, screen, self.lyrics_style == Style::Wall);
             self.lyrics_stage(ctx, screen, &shell, away, fullscreen);
             self.tap_on(ctx, screen, &floats);
             self.tap_sign(ctx, screen.center());

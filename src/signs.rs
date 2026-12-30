@@ -178,6 +178,9 @@ pub fn of(word: &str) -> Option<char> {
         .find_map(|stem| known(stem).or_else(|| known(&format!("{stem}e"))))
 }
 
+/// The pictures of words that are seen one by one, where "you" would have one all the time.
+pub fn each(words: &[&str]) -> Vec<Option<char>> { words.iter().map(|w| of(w).filter(|s| *s != YOU)).collect() }
+
 /// The pictures of the words of one phrase: no more than two, and never side by side.
 pub fn phrase(words: &[&str]) -> Vec<Option<char>> {
     let mut signs: Vec<Option<char>> = words.iter().map(|w| of(w)).collect();

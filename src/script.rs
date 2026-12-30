@@ -87,11 +87,20 @@ impl Laid {
             }
             let galley = painter.layout(text.to_owned(), font.clone(), Color32::WHITE, width);
             let mut rows = Self(Kind::Ui(galley.clone())).rows(painter.ctx()).into_owned();
-            shaper::light(painter.ctx(), &galley, font, &mut rows);
+            shaper::special(painter.ctx(), &galley, font, &mut rows, false);
             rows
         }
         #[cfg(not(feature = "desktop"))]
         Self::new(painter, text, font, width).rows(painter.ctx()).into_owned()
+    }
+    /// Only the outline of a text's letters, for writing the interface's own fonts have.
+    pub fn rim(painter: &egui::Painter, text: &str, font: &egui::FontId) -> Vec<Row> {
+        let galley = painter.layout(text.to_owned(), font.clone(), Color32::WHITE, f32::INFINITY);
+        #[cfg_attr(not(feature = "desktop"), allow(unused_mut))]
+        let mut rows = Self(Kind::Ui(galley.clone())).rows(painter.ctx()).into_owned();
+        #[cfg(feature = "desktop")]
+        shaper::special(painter.ctx(), &galley, font, &mut rows, true);
+        rows
     }
     pub fn size(&self) -> Vec2 { match &self.0 { Kind::Ui(g) => g.size(), Kind::Shaped(s) => s.size } }
     pub fn joined(&self) -> bool { matches!(&self.0, Kind::Shaped(s) if s.joined) }
@@ -284,7 +293,7 @@ mod shaper {
         words: HashMap<Vec<(CacheKey, i32, i32)>, Option<Glyph>>,
         laid: HashMap<(String, u32, u32, bool, bool), (Arc<Shaped>, u64)>,
         /// The light of letters of the interface's own fonts, and those fonts, to draw them with.
-        lights: HashMap<(egui::FontFamily, char), Option<Glyph>>,
+        lights: HashMap<(egui::FontFamily, char, bool), Option<Glyph>>,
         own: Option<egui::epaint::text::Fonts>,
         scale: f32,
         turn: u64,
@@ -355,6 +364,20 @@ mod shaper {
         (to.into_iter().map(|a| ((1. - (-2.2 * a / 255.).exp()) * 255.).round() as u8).collect(), [wide, tall])
     }
 
+    /// The size outlines are drawn at.
+    const RIM: f32 = 220.;
+    /// What is left of a letter when what lies deeper in it than an outline's width is taken out.
+    pub(super) fn outline(from: &[u8], [w, h]: [usize; 2]) -> Vec<u8> {
+        const WIDE: i32 = 5;
+        let around: Vec<(i32, i32)> = (-WIDE..=WIDE).flat_map(|y| (-WIDE..=WIDE).map(move |x| (x, y))).filter(|(x, y)| (WIDE * WIDE - 2 * WIDE..=WIDE * WIDE + 1).contains(&(x * x + y * y))).collect();
+        let at = |x: i32, y: i32| if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 { 0 } else { from[y as usize * w + x as usize] };
+        (0..h as i32).flat_map(|y| (0..w as i32).map(move |x| (x, y))).map(|(x, y)| {
+            let own = at(x, y);
+            if own == 0 { return 0; }
+            own - around.iter().map(|(dx, dy)| at(x + dx, y + dy)).min().unwrap_or(0).min(own)
+        }).collect()
+    }
+
     impl Atlas {
         /// `keep`, for the light of a letter.
         fn keep_light(&mut self, ctx: &egui::Context, size: [usize; 2], alpha: &[u8], offset: Vec2) -> Option<Glyph> {
@@ -362,17 +385,19 @@ mod shaper {
             let (soft, size) = blur(alpha, size);
             self.keep(ctx, size, soft.into_iter().map(Color32::from_white_alpha).collect(), offset - Vec2::splat(REACH as f32), false)
         }
-        /// The light of a letter of the interface's own fonts.
-        fn light(&mut self, ctx: &egui::Context, family: &egui::FontFamily, letter: char) -> Option<Glyph> {
-            let key = (family.clone(), letter);
+        /// The light, or the outline, of a letter of the interface's own fonts.
+        fn special(&mut self, ctx: &egui::Context, family: &egui::FontFamily, letter: char, rim: bool) -> Option<Glyph> {
+            let key = (family.clone(), letter, rim);
             if let Some(known) = self.lights.get(&key) { return *known; }
             let fonts = self.own.get_or_insert_with(|| egui::epaint::text::Fonts::new(1024, egui::epaint::AlphaFromCoverage::Linear, ctx.fonts(|f| f.definitions().clone())));
-            let galley = fonts.with_pixels_per_point(1.).layout_no_wrap(letter.to_string(), egui::FontId::new(SOFT, family.clone()), Color32::WHITE);
+            let galley = fonts.with_pixels_per_point(1.).layout_no_wrap(letter.to_string(), egui::FontId::new(if rim { RIM } else { SOFT }, family.clone()), Color32::WHITE);
             let image = fonts.image();
             let made = galley.rows.first().and_then(|r| r.glyphs.first()).filter(|g| !g.uv_rect.is_nothing()).and_then(|g| {
                 let [from, to] = [g.uv_rect.min, g.uv_rect.max].map(|p| p.map(usize::from));
                 let alpha: Vec<u8> = (from[1]..to[1]).flat_map(|y| (from[0]..to[0]).map(move |x| (x, y))).map(|at| image[at].a()).collect();
-                self.keep_light(ctx, [to[0] - from[0], to[1] - from[1]], &alpha, g.uv_rect.offset)
+                let size = [to[0] - from[0], to[1] - from[1]];
+                if rim { return self.keep(ctx, size, outline(&alpha, size).into_iter().map(Color32::from_white_alpha).collect(), g.uv_rect.offset, false); }
+                self.keep_light(ctx, size, &alpha, g.uv_rect.offset)
             });
             self.lights.insert(key, made);
             made
@@ -446,15 +471,16 @@ mod shaper {
         if kept.as_ref().is_some_and(|a| a.scale != scale || a.pages.len() > PAGES) { *kept = None; }
         kept.get_or_insert_with(|| Atlas { scale, ..Default::default() })
     }
-    /// Puts light in the place of the letters in `rows`, which are those of `galley`.
-    pub fn light(ctx: &egui::Context, galley: &egui::Galley, font: &egui::FontId, rows: &mut [Row]) {
+    /// Puts light, or with `rim` outlines, in the place of the letters in `rows`, which are those
+    /// of `galley`.
+    pub fn special(ctx: &egui::Context, galley: &egui::Galley, font: &egui::FontId, rows: &mut [Row], rim: bool) {
         let mut kept = ATLAS.lock().unwrap_or_else(|e| e.into_inner());
         let atlas = atlas(&mut kept, ctx);
-        let back = font.size / SOFT;
+        let back = font.size / if rim { RIM } else { SOFT };
         for (row, from) in rows.iter_mut().zip(&galley.rows) {
             let mut quads = std::mem::take(&mut row.quads).into_iter();
             for g in from.glyphs.iter().filter(|g| !g.uv_rect.is_nothing()) {
-                let (Some(quad), Some(light)) = (quads.next(), atlas.light(ctx, &font.family, g.chr)) else { continue };
+                let (Some(quad), Some(light)) = (quads.next(), atlas.special(ctx, &font.family, g.chr, rim)) else { continue };
                 row.quads.push(Quad { rect: Rect::from_min_size(g.pos + from.pos.to_vec2() + light.offset * back, light.size * back), uv: light.uv, texture: atlas.pages[light.page].id(), ..quad });
             }
         }
@@ -585,6 +611,11 @@ mod tests {
         for s in ["तुम ही हो", "君の名は", "사랑", "حبيبي", "ฉันรัก", "你好", "நீ", "తెలుగు", "שלום"] { assert!(needs(s), "{s}"); }
     }
     #[cfg(feature = "desktop")]
+    #[test]
+    fn outlines_are_hollow() {
+        let rim = shaper::outline(&[255; 40 * 40], [40, 40]);
+        assert_eq!((rim[20 * 40 + 20], rim[20 * 40], rim[20 * 40 + 3], rim[39 * 40 + 20]), (0, 255, 255, 255));
+    }
     #[test]
     fn light_is_soft_and_lies_around_its_letters() {
         let (soft, [w, h]) = shaper::blur(&[255; 20 * 20], [20, 20]);
