@@ -68,10 +68,10 @@ void main() {
 
       // It is sharp in some places and runs into long curtains of colour in others, which
       // wander too. Past the picture's own edges, where it is mirrored, it always does.
-      float curtain = smoothstep(0.42, 0.68, noise(c * vec2(1.1, 0.9) + vec2(t * 0.060, t * 0.085)) + 0.16 * (q.y - 0.42));
+      float curtain = 0.85 * smoothstep(0.40, 0.95, noise(c * vec2(0.9, 0.8) + flow * 0.5 + vec2(t * 0.060, t * 0.085)) * 0.8 + ripple.x * 0.18 + 0.16 * q.y);
       curtain = max(curtain, u_soft);
-      vec2 beyond = max(abs(st - 0.5) - 0.42, 0.0);
-      curtain = clamp(max(curtain, smoothstep(0.0, 0.20, max(beyond.x, beyond.y))) * open + (1.0 - open) * open * 2.0, 0.0, 1.0);
+      vec2 beyond = max(abs(st - 0.5) - 0.5, 0.0);
+      curtain = clamp(max(curtain, 0.7 * smoothstep(0.0, 0.45, max(beyond.x, beyond.y))) * open + (1.0 - open) * open * 2.0, 0.0, 1.0);
 
       float turn = u_mix >= 0.999 ? 1.0 : smoothstep(0.0, 0.35, u_mix * 1.35 - cloud(c * 2.3 + 3.0));
       vec3 art = look(st, 0.0, turn);
@@ -80,22 +80,26 @@ void main() {
         float jitter = hash(gl_FragCoord.xy * 0.37) - 0.5;
         for (int i = 0; i < 9; i++) {
           float d = (float(i) - 4.0 + jitter) / 4.0;
-          sum += look(st + vec2(d * 0.012 * sin(float(i) * 2.4), d * (0.30 + 0.25 * u_soft)) * curtain, 1.5 + curtain * 3.4 + u_soft * 0.8, turn);
+          sum += look(st + vec2(d * 0.012 * sin(float(i) * 2.4), d * (0.30 + 0.25 * u_soft)) * curtain, 1.2 + curtain * 3.0 + u_soft * 0.8, turn);
         }
-        art = mix(art, sum / 9.0, smoothstep(0.0, 0.35, curtain));
+        art = mix(art, sum / 9.0, smoothstep(0.0, 0.8, curtain));
       }
 
-      // A little richer, and never so bright that words get lost on it.
+      // A little richer.
       float grey = dot(art, vec3(0.299, 0.587, 0.114));
-      art = max(mix(vec3(grey), art, 1.22), 0.0);
+      art = max(mix(vec3(grey), art, 1.15), 0.0);
       vec3 lin = pow(art, vec3(mix(2.2, 2.45, open)));
       // Smoke that the light falls through drifts over it.
       float smoke = cloud(vec2(c.x * 0.9, c.y * 1.9) + flow * 2.4 + vec2(-t * 0.09, t * 0.05));
       smoke = smoothstep(0.50, 0.95, smoke);
       lin += pow(mix(u_first, vec3(1.0), 0.25), vec3(2.2)) * smoke * 0.16 * open;
       lin *= 1.0 + 0.28 * u_beat * open;
+      // Exposed like a photograph: a bright cover as a whole is taken down, a dark one is left.
+      vec3 mean = pow(look(vec2(0.5), 12.0, turn), vec3(2.2));
+      float usual = dot(mean, vec3(0.2126, 0.7152, 0.0722));
+      lin *= mix(1.0, clamp(0.105 / max(usual, 0.001), 0.30, 1.15), open);
       float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-      lin /= 1.0 + l / 0.34 * open;
+      lin /= 1.0 + max(l - 0.22, 0.0) / 0.40 * open;
       // Darker towards the edges, at the foot where small text is, and behind the words.
       vec2 v = abs(q - 0.5) * 2.0;
       float dark = 1.0 - 0.62 * smoothstep(0.55, 1.05, length(v * vec2(0.86, 0.78)));
