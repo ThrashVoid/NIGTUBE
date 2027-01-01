@@ -51,6 +51,14 @@ impl Wall {
     }
 }
 
+/// The dark foot of a cover that its song is written on. `line` is the foot of the artist's line.
+/// Whatever the cover, what is written there stands on enough of it.
+fn foot(p: &egui::Painter, r: Rect, line: f32, title: f32) {
+    let middle = line - 10.;
+    let start = (middle - 34. - title * 1.3 - 70.).max(r.top());
+    shade(p, Rect::from_min_max(Pos2::new(r.left(), start), Pos2::new(r.right(), middle)), 0, 185);
+    shade(p, Rect::from_min_max(Pos2::new(r.left(), middle), r.max), 185, 238);
+}
 /// Darkness that comes in over a picture between two heights.
 pub(crate) fn shade(p: &egui::Painter, r: Rect, from: u8, to: u8) {
     let mut mesh = Mesh::default();
@@ -123,7 +131,7 @@ impl SkewPlay {
             }
         });
         // The player joins at the foot while the large tile's controls, at its foot, are out of sight.
-        self.large_in_sight = large.is_some_and(|r| r.bottom() <= out.inner_rect.bottom() + 24. && r.bottom() > out.inner_rect.top() + 230.);
+        self.large_in_sight = large.is_some_and(|r| r.bottom() <= out.inner_rect.bottom() + 24. && r.bottom() > out.inner_rect.top() + 150.);
         if let Some((action, track)) = action { self.row_action(action, track); }
     }
 
@@ -196,14 +204,18 @@ impl SkewPlay {
     /// The playing song on the wall, with its controls.
     fn large_tile(&mut self, ui: &mut egui::Ui, r: Rect, track: &Track) {
         self.large_cover(ui, r, track);
-        let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
-        shade(&p, Rect::from_min_max(Pos2::new(r.left(), r.top() + (r.height() * 0.38).min(r.height() - 270.).max(0.)), r.max), 0, 235);
         let open = ui.interact(Rect::from_min_max(r.min, Pos2::new(r.right(), r.bottom() - 170.)), egui::Id::new("large-tile"), egui::Sense::click());
         open.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open Now Playing"));
         if open.on_hover_cursor(egui::CursorIcon::PointingHand).tip("Open Now Playing (Ctrl+L)").clicked() { let ctx = ui.ctx().clone(); self.open_full_player(&ctx); }
         let edge = if r.width() > 440. { 28. } else { 20. };
         let inner = Rect::from_min_max(Pos2::new(r.left() + edge, r.top()), Pos2::new(r.right() - edge, r.bottom() - edge + 4.));
-        self.big_controls(ui, inner, track, if r.width() > 440. { 40. } else if r.width() > 360. { 30. } else { 24. }, if r.width() > 440. { 68. } else { 56. }, false);
+        let gone: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("dock-shown"))).unwrap_or(0.);
+        let title = if r.width() > 440. { 40. } else if r.width() > 360. { 30. } else { 24. };
+        let play = if r.width() > 440. { 68. } else { 56. };
+        if gone > 0.99 { return; }
+        ui.multiply_opacity(1. - gone);
+        foot(&ui.painter().with_clip_rect(ui.clip_rect().intersect(r)), r, inner.bottom() - play - 38., title);
+        self.big_controls(ui, inner, track, title, play, false);
     }
 
     /// Title, artist, place in the song and the transport, from the foot of `r` upwards.
@@ -246,12 +258,12 @@ impl SkewPlay {
         // Times, artist and title over the bar.
         let over = bar.center().y - 16.;
         let times = if has_track && self.snapshot.duration > 0. { format!("{} / {}", crate::fmt(self.seeking.unwrap_or(self.position())), crate::fmt(self.snapshot.duration)) } else { String::new() };
-        ui.painter().text(Pos2::new(r.right(), over - 4.), egui::Align2::RIGHT_BOTTOM, times, font(Type::Label), color::TEXT_2);
+        ui.painter().text(Pos2::new(r.right(), over - 4.), egui::Align2::RIGHT_BOTTOM, times, font(Type::Label), color::TEXT);
         let sub = if self.snapshot.preparing { "Preparing audio…".to_owned() } else { presentation::artist(track) };
         let name = lyrics::clean(track).0;
         let fresh = icons::fresh(&ctx, egui::Id::new("large-title"), &name);
         let rise = 12. * (1. - fresh);
-        theme::paint_line(ui.painter(), Pos2::new(r.left(), over - 2. + rise), egui::Align2::LEFT_BOTTOM, &sub, egui::FontId::proportional(if all { 20. } else { 17. }), color::TEXT_2.gamma_multiply(fresh), r.width() - 110.);
+        theme::paint_line(ui.painter(), Pos2::new(r.left(), over - 2. + rise), egui::Align2::LEFT_BOTTOM, &sub, egui::FontId::proportional(if all { 20. } else { 17. }), color::TEXT.gamma_multiply(fresh), r.width() - 110.);
         // A long title takes two smaller lines rather than losing its end.
         let foot = over - if all { 34. } else { 28. } + rise;
         let tone = color::TEXT.gamma_multiply(fresh);
@@ -287,10 +299,11 @@ impl SkewPlay {
             ui.set_opacity(grown);
             self.large_cover(ui, at, &track);
             shade(ui.painter(), Rect::from_min_max(at.min, Pos2::new(at.right(), at.top() + 170.)), 120, 0);
-            shade(ui.painter(), Rect::from_min_max(Pos2::new(at.left(), at.top() + at.height() * 0.42), at.max), 0, 238);
             let edge = shell.side.min(48.);
+            let title = (left.width() * 0.095).clamp(34., 78.);
             let inner = Rect::from_min_max(Pos2::new(left.left() + edge, left.top()), Pos2::new(left.right() - edge, left.bottom() - edge));
-            self.big_controls(ui, inner, &track, (left.width() * 0.095).clamp(34., 78.), 68., true);
+            foot(ui.painter(), at, inner.bottom() - 68. - 38., title);
+            self.big_controls(ui, inner, &track, title, 68., true);
         });
         let right = Rect::from_min_max(Pos2::new(left.right(), page.top()), page.max);
         let top = shell.head.bottom() + space::L;

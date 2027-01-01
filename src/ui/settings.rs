@@ -211,9 +211,9 @@ impl SkewPlay {
     fn download_settings(&mut self, ui: &mut egui::Ui) {
         group(ui, "Downloads", |ui| {
             let folder = self.snapshot.folder.clone();
-            Row::new("Save songs to", &folder).tone(color::TEXT_2).more("Songs already saved stay where they are.").show(ui, 260., |ui| {
-                if cfg!(windows) && buttons::pill(ui, None, "Change…", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.choose_download_folder(); }
-                if buttons::pill(ui, None, "Open folder", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() {
+            Row::new("Save songs to", &folder).tone(color::TEXT_2).more("They are M4A files, which most music players open. Songs already saved stay where they are.").show(ui, 260., |ui| {
+                if (cfg!(windows) || self.preview_fixture.is_some()) && buttons::pill(ui, None, "Change…", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.choose_download_folder(); }
+                if buttons::pill(ui, None, "Open folder", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() {
                     #[cfg(feature = "desktop")] crate::native::folder();
                 }
             });
@@ -222,7 +222,6 @@ impl SkewPlay {
                 crate::native::set_download_folder(None);
                 self.snapshot = crate::native::snapshot();
             }
-            Row::new("Kind of file", "M4A with AAC sound, which SkewPlay and most music players open.").words(ui);
         });
     }
 

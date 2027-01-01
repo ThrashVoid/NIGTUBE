@@ -1959,6 +1959,8 @@ impl SkewPlay {
         let head = shell.head.translate(egui::Vec2::new(0., -90. * out));
         let dock = shell.dock.translate(egui::Vec2::new(0., 130. * out));
         let page = shell.page;
+        // A dialog has the window to itself: the dock would show through its glass.
+        let clear = 1. - ctx.animate_bool_with_time(egui::Id::new("dock-under-dialog"), ctx.memory(|m| m.top_modal_layer().is_some()), step * 0.7);
         buttons::bars(ctx, [if self.look == Look::Mosaic { head } else { egui::Rect::NOTHING }, dock]);
         match self.look {
             Look::Afterglow => {
@@ -1967,12 +1969,12 @@ impl SkewPlay {
                     let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("melt"));
                     egui::Area::new(layer.id).order(layer.order).fixed_pos(page.min).interactable(false).constrain(false).show(ctx, |ui| {
                         ui.set_clip_rect(page);
-                        self.melt(ui.painter(), page, (shell.head.bottom() - 4., shell.head.bottom() + 22.), (shell.dock.top() - 8., page.bottom() + 40.));
+                        self.melt(ui.painter(), page, (shell.head.bottom() - 4., shell.head.bottom() + 22.), (shell.dock.top() - 8., shell.dock.center().y));
                     });
                     ctx.move_to_top(layer);
                     self.afterglow_head(ctx, head);
                 }
-                self.afterglow_dock(ctx, dock, page, player);
+                self.afterglow_dock(ctx, dock, page, player, clear);
                 self.foot = screen.bottom() - shell.dock.top();
             }
             Look::Mosaic => {
@@ -1982,7 +1984,18 @@ impl SkewPlay {
                 let needed = self.has_player() && if self.full_player { self.on_stage(ctx) } else { !(self.has_wall() && self.large_in_sight) };
                 let shown = ctx.animate_bool_with_time(egui::Id::new("mosaic-player"), needed, step * 4.);
                 let shown = 1. - (1. - shown).powi(3);
-                self.mosaic_dock(ctx, dock, page, shown);
+                // Its place in the large tile is given up as it comes here, so that there is never a second one.
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new("dock-shown"), shown));
+                if !self.full_player && !self.has_wall() && shown > 0.01 {
+                    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::new("melt"));
+                    egui::Area::new(layer.id).order(layer.order).fixed_pos(page.min).interactable(false).constrain(false).show(ctx, |ui| {
+                        ui.set_clip_rect(page);
+                        let low = (1. - shown) * 90.;
+                        self.melt(ui.painter(), page, (page.top(), page.top()), (shell.dock.top() - 8. + low, shell.dock.center().y + low));
+                    });
+                    ctx.move_to_top(layer);
+                }
+                self.mosaic_dock(ctx, dock, page, shown.min(clear));
                 self.foot = if needed { screen.bottom() - shell.dock.top() } else { ui::shell::FLOAT_GAP };
             }
         }

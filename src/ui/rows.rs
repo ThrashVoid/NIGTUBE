@@ -54,7 +54,7 @@ fn part(ui: &mut egui::Ui, title: &str, pane: bool, add: impl FnOnce(&mut egui::
     if page(ui, |p| { p.whole = false; p.rows }) == 0 { return; }
     let body = Rect::from_min_size(inner.min, Vec2::new(wide, child.min_rect().height()));
     if pane { ui.painter().set(under, egui::epaint::RectShape::filled(body, radius::XL, theme::group())); }
-    if head > 0. { ui.painter().text(at + Vec2::new(if pane { 2. } else { 0. }, 0.), Align2::LEFT_TOP, title, font(Type::Headline), color::TEXT); }
+    if head > 0. { ui.painter().text(at + Vec2::ZERO, Align2::LEFT_TOP, title, font(Type::Headline), color::TEXT); }
     ui.allocate_rect(Rect::from_min_max(at, body.max), egui::Sense::hover());
     ui.add_space(space::XL);
 }

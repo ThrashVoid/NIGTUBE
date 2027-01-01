@@ -289,7 +289,7 @@ fn form(ui: &mut egui::Ui, w: &mut Window, open: &mut bool) -> Option<Act> {
             ui.spacing_mut().item_spacing.x = space::XL;
             ui.vertical(|ui| { ui.set_width(SIDE); if let Some(a) = cover(ui, w) { act = Some(a); } });
             ui.vertical(|ui| {
-                let width = ui.available_width() - 12.;
+                let width = ui.available_width();
                 ui.spacing_mut().item_spacing = Vec2::new(space::M, 0.);
                 line(ui, "Title", "title", &mut w.new.title, width);
                 line(ui, "Artist", "artist", &mut w.new.artist, width);

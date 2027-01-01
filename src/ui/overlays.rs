@@ -381,3 +381,17 @@ fn webbrowser_open(url: &str) -> Result<(), ()> {
         Err(())
     }
 }
+
+/// Where more follows below, a dialog's list goes out softly instead of being cut. `more` is how
+/// much there is.
+pub(crate) fn melt_foot(ui: &egui::Ui, r: egui::Rect, more: f32) {
+    let strong = (more / 24.).clamp(0., 1.);
+    if strong <= 0. { return; }
+    let mut mesh = egui::Mesh::default();
+    for (i, (y, part)) in [(-36., 0.), (-22., 0.34), (-10., 0.78), (0., 1.), (8., 0.5), (16., 0.)].into_iter().enumerate() {
+        let c = theme::raised().gamma_multiply(part * strong);
+        for x in [r.left() - 2., r.right() + 2.] { mesh.colored_vertex(egui::Pos2::new(x, r.bottom() + y), c); }
+        if i > 0 { let n = 2 * i as u32; mesh.add_triangle(n - 2, n - 1, n); mesh.add_triangle(n - 1, n, n + 1); }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}

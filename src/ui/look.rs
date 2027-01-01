@@ -27,7 +27,10 @@ pub fn picker(ui: &mut egui::Ui, now: Look) -> Option<Look> {
     let gap = space::L;
     let width = ((ui.available_width() - gap) * 0.5).max(220.);
     let picture = width * 0.56;
-    let (row, _) = ui.allocate_exact_size(Vec2::new(2. * width + gap, picture + 78.), egui::Sense::hover());
+    // In a small window the line about it takes two.
+    let long = |l: Look| ui.painter().layout_no_wrap(l.about().to_owned(), font(Type::Label), color::TEXT_2).size().x > width - 40.;
+    let two = Look::ALL.into_iter().any(long);
+    let (row, _) = ui.allocate_exact_size(Vec2::new(2. * width + gap, picture + 78. + if two { 18. } else { 0. }), egui::Sense::hover());
     let card = |i: usize| Rect::from_min_size(row.min + Vec2::new(i as f32 * (width + gap), 0.), Vec2::new(width, row.height()));
     let chosen = Look::ALL.iter().position(|l| *l == now).unwrap_or(0);
     let accent = theme::accent(ui.ctx());
@@ -42,7 +45,7 @@ pub fn picker(ui: &mut egui::Ui, now: Look) -> Option<Look> {
         draw(p, view, look, accent);
         let x = r.left() + 20.;
         theme::paint_line(p, Pos2::new(x, view.bottom() + 16.), egui::Align2::LEFT_TOP, look.name(), font(Type::Headline), color::TEXT, width - 40.);
-        theme::paint_line(p, Pos2::new(x, view.bottom() + 40.), egui::Align2::LEFT_TOP, look.about(), font(Type::Label), color::TEXT_2, width - 40.);
+        p.galley(Pos2::new(x, view.bottom() + 40.), p.layout(look.about().to_owned(), font(Type::Label), color::TEXT_2, width - 40.), color::TEXT_2);
         buttons::focus_ring(ui, &response, r, radius::XL);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { picked = Some(look); }
     }

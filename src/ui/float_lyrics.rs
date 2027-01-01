@@ -151,7 +151,8 @@ impl SkewPlay {
             let lit = ctx.animate_bool_with_time(egui::Id::new(("float-lyric", &self.lyrics_key, index)), sung, if animate { 0.35 } else { 0. });
             // Fade toward the column's top and bottom edges.
             let centre = rect.center().y;
-            let edge = smoothstep(((centre - area.top()) / TOP_FADE).min((area.bottom() - centre) / BOTTOM_FADE));
+            // A line too faint to read is not shown at all.
+            let edge = smoothstep((((centre - area.top()) / TOP_FADE).min((area.bottom() - centre) / BOTTOM_FADE) - 0.3) / 0.7);
             if edge <= 0. { continue; }
 
             let hit = Rect::from_min_size(rect.min - Vec2::new(12., 6.), Vec2::new(inner.width() + 24., rect.height() + 12.));

@@ -327,7 +327,7 @@ impl SkewPlay {
         let t = away * away * (3. - 2. * away);
         let area = Rect::from_min_max(around.min + (whole.min - around.min) * t, around.max + (whole.max - around.max) * t);
         const FOOT: f32 = 48.;
-        let words = Rect::from_min_max(area.min, Pos2::new(area.right(), area.bottom() - FOOT - space::S));
+        let words = Rect::from_min_max(area.min, Pos2::new(area.right(), area.bottom() - FOOT - space::S - 32. * t));
         let foot = Rect::from_min_max(Pos2::new(area.left() + space::S, area.bottom() - FOOT), Pos2::new(area.right() - space::S, area.bottom()));
         self.lyrics_in(ctx, words);
         let Some(track) = self.snapshot.current.clone() else { return };

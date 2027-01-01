@@ -62,9 +62,9 @@ fn knob(ui: &mut egui::Ui, name: &str, value: &mut f32, range: std::ops::RangeIn
 
 /// The ten bands as one line to draw with the pointer. `over` is what the headphones' own settings
 /// do, shown behind it. True while it is changed.
-fn curve(ui: &mut egui::Ui, bands: &mut [f32; 10], on: bool, over: Option<&crate::presets::Curve>) -> bool {
+fn curve(ui: &mut egui::Ui, tall: f32, bands: &mut [f32; 10], on: bool, over: Option<&crate::presets::Curve>) -> bool {
     const MOST: f32 = 12.;
-    let (whole, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 200.), egui::Sense::hover());
+    let (whole, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), tall), egui::Sense::hover());
     let inner = Rect::from_min_max(whole.min + Vec2::new(44., 18.), whole.max - Vec2::new(28., 34.));
     let x = |i: f32| inner.left() + inner.width() * i / 9.;
     let y = |v: f32| inner.center().y - v / MOST * inner.height() * 0.5;
@@ -178,7 +178,7 @@ impl SkewPlay {
             ui.set_max_height(ctx.content_rect().height() - 60.);
             dialog_title(ui, "Audio and effects", "", &mut open);
             let most = (ctx.content_rect().height() - 150.).max(200.);
-            egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(most).show(ui, |ui| {
+            let out = egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(most).show(ui, |ui| {
                 // The bar at the side stands beside what scrolls, not on it.
                 let tall: f32 = ui.ctx().data(|d| d.get_temp(egui::Id::new("audio-tall"))).unwrap_or(0.);
                 if tall > most { ui.set_max_width(wide - SCROLL); }
@@ -190,8 +190,11 @@ impl SkewPlay {
                 ui.add_space(space::XL);
                 self.more_sound(ui);
                 let tall = ui.cursor().top() - top;
+                // The end of it stands clear of the edge, where it fades.
+                if tall > most { ui.add_space(space::XL); }
                 ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("audio-tall"), tall));
             });
+            super::overlays::melt_foot(ui, out.inner_rect, out.content_size.y - out.state.offset.y - out.inner_rect.height());
         });
         self.audio_settings = open && !modal.should_close();
         if self.audio_form != before {
@@ -269,6 +272,7 @@ impl SkewPlay {
 
     fn effects(&mut self, ui: &mut egui::Ui) {
         let was = self.audio_form.clone();
+        let before = ui.opacity();
         ui.horizontal(|ui| {
             ui.set_height(size::HIT);
             ui.label(text("Equalizer and effects", Type::Headline));
@@ -283,13 +287,18 @@ impl SkewPlay {
         });
         ui.add_space(space::S);
         let preset = self.audio_form.preset.clone();
-        ui.horizontal_wrapped(|ui| {
+        // While they are off everything steps back. Touching something turns them on.
+        let lit = ui.ctx().animate_bool_with_time(egui::Id::new("effects-lit"), self.audio_form.enabled, ui.style().animation_time * 2.);
+        ui.multiply_opacity(0.45 + 0.55 * lit);
+        let low = ui.ctx().content_rect().height() < 700.;
+        let mut presets = |ui: &mut egui::Ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(space::S);
             for name in audio::PRESETS { if buttons::chip(ui, name, self.audio_form.enabled && preset == name).clicked() { self.audio_form = audio::Effects::preset(name); } }
-        });
+        };
+        if low { egui::ScrollArea::horizontal().id_salt("presets").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| ui.horizontal(presets)); } else { ui.horizontal_wrapped(&mut presets); }
         ui.add_space(space::M);
         let over = self.headphones.choice().is_some_and(|c| c.on).then_some(self.headphones.curve.as_ref()).flatten();
-        curve(ui, &mut self.audio_form.bands, self.audio_form.enabled, over);
+        curve(ui, if low { 130. } else { 200. }, &mut self.audio_form.bands, self.audio_form.enabled, over);
         ui.add_space(space::L);
         let gap = space::L;
         let width = (ui.available_width() - 4. * gap) / 5.;
@@ -302,6 +311,7 @@ impl SkewPlay {
             knob(ui, "Width", &mut f.width, 0.0..=1.0, true, width);
             knob(ui, "Reverb", &mut f.reverb, 0.0..=0.5, true, width);
         });
+        ui.set_opacity(before);
         // Whoever moves something wants to hear it.
         let now = &mut self.audio_form;
         if now.enabled == was.enabled && *now != was && *now != (audio::Effects { enabled: now.enabled, ..Default::default() }) { now.enabled = true; }

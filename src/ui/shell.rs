@@ -372,16 +372,18 @@ impl SkewPlay {
 
     /// Afterglow's dock: the menu, and the player beside it once there is something to play.
     /// `player` runs from 0 to 1 as the player joins it.
-    pub(crate) fn afterglow_dock(&mut self, ctx: &egui::Context, rect: Rect, page: Rect, player: f32) {
+    pub(crate) fn afterglow_dock(&mut self, ctx: &egui::Context, rect: Rect, page: Rect, player: f32, clear: f32) {
+        if clear < 0.01 { return; }
         let plan = dock_plan(page.width() - 32., PLACES.len(), true);
         Self::region(ctx, "dock", rect, egui::Margin::ZERO, |ui| {
+            ui.set_opacity(clear);
             self.pane(ui, rect, rect.height() * 0.5);
             let spots: Vec<_> = PLACES.into_iter().enumerate().map(|(i, (id, label))| {
                 (id, label, None, Rect::from_center_size(Pos2::new(rect.left() + DOCK_PAD + plan.cell * (i as f32 + 0.5), rect.center().y), Vec2::splat(plan.cell - 4.)))
             }).collect();
             self.place_buttons(ctx, ui, rect.min, &spots, plan.cell * 0.5);
             if player > 0.6 && self.has_player() {
-                ui.set_opacity((player - 0.6) / 0.4);
+                ui.set_opacity((player - 0.6) / 0.4 * clear);
                 let left = rect.left() + DOCK_PAD + PLACES.len() as f32 * plan.cell;
                 ui.painter().vline(left + DOCK_LINE * 0.5, egui::Rangef::new(rect.center().y - 20., rect.center().y + 20.), egui::Stroke::new(1_f32, Color32::from_white_alpha(46)));
                 self.player_row(ctx, ui, Rect::from_min_max(Pos2::new(left + DOCK_LINE, rect.top()), Pos2::new(rect.right() - DOCK_PAD, rect.bottom())), plan);

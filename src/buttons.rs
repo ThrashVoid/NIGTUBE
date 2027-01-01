@@ -144,6 +144,8 @@ pub fn pill_width_in(ctx: &egui::Context, icon: bool, label: &str, height: f32) 
     text + 2. * pad + if icon { size::ICON_S + space::S } else { 0. }
 }
 
+/// What is written on a button that can't be pressed now: quieter, but still to be read.
+const OFF: Color32 = Color32::from_rgb(160, 160, 168);
 pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, kind: Kind, size: Vec2) -> egui::Response {
     let size = if size.x <= 0. {
         // The button grows or shrinks when what it says changes.
@@ -156,9 +158,9 @@ pub fn pill(ui: &mut egui::Ui, icon: Option<Icon>, label: &str, kind: Kind, size
     let white = |alpha: f32| Color32::from_white_alpha(alpha as u8);
     let (fill, fg) = match kind {
         Kind::Primary if enabled => (icons::lerp(color::PRIMARY, Color32::WHITE, hover), color::ON_PRIMARY),
-        Kind::Primary => (white(26.), color::TEXT_DISABLED),
-        Kind::Secondary => (white(if enabled { 28. + 16. * hover + 10. * down } else { 14. }), if enabled { color::TEXT } else { color::TEXT_DISABLED }),
-        Kind::Ghost => (white(24. * hover + 14. * down), if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { color::TEXT_DISABLED }),
+        Kind::Primary => (white(26.), OFF),
+        Kind::Secondary => (white(if enabled { 28. + 16. * hover + 10. * down } else { 14. }), if enabled { color::TEXT } else { OFF }),
+        Kind::Ghost => (white(24. * hover + 14. * down), if enabled { icons::lerp(color::TEXT_2, color::TEXT, hover) } else { OFF }),
     };
     // It gives a little under the pointer.
     let body = r.shrink2(Vec2::new(2., 1.5) * down);

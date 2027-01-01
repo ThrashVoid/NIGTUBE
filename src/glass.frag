@@ -93,7 +93,10 @@ vec3 field(vec2 q) {
   vec3 ambient = ink + u_accent * warm * 0.55 + u_secondary * cool * 0.42;
   vec3 light = mix(calm, ambient, u_immersive);
   if (u_art < 0.001) return light;
-  return mix(light, cover(q), u_art);
+  // Behind a page the cover is a dark room with one broad light at its foot; lyrics have all of it.
+  float room = mix(0.60, 1.06, clamp(exp(-length((a - vec2(0.50, 1.04) * vec2(aspect, 1.0) - d1) * vec2(0.55, 1.30)) * 1.9) * 1.25, 0.0, 1.0));
+  vec3 art = mix(cap(cover(q), FIELD_CAP * 1.15) * room, cover(q), u_immersive);
+  return mix(light, art, u_art);
 }
 
 // Frosted sample: the field averaged over a small disc (cheap blur), offset by refraction.

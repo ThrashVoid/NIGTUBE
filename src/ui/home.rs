@@ -193,9 +193,11 @@ impl SkewPlay {
         }
         let top = right.top() + 40. + card + CARD_TEXT + space::S;
         let rows = ((right.bottom() - top + 4.) / ROW).floor().max(0.) as usize;
-        let half = (right.width() - gap) * 0.5;
-        for (place, &(i, track)) in others.iter().skip(columns).take(rows * 2).enumerate() {
-            let r = Rect::from_min_size(Pos2::new(right.left() + (place % 2) as f32 * (half + gap), right.bottom() - (rows - place / 2) as f32 * ROW), Vec2::new(half, ROW));
+        // Under every cover one of them, or two side by side where that would be too narrow.
+        let (beside, step, wide) = if card >= 176. { (columns, step, card) } else { let half = (right.width() - gap) * 0.5; (2, half + gap, half) };
+        for (place, &(i, track)) in others.iter().skip(columns).take(rows * beside).enumerate() {
+            let left = right.left() + (place % beside) as f32 * step;
+            let r = Rect::from_min_size(Pos2::new(left, right.bottom() - (rows - place / beside) as f32 * ROW), Vec2::new(wide, ROW));
             let mut at = ui.new_child(egui::UiBuilder::new().id_salt(("front-row", i)).max_rect(r));
             let row = super::shell::compact_row(&mut at, track, ROW, self.snapshot.current.as_ref().is_some_and(|c| c.id == track.id), i);
             let mut action = None;
