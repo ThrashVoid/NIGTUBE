@@ -298,9 +298,17 @@ pub mod store {
         let path = PathBuf::from(id.strip_prefix("file:")?).with_extension("lrc");
         if std::fs::metadata(&path).ok()?.len() > 1 << 20 { return None; }
         let bytes = std::fs::read(path).ok()?;
-        let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
+        // Written in something else it can't be told what it says, so it is looked up instead.
+        let text = match bytes.as_slice() {
+            [0xFF, 0xFE, rest @ ..] => String::from_utf16(&rest.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()).ok()?,
+            [0xFE, 0xFF, rest @ ..] => String::from_utf16(&rest.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect::<Vec<_>>()).ok()?,
+            [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8(rest.to_vec()).ok()?,
+            all => String::from_utf8(all.to_vec()).ok()?,
+        };
+        if text.contains('\0') { return None; }
         let lines = super::parse_lrc(&text);
-        let plain = if lines.is_empty() { text.trim().to_owned() } else { lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n") };
+        let named = |l: &&str| !(l.trim().starts_with('[') && l.trim().ends_with(']') && l.contains(':'));
+        let plain = if lines.is_empty() { text.lines().filter(named).collect::<Vec<_>>().join("\n").trim().to_owned() } else { lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n") };
         (!plain.trim().is_empty()).then(|| Lyrics { synced: !lines.is_empty(), lines, plain, source: "Your own file".into(), revision: super::REVISION, ..Default::default() })
     }
     pub fn save(id: &str, lyrics: &Lyrics) {
@@ -333,6 +341,10 @@ pub mod store {
             assert_eq!((l.lines[1].text.as_str(), l.lines[1].words.len(), l.lines[1].words[1].end), ("Once again", 2, 4.25));
             assert_eq!(l.lines[2].text, "a <3 b");
             assert!(load(&format!("file:{}", at.join("Other.flac").display())).is_none());
+            let put = |name: &str, bytes: Vec<u8>| { std::fs::write(at.join(name).with_extension("lrc"), bytes).unwrap(); load(&format!("file:{}", at.join(name).display())) };
+            let wide = [0xFF, 0xFE].into_iter().chain("[00:01.00]Wide".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+            assert_eq!(put("Wide.mp3", wide).unwrap().lines[0].text, "Wide");
+            assert!(put("Tags.mp3", b"[ar:Someone]\n[ti:Song]".to_vec()).is_none() && put("Old.mp3", b"[00:01.00]caf\xE9".to_vec()).is_none());
             std::fs::remove_dir_all(at).unwrap();
         }
         #[test]

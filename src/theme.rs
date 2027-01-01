@@ -311,6 +311,13 @@ pub struct Paints {
     pub first: Color32,
     pub second: Color32,
 }
+impl Paints {
+    /// On the way from these colours to others.
+    pub fn towards(self, to: Self, t: f32) -> Self {
+        let m = |a, b| mix(a, b, t);
+        Self { text: m(self.text, to.text), rest: m(self.rest, to.rest), sung: m(self.sung, to.sung), first: m(self.first, to.first), second: m(self.second, to.second) }
+    }
+}
 /// `rgb`'s hue at full brightness and as strong as it can be with at least this luminance.
 fn vivid(rgb: [f32; 3], strength: f32, light: f32) -> Color32 {
     let max = rgb.into_iter().fold(0., f32::max).max(1e-4);

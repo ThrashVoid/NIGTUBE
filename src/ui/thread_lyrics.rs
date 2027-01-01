@@ -218,15 +218,15 @@ impl SkewPlay {
         if self.stressed.any() { moving = true; }
         let mut seek = None;
         let tap = self.tap_pauses(&ctx);
-        for (n, b) in bubbles.iter().enumerate() {
+        for b in &bubbles {
             let top = self.thread_springs[b.index].map_or(0., |s| s.offset);
-            let target = targets[n] + self.thread_scroll;
             let x = if b.right { column.right() - b.size.x } else { column.left() };
             let rect = Rect::from_min_size(Pos2::new(x, top), b.size);
             if rect.bottom() < body.top() || rect.top() > area.bottom() { continue; }
             // Old messages dissolve under the header; a new one fades in as it rises.
             let fade = smooth((rect.center().y - body.top()) / TOP_FADE);
-            let rise = smooth(1. - (top - target).max(0.) / 28.);
+            // Only the one that is arriving: the others stay in sight as they make room for it.
+            let rise = if animate && active == Some(b.index) && !manual { smooth((position - lines[b.index].time) as f32 / 0.18) } else { 1. };
             let alpha = fade * rise;
             if alpha <= 0.01 { continue; }
 
@@ -258,11 +258,10 @@ impl SkewPlay {
             let at = rect.min + b.pad;
             // Old lines rest in a pale shade of the song's colour; the sung one starts quieter and
             // fills with the colour itself, letter by letter.
-            let resting = theme::mix(paints.text.gamma_multiply(0.82), paints.rest, b.lit).gamma_multiply(alpha);
+            let resting = theme::mix(paints.text.gamma_multiply(0.82), paints.rest, b.lit);
             let reached = match &b.pace { Some(p) if animate && active == Some(b.index) => { let since = (position - lines[b.index].time) as f32; if since < p.length { moving = true; } p.reached(since) } _ => f32::MAX };
             let side = |l: &Laid| if l.rtl() { rect.right() - b.pad.x - l.size().x } else { at.x };
-            let full = paints.sung.gamma_multiply(alpha);
-            script::paint_swollen(&painter, &b.galley, Pos2::new(side(&b.galley), at.y), &b.widths, max_bubble - 2. * b.pad.x, script::Swell { forces: &self.stressed.word(b.index, 0, lines[b.index].text.chars().count()), most: 0.24 }, |letter| theme::mix(resting, full, b.lit * smoothstep((reached - letter) / FEATHER + 0.5)));
+            script::paint_swollen(&painter, &b.galley, Pos2::new(side(&b.galley), at.y), &b.widths, max_bubble - 2. * b.pad.x, script::Swell { forces: &self.stressed.word(b.index, 0, lines[b.index].text.chars().count()), most: 0.24 }, |letter| theme::mix(resting, paints.sung, b.lit * smoothstep((reached - letter) / FEATHER + 0.5)).gamma_multiply(alpha));
             if let Some(under) = &b.under {
                 let tone = theme::mix(color::TEXT_3, color::TEXT_2, b.lit).gamma_multiply(alpha);
                 script::paint(&painter, under, Pos2::new(side(under), at.y + b.galley.size().y + UNDER), &[], 0., |_| tone);

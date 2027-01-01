@@ -17,7 +17,7 @@ pub enum Part { Verse, Chorus, Bridge }
 pub struct Song<'a> { pub id: &'a str, pub title: &'a str, pub explicit: bool }
 
 #[derive(Clone, PartialEq, Debug)]
-pub struct Look { pub vibe: Vibe, pub face: Face, /** The movement of every line. */ pub plan: Vec<Style>, pub parts: Vec<Part> }
+pub struct Look { pub vibe: Vibe, pub face: Face, /** The movement of every line. */ pub plan: Vec<Style>, pub parts: Vec<Part>, /** Whose lines it was made for. */ pub text: u64, /** Where in the lists of movements it starts. */ turn: (usize, usize) }
 impl Look {
     pub fn part(&self, line: usize) -> Part { self.parts.get(line).copied().unwrap_or(Part::Verse) }
 }
@@ -71,7 +71,7 @@ impl Vibe {
                 &["cash", "bitch", "nigga", "fuck", "shit", "gang", "drip", "whip", "flex", "bands", "racks", "opps", "homie", "rap", "hustle", "trap", "glock", "dinero", "perr", "paisa", "पैसा", "돈"],
                 &["money", "ass", "block", "boss", "real", "ride", "金"]],
             Self::Dark => [
-                &["blood", "death", "dying", "devil", "demon", "grave", "ghost", "bury", "monster", "poison", "murder", "coffin", "haunt", "muert", "sangre", "diablo", "mort", "sang", "blut", "teufel", "maut", "मौत", "ख़ून", "రక్త", "చావు", "ரத்த", "موت", "دم", "죽", "악마", "死", "闇", "血"],
+                &["blood", "death", "dying", "devil", "demon", "grave", "ghost", "bury", "monster", "poison", "murder", "coffin", "haunt", "muert", "sangre", "diablo", "mort", "blut", "teufel", "maut", "मौत", "ख़ून", "రక్త", "చావు", "ரத்த", "موت", "دم", "죽", "악마", "死", "闇", "血"],
                 &["dead", "die", "kill", "hell", "shadow", "dark", "burn", "pain", "sin", "cold", "scar"]],
             Self::Anthem => [
                 &["fight", "thunder", "hero", "champion", "victor", "glory", "warrior", "unstoppable", "legend", "anthem", "revolution", "fuego", "luch", "kämpf", "junoon", "जुनून", "यलगार", "వీర", "யுத்த", "불꽃", "戦", "叫"],
@@ -95,6 +95,12 @@ pub fn feels(word: &str) -> bool { ALL.iter().any(|v| v.says(word) > 0.) }
 /// The words of a text, small and without what stands around them.
 pub fn bare(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric() && !matches!(c, '*' | '\'' | '’') && !matches!(c as u32, 0x0900..=0x0DFF | 0x0600..=0x06FF | 0x0E00..=0x0E7F)).map(|w| w.trim_matches(['\'', '’']).replace('’', "'").to_lowercase()).filter(|w| !w.is_empty()).collect()
+}
+/// The same with a "," wherever a sentence pauses.
+fn spoken(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for part in text.split([',', ';', '.', '!', '?', '(', ')', ':', '…']) { if !out.is_empty() { out.push(",".into()); } out.extend(bare(part)); }
+    out
 }
 /// Words that turn what follows them around: "no more tears" isn't sad, and "don't dance" no party.
 fn denies(word: &str) -> bool { matches!(word, "no" | "not" | "never" | "without" | "nor" | "ain't" | "nunca" | "jamais" | "pas" | "nicht" | "kein" | "keine" | "non" | "senza" | "não" | "nem" | "nahi" | "nahin" | "नहीं" | "ना") || word.ends_with("n't") }
@@ -150,7 +156,7 @@ pub fn of(song: Song, lines: &[Line]) -> Look {
     // Each line once, however often it is sung: one chorus isn't the whole song, but it counts.
     let sung: Vec<&str> = lines.iter().map(|l| l.text.trim()).filter(|t| !t.is_empty()).collect();
     let mut once: HashMap<Vec<String>, f32> = HashMap::new();
-    for t in &sung { *once.entry(bare(t)).or_default() += 1.; }
+    for t in &sung { *once.entry(spoken(t)).or_default() += 1.; }
     let mut said: Vec<(Vec<String>, f32)> = once.iter().map(|(words, count)| (words.clone(), count.sqrt())).collect();
     said.sort_by(|a, b| a.0.cmp(&b.0));
     said.push((bare(song.title), 3.));
@@ -159,9 +165,10 @@ pub fn of(song: Song, lines: &[Line]) -> Look {
     let other = said.iter().flat_map(|s| &s.0).any(|w| matches!(w.as_str(), "und" | "nicht" | "ich" | "que" | "pero" | "una"));
     let says = |v: Vibe| {
         let sum: f32 = said.iter().map(|(words, k)| words.iter().enumerate().map(|(i, w)| {
-            if other && matches!(w.as_str(), "die" | "sin" | "sang") { return 0.; }
+            if other && matches!(w.as_str(), "die" | "sin") { return 0.; }
             let own = if v == Vibe::Hype && w.contains("**") { 1.35 } else { v.says(w) };
-            let denied = (1..=2).any(|by| i >= by && denies(&words[i - by]));
+            // "Can't stop dancing" dances, and so does "no, dance".
+            let denied = words[..i].iter().rev().take(2).take_while(|w| !matches!(w.as_str(), "," | "stop" | "stopped" | "but" | "until" | "wait" | "enough")).any(|w| denies(w));
             own * if denied { 0.06 } else { 1. }
         }).sum::<f32>() * k).sum();
         (sum * 100. / all.max(30.)).min(9.)
@@ -190,14 +197,19 @@ pub fn of(song: Song, lines: &[Line]) -> Look {
     let fitting: Vec<Face> = vibe.faces().iter().copied().filter(|f| !long || !matches!(f, Face::Groovy | Face::Bubble | Face::Future | Face::Heavy)).collect();
     let faces = if fitting.is_empty() { vibe.faces() } else { &fitting };
     let parts = parts(lines);
-    Look { vibe, face: faces[pick(1, faces.len())], plan: plan(vibe, &parts, pick(2, 1000), pick(3, 1000)), parts }
+    let turn = (pick(2, 1000), pick(3, 1000));
+    Look { vibe, face: faces[pick(1, faces.len())], plan: plan(vibe, &parts, turn), parts, text: print(lines), turn }
 }
 /// The look of a song whose lines changed while it plays: it keeps its feeling and its type.
-pub fn again(look: &Look, song: Song, lines: &[Line]) -> Look { let new = of(song, lines); Look { vibe: look.vibe, face: look.face, plan: plan(look.vibe, &new.parts, 0, 0), ..new } }
+pub fn again(look: &Look, song: Song, lines: &[Line]) -> Look { let new = of(song, lines); Look { vibe: look.vibe, face: look.face, plan: plan(look.vibe, &new.parts, new.turn), ..new } }
+/// Tells one set of lines from another.
+pub fn print(lines: &[Line]) -> u64 {
+    lines.iter().fold(lines.len() as u64, |h, l| l.text.bytes().fold(h ^ 0xff, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3)))
+}
 
 /// Verses go from one quiet movement to the next every two lines. Every chorus looks like the
 /// others, and changes once halfway if it is long.
-fn plan(vibe: Vibe, parts: &[Part], quiet: usize, big: usize) -> Vec<Style> {
+fn plan(vibe: Vibe, parts: &[Part], (quiet, big): (usize, usize)) -> Vec<Style> {
     let (verse, chorus, bridge) = vibe.styles();
     let (mut out, mut line, mut verses) = (Vec::with_capacity(parts.len()), 0, 0);
     for (i, part) in parts.iter().enumerate() {
@@ -232,8 +244,18 @@ mod tests {
         assert!(of("Devil's blood", &plain).iter().filter(|v| **v == Vibe::Dark).count() >= 10);
         let denied = ["No more blood", "Not a ghost", "Never a grave", "Without the devil"];
         assert!(of("", &denied).iter().filter(|v| **v == Vibe::Dark).count() < 6);
+        let gone_on = ["Can't stop dancing", "Never stop dancing", "No, dance with me", "Dance, dance tonight"];
+        assert!(of("", &gone_on).iter().filter(|v| **v == Vibe::Party).count() >= 10);
         // The German article is no death.
         assert!(of("", &["Die Blumen und die Bäume", "Ich sehe die Wolken", "Die Zeit ist nicht hier", "Die Straße"]).iter().all(|v| *v != Vibe::Dark));
+    }
+    #[test]
+    fn better_lyrics_change_the_plan_and_not_its_start() {
+        let a = song(3., &["One line here", "And another one", "Then a third", "And the last"]);
+        let b = song(3., &["One line here", "And another one", "Then a third", "And a fourth", "And the last"]);
+        let me = Song { id: "q", ..Default::default() };
+        let (first, whole) = (of(me, &a), of(me, &b));
+        assert!(print(&a) != print(&b) && again(&first, me, &b).plan == whole.plan && again(&first, me, &b).face == first.face);
     }
     #[test]
     fn a_song_keeps_its_look_and_songs_differ() {

@@ -97,7 +97,7 @@ void main() {
       // Exposed like a photograph: a bright cover as a whole is taken down, a dark one is left.
       vec3 mean = pow(look(vec2(0.5), 12.0, turn), vec3(2.2));
       float usual = dot(mean, vec3(0.2126, 0.7152, 0.0722));
-      lin *= mix(1.0, clamp(0.105 / max(usual, 0.001), 0.30, 1.15), open);
+      lin *= mix(1.0, clamp(0.095 / max(usual, 0.001), 0.08, 1.15), open);
       float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
       lin /= 1.0 + max(l - 0.22, 0.0) / 0.40 * open;
       // Darker towards the edges, at the foot where small text is, and behind the words.

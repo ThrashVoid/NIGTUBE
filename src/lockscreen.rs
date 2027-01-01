@@ -101,14 +101,14 @@ mod system {
     }
     /// The lock screen's first page lies on the desktop programs run on, and only the one that
     /// asks for the password has one of its own, which programs can't open. So Windows is asked
-    /// first.
+    /// first. A question of an administrator has a desktop of its own too.
     fn locked() -> bool {
-        told_locked() == Some(true) || unsafe {
+        told_locked().unwrap_or_else(|| unsafe {
             match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
                 Ok(desktop) => { let _ = CloseDesktop(desktop); false }
                 Err(_) => true,
             }
-        }
+        })
     }
     pub fn run(hwnd: isize, shared: &Shared) -> Result<()> {
         let controls: SystemMediaTransportControls = unsafe {

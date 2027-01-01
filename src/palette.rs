@@ -63,7 +63,7 @@ impl Palette {
             .unwrap();
         if weights[first] < pixels.len() as f32 * 0.0005 {
             return Self {
-                primary: [0.34, 0.35, 0.40],
+                primary: [0.375, 0.38, 0.40],
                 secondary: [0.16, 0.17, 0.21],
                 third: None,
             };
@@ -72,7 +72,7 @@ impl Palette {
         let second = (0usize..24)
             .filter(|i| {
                 let d = i.abs_diff(first);
-                d.min(24 - d) >= 4 && weights[*i] >= weights[first] * 0.12
+                d.min(24 - d) >= 3 && weights[*i] >= weights[first] * 0.12
             })
             .max_by(|a, b| weights[*a].total_cmp(&weights[*b]));
         let secondary = second

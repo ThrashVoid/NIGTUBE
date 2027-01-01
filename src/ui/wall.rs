@@ -23,6 +23,17 @@ impl Wall {
         let columns = ((width / 236.).round() as usize).max(fitting).clamp(4, 12);
         Self { columns, side: width / columns as f32, large: large.then_some((1, (columns - 2) / 2)) }
     }
+    /// Larger tiles where there are too few to cover the page, as on a large screen, as long as the
+    /// large one stays in sight.
+    fn covering(mut self, tiles: usize, height: f32) -> Self {
+        let places = tiles + if self.large.is_some() { 4 } else { 0 };
+        let width = self.side * self.columns as f32;
+        while self.columns > 4 && (places / self.columns) as f32 * self.side < height && 3. * width / (self.columns - 1) as f32 <= height {
+            let columns = self.columns - 1;
+            self = Self { columns, side: width / columns as f32, large: self.large.map(|(row, _)| (row, (columns - 2) / 2)) };
+        }
+        self
+    }
     /// Places before the start of `row` that the large tile takes.
     fn taken(&self, row: usize) -> usize { self.large.map_or(0, |(at, _)| 2 * row.saturating_sub(at).min(2)) }
     pub fn rows(&self, tiles: usize) -> usize {
@@ -84,7 +95,7 @@ impl SkewPlay {
     pub(crate) fn wall(&mut self, ui: &mut egui::Ui, page: Rect) {
         let shown = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()).or_else(|| self.featured());
         let tiles = self.wall_tiles();
-        let wall = Wall::new(page.width(), page.height(), shown.is_some());
+        let wall = Wall::new(page.width(), page.height(), shown.is_some()).covering(tiles.len(), page.height());
         let rows = wall.rows(tiles.len());
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let mut action = None;
@@ -346,6 +357,12 @@ mod tests {
                 assert!(seen.len() >= 60 && seen.len() < 60 + wall.columns);
             }
         }
+    }
+    #[test]
+    fn few_covers_still_cover_a_large_screen() {
+        let wall = Wall::new(2560., 1440., true).covering(41, 1440.);
+        assert!(wall.side * 5. >= 1400. && wall.side * 3. <= 1440. && (41 + 4) / wall.columns >= 5, "{wall:?}");
+        assert_eq!(Wall::new(1366., 768., true).covering(200, 768.), Wall::new(1366., 768., true));
     }
     #[test]
     fn a_square_cover_fills_any_shape() {

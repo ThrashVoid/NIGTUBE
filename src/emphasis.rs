@@ -7,9 +7,12 @@ use crate::singing::Singing;
 /// Words that only hold a sentence together. They are hardly ever sung with weight.
 const SMALL: &[&str] = &[
     "a", "an", "the", "and", "or", "but", "so", "if", "as", "at", "by", "for", "from", "in", "into", "of", "off", "on", "to", "up", "with", "than", "then", "that", "this", "these", "those", "there", "is", "am", "are", "was", "were", "be", "been", "being", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could", "should", "may", "might", "must", "i", "you", "he", "she", "it", "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "its", "our", "their", "i'm", "i'll", "i've", "i'd", "you're", "you'll", "you've", "it's", "that's", "we're", "we'll", "they're", "he's", "she's", "what", "when", "where", "who", "how", "just", "like", "cause", "'cause", "'til", "til", "gonna", "wanna", "gotta", "some", "any",
-    "el", "la", "los", "las", "un", "una", "y", "o", "de", "del", "que", "en", "con", "por", "para", "se", "te", "mi", "tu", "su", "lo", "le", "les", "es", "al", "e", "os", "um", "uma", "do", "da", "no", "na", "em", "com", "eu", "não",
-    "des", "du", "et", "ou", "je", "il", "elle", "on", "ce", "ne", "pas", "est", "dans", "sur", "pour", "der", "die", "das", "den", "dem", "ein", "eine", "und", "ich", "er", "sie", "wir", "ist", "zu", "im", "mit", "von", "il", "di", "che", "non", "per", "ti",
-    "hai", "ka", "ki", "ke", "ko", "se", "mein", "main", "hoon", "ho", "hi", "bhi", "to", "aur", "ye", "woh", "wo", "jo",
+];
+/// The same in Spanish, Portuguese, French, German, Italian and Hindi.
+const SMALL_ELSEWHERE: &[&str] = &[
+    "el", "la", "los", "las", "un", "una", "y", "o", "de", "del", "que", "en", "con", "por", "para", "se", "te", "mi", "tu", "su", "lo", "le", "les", "es", "al", "e", "os", "um", "uma", "da", "na", "em", "com", "eu", "não",
+    "des", "du", "et", "ou", "je", "il", "elle", "ce", "ne", "pas", "est", "dans", "sur", "pour", "der", "die", "das", "den", "dem", "ein", "eine", "und", "ich", "er", "sie", "wir", "ist", "zu", "im", "mit", "von", "il", "di", "che", "non", "ti",
+    "hai", "ka", "ki", "ke", "ko", "se", "mein", "hoon", "bhi", "to", "aur", "ye", "woh", "wo", "jo",
     "है", "का", "की", "के", "को", "से", "में", "मैं", "हूँ", "हूं", "हो", "ही", "भी", "तो", "और", "ये", "वो", "जो", "पर", "ने",
 ];
 fn vowel(c: char) -> bool { "aeiouyàáâãäåæèéêëìíîïòóôõöøùúûüýœаеёиоуыэюяіїєαεηιουωάέήίόύώ".contains(c.to_lowercase().next().unwrap_or(c)) }
@@ -47,16 +50,45 @@ pub fn syllable(word: &str) -> Option<(usize, usize)> {
         0 => return None,
         1 => 0,
         // "emotion", "forever" and "electric" are stressed before their endings.
-        _ if ["tion", "sion", "cian", "cious", "tious", "ic", "ical", "ever"].iter().any(|e| small.ends_with(e)) => if small.ends_with("ical") { n.saturating_sub(3) } else { n - 2 },
-        _ if ["ee", "eer", "self", "selves", "ique", "oo"].iter().any(|e| small.ends_with(e)) => n - 1,
-        // "alone", "believe", "remember", "forget" start with a part that is passed over.
-        2 => usize::from(["a", "be", "re", "de", "for", "to", "un", "in", "im", "ex", "es", "dis", "mis", "en", "sur", "per", "pre", "con", "com", "pro", "sub"].iter().any(|p| small.strip_prefix(p).is_some_and(|rest| rest.len() >= 3 && rest.starts_with(|c: char| !vowel(c)))) && !LEADING.contains(&small.as_str())),
-        _ => usize::from(["be", "re", "de", "un", "im", "in", "dis", "con", "com", "ex", "to", "a"].iter().any(|p| small.strip_prefix(p).is_some_and(|rest| rest.len() >= 4 && rest.starts_with(|c: char| !vowel(c)))) && !LEADING.contains(&small.as_str())),
+        _ if ["tion", "sion", "cian", "cious", "tious", "ic", "ical", "ever"].iter().any(|e| small.ends_with(e)) && !matches!(small.as_str(), "never" | "fever" | "clever" | "lever") => if small.ends_with("ical") { n.saturating_sub(3) } else { n - 2 },
+        _ if ["self", "selves", "ique", "oo"].iter().any(|e| small.ends_with(e)) && small != "voodoo" => n - 1,
+        _ if THIRD.contains(&stem(&small, THIRD)) => 2,
+        _ => usize::from(LATE.contains(&stem(&small, LATE)) || passed_over(&small)),
     };
     all.get(at.min(n - 1)).copied()
 }
-/// Words that look as if they started with such a part, and don't.
-const LEADING: &[&str] = &["better", "being", "after", "angel", "angels", "any", "apple", "always", "action", "anger", "answer", "under", "ready", "reason", "real", "devil", "desert", "demon", "demons", "inside", "into", "perfect", "person", "promise", "problem", "concert", "enter", "only", "ashes", "ages", "actor", "animal", "anything", "anyone", "everything", "destiny", "definite", "contact", "forty", "fortune", "forest", "tonic", "total", "token", "rebel", "record", "rescue", "distance", "distant", "energy", "enemy", "reckless", "restless", "image", "index", "instant", "angry", "ancient", "average", "arrow", "arrows", "album", "anthem", "army", "artist", "atom", "agony", "amber", "extra", "exit", "income", "infinite", "innocent", "instinct", "uncle", "decent", "recent", "region", "profit", "proper", "conscious", "conquer", "comfort", "common", "compass"];
+/// The word of the list this is a form of, as "believing" is of "believe", or the word itself.
+fn stem<'a>(word: &'a str, list: &[&'static str]) -> &'a str {
+    if list.contains(&word) { return word; }
+    for end in ["'s", "s", "es", "d", "ed", "ing", "in'", "in", "ment", "ly"] {
+        let Some(start) = word.strip_suffix(end).filter(|s| s.len() >= 4) else { continue };
+        if let Some(whole) = list.iter().find(|l| **l == start || l.strip_suffix('e') == Some(start)) { return whole; }
+    }
+    word
+}
+/// Whether a word starts with a part that is said in passing, as "believe", "remember" and
+/// "undone" do. What only looks like one is told by what follows it: "being", "belly", "reckless".
+fn passed_over(word: &str) -> bool {
+    if EARLY.contains(&stem(word, EARLY)) { return false; }
+    ["be", "re", "de", "dis", "un", "ex"].iter().any(|p| {
+        let Some(rest) = word.strip_prefix(p) else { return false };
+        let mut letters = rest.chars();
+        let (Some(first), second) = (letters.next(), letters.next()) else { return false };
+        rest.chars().count() >= 3 && !vowel(first) && first != 'y' && Some(first) != second && !p.ends_with(first) && !rest.starts_with("ck")
+            && !matches!(rest, "ing" | "ings" | "ers" | "ter" | "ted" | "tal" | "ness")
+    })
+}
+/// Stressed on their second syllable.
+const LATE: &[&str] = &[
+    "alone", "away", "again", "around", "above", "about", "alive", "asleep", "awake", "across", "ahead", "apart", "afraid", "along", "aside", "ashamed", "adore", "amaze", "abandon", "against", "among", "appear", "approach", "arrive", "arise", "accept", "account", "address", "affair", "afford", "agree", "allow", "amount", "annoy", "apologize", "attack", "attempt", "attend", "avoid", "await", "aware", "abuse", "admit", "admire", "advice", "advise", "another", "attention", "okay", "obey",
+    "forget", "forgive", "forgot", "forgotten", "forgave", "forbid", "forbidden", "forsake", "forsaken", "tonight", "today", "tomorrow", "together", "toward", "instead", "insane", "inspire", "intend", "invite", "invent", "indeed", "include", "inhale", "infinity", "eternity", "eternal", "enough", "enjoy", "endure", "escape", "especially", "essential", "embrace", "erase", "explain", "explode", "expect", "express", "expose", "extreme",
+    "mistake", "misplace", "mistrust", "perhaps", "perform", "permit", "surprise", "surrender", "survive", "surround", "confess", "confuse", "connect", "consume", "contain", "control", "convince", "complete", "compare", "complain", "command", "commit", "combine", "compete", "collapse", "collide", "promote", "produce", "protect", "propose", "proceed", "pronounce", "pretend", "prefer", "prepare", "prevent", "precise", "submit", "suppose", "support", "succeed", "sublime", "immense", "impress", "improve", "imagine", "important", "impossible", "immortal",
+    "guitar", "machine", "police", "hotel", "hello", "goodbye", "balloon", "parade", "ballet", "unique", "antique", "romance", "champagne", "cocaine", "japan", "tequila", "vanilla", "banana", "potato", "november", "december", "september", "october", "umbrella", "eleven", "career", "degree", "fiesta", "ourselves", "whoever", "whatever", "cathedral", "chaotic", "dimension", "direct", "electric", "horizon", "melodic", "museum", "nobody's", "hypnotize", "maria", "regret",
+];
+/// Stressed on their third.
+const THIRD: &[&str] = &["hallelujah", "california", "understand", "understood", "guarantee", "disappear", "introduce", "disagree", "mississippi", "alabama", "indiana", "arizona", "unafraid", "overdose", "overcome", "overflow", "barcelona", "amsterdam"];
+/// Look as if they started with such a part, and don't.
+const EARLY: &[&str] = &["better", "under", "devil", "desert", "demon", "rebel", "record", "rescue", "destiny", "definite", "distance", "distant", "uncle", "decent", "recent", "region", "extra", "exit", "expert", "exile", "bedroom", "beggar", "benefit", "recipe", "reference", "relative", "remedy", "residue", "restaurant", "rhythm", "revolution", "rendezvous", "decade", "delicate", "deputy", "desperate", "deluge", "discipline", "district", "discount", "disco", "dismal", "unicorn", "universe", "ultimate", "understudy", "beverly", "berlin", "redneck", "redwood", "relic", "respite", "resting", "restless", "destined", "dentist", "detail", "debris"];
 
 /// How much every word of a line asks to be stressed, from 0 to 1. `words` are the line's words
 /// and the letter each starts at.
@@ -64,6 +96,9 @@ pub fn line(words: &[(usize, String)], singing: &Singing) -> Vec<f32> {
     let count = words.len();
     if count == 0 { return Vec::new(); }
     let bare: Vec<String> = words.iter().map(|w| w.1.trim_matches(|c: char| !c.is_alphanumeric() && !crate::script::needs(c.encode_utf8(&mut [0; 4]))).replace('’', "'").to_lowercase()).collect();
+    // "die" is small in German and isn't in English, so the line says which words count.
+    let (here, there) = (bare.iter().filter(|w| SMALL.contains(&w.as_str())).count(), bare.iter().filter(|w| SMALL_ELSEWHERE.contains(&w.as_str())).count());
+    let small_words = if there > here { SMALL_ELSEWHERE } else { SMALL };
     let shouted = words.iter().all(|w| !w.1.chars().any(char::is_lowercase));
     // Seconds to each letter, and what is usual in this line.
     let per: Vec<f32> = words.iter().enumerate().map(|(i, w)| { let end = words.get(i + 1).map_or(singing.length, |n| singing.begin(n.0)); (end - singing.begin(w.0)).max(0.) / w.1.chars().count().max(1) as f32 }).collect();
@@ -71,7 +106,7 @@ pub fn line(words: &[(usize, String)], singing: &Singing) -> Vec<f32> {
     let raw: Vec<f32> = words.iter().enumerate().map(|(i, (from, word))| {
         let letters = word.chars().filter(|c| c.is_alphanumeric()).count();
         let plain = !crate::script::needs(word);
-        let small = SMALL.contains(&bare[i].as_str()) || letters == 0;
+        let small = small_words.contains(&bare[i].as_str()) || letters == 0;
         let mut s: f32 = if small { 0.04 } else { 0.42 };
         if !small && plain && nuclei(&word.chars().collect::<Vec<_>>()).len() >= 2 { s += 0.08; }
         // The end of a phrase is where the rhyme and the long notes are.
@@ -122,6 +157,8 @@ mod tests {
         assert_eq!(strongest("And I will always love you"), "love");
         assert_eq!(strongest("Give it to me NOW baby"), "NOW");
         assert_eq!(strongest("This is the end of the road"), "road");
+        assert_eq!(strongest("I would die for you"), "die");
+        assert!(forces("Die Sterne und der Mond")[0] < 0.1);
         let f = forces("I was dancing in the moonlight");
         assert!(f[2] > 0.25 && f[5] > 0.5 && f[0] < 0.1 && f[1] < 0.1 && f[3] < 0.1 && f[4] < 0.1, "{f:?}");
         assert!(forces("").is_empty() && forces("तुम ही हो दिल में").iter().all(|f| (0. ..=1.).contains(f)));
@@ -136,7 +173,11 @@ mod tests {
     #[test]
     fn syllables_are_stressed_where_they_are_said() {
         let on = |w: &str| { let (a, b) = syllable(w).unwrap(); w.chars().skip(a).take(b - a).collect::<String>() + &a.to_string() };
-        for (word, at) in [("alone", "o2"), ("forever", "e3"), ("dancing", "a1"), ("believe", "ie3"), ("emotion", "o2"), ("love", "o1"), ("remember", "e3"), ("better", "e1"), ("corazón", "ó5"), ("tonight", "i3"), ("yesterday", "e1")] { assert_eq!(on(word), at, "{word}"); }
+        for (word, first) in [("missing", true), ("ending", true), ("resting", true), ("asking", true), ("aching", true), ("tossing", true), ("also", true), ("belly", true), ("pretty", true), ("former", true), ("forward", true), ("inner", true), ("mister", true), ("entry", true), ("avenue", true), ("coffee", true), ("always", true), ("never", true), ("every", true), ("angels", true), ("being", true), ("demons", true), ("reckless", true), ("promises", true), ("again", false), ("tonight", false), ("together", false), ("believing", false), ("surrender", false), ("about", false), ("escaped", false), ("goodbye", false), ("return", false), ("undone", false), ("another", false), ("tattoo", false)] {
+            let letters: Vec<char> = word.chars().collect();
+            assert_eq!(syllable(word) == nuclei(&letters).first().copied(), first, "{word}");
+        }
+        for (word, at) in [("hallelujah", "u6"), ("california", "o5"), ("alone", "o2"), ("forever", "e3"), ("dancing", "a1"), ("believe", "ie3"), ("emotion", "o2"), ("love", "o1"), ("remember", "e3"), ("better", "e1"), ("corazón", "ó5"), ("tonight", "i3"), ("yesterday", "e1")] { assert_eq!(on(word), at, "{word}"); }
         assert!(syllable("प्यार").is_none() && syllable("hmm").is_none());
         assert!(share("forever", 3.5) > 0.95 && share("forever", 6.5) < 0.6 && share("दिल", 1.) == 1.);
     }

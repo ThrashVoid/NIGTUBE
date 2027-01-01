@@ -1176,7 +1176,7 @@ impl SkewPlay {
     /// How this song looks where that is left to it.
     pub(crate) fn look(&mut self, lines: &[lyrics::Line]) -> std::sync::Arc<Look> {
         let known = self.song_look.as_ref().filter(|l| l.0 == self.lyrics_key);
-        if let Some((_, look)) = known.filter(|l| l.1.plan.len() == lines.len()) { return look.clone(); }
+        if let Some((_, look)) = known.filter(|l| l.1.text == crate::vibe::print(lines)) { return look.clone(); }
         let (title, explicit) = self.snapshot.current.as_ref().map_or_else(Default::default, |t| (lyrics::clean(t).0, t.explicit));
         let song = crate::vibe::Song { id: &self.lyrics_key, title: &title, explicit };
         // Better lyrics can arrive while it plays, but it doesn't change its clothes for them.
@@ -1189,7 +1189,7 @@ impl SkewPlay {
     pub(crate) fn moving_lyrics(&mut self, ui: &mut egui::Ui, area: Rect, style: Style) {
         let ready = self.snapshot.current.is_some() && !self.lyrics_loading && self.lyrics_error.is_empty()
             && self.lyrics.as_ref().is_some_and(|l| l.synced && !l.instrumental && !l.lines.is_empty());
-        if !ready { return self.floating_lyrics(ui, area); }
+        if !ready { self.light_sheet = false; return self.floating_lyrics(ui, area); }
         let ctx = ui.ctx().clone();
         let lines = self.lyrics.as_ref().map(|l| l.lines.clone()).unwrap_or_default();
         let song = self.lyrics_time();
@@ -1218,9 +1218,15 @@ impl SkewPlay {
                 if style_on(i) == Style::Haze { ink(&painter, &word, &egui::FontId::new(MIST, face.family()), &[], &[]); }
             } }
         }
-        let paints = if style == Style::Plain { theme::plain_paints() } else { self.part_paints(&look, active.unwrap_or(0)) };
+        // Each line has the colours of its part of the song. What shows several lines goes over from
+        // one part's to the next one's.
+        let own_paints = |app: &Self, i: usize| if style == Style::Plain { theme::plain_paints() } else { app.part_paints(&look, i) };
+        let paints = match active {
+            Some(i) if i > 0 && animate && look.part(i) != look.part(i - 1) => own_paints(self, i - 1).towards(own_paints(self, i), smooth(((song - lines[i].time) / 0.6) as f32)),
+            _ => own_paints(self, active.unwrap_or(0)),
+        };
         self.feel(&lines, active, song, ui.input(|i| i.stable_dt).clamp(0., 0.05));
-        self.light_sheet = active.is_some_and(|i| style_on(i) == Style::Cards && !lines[i].text.trim().is_empty() && light_sheet(sheet(paints, i)));
+        self.light_sheet = active.is_some_and(|i| style_on(i) == Style::Cards && !lines[i].text.trim().is_empty() && light_sheet(sheet(own_paints(self, i), i)));
         let (page, past) = (Page::default(), Page::default());
         let shine = self.glow_lyrics;
         // Paused, or with Animations off, everything stands sharp.
@@ -1288,7 +1294,7 @@ impl SkewPlay {
             }
             let ends = if style_on(i) == Style::Signs { phrases(&inks.iter().map(Ink::shape).collect::<Vec<_>>()) } else { Vec::new() };
             Line {
-                painter: Brush::new(&painter, &page), stage, wide, face, paints, index: i, begins: words.iter().map(|w| pace.begin(w.0)).collect(),
+                painter: Brush::new(&painter, &page), stage, wide, face, paints: own_paints(self, i), index: i, begins: words.iter().map(|w| pace.begin(w.0)).collect(),
                 rtl: Laid::new(&painter, &line.text, &egui::FontId::new(MIST, face.family()), f32::INFINITY).rtl(),
                 signs: signs(i, &ends, &inks), ends, until: lines.get(i + 1).map_or(f32::MAX, |n| (n.time - line.time) as f32),
                 mist: if style_on(i) == Style::Haze { set(Some(MIST)) } else { Vec::new() },
@@ -1297,7 +1303,8 @@ impl SkewPlay {
             }
         };
         let deep = self.deep_lyrics;
-        let finish = || solid::paint(&painter, stage, paints, deep, shine, page.take(), &past.take());
+        let finish_in = |paints: Paints| solid::paint(&painter, stage, paints, deep, shine, page.take(), &past.take());
+        let finish = || finish_in(paints);
         if style == Style::Drum {
             self.drum(&Brush::new(&painter, &page), face, stage, &lines, active, song, paints);
             if shutter > 0. { self.drum(&Brush::new(&painter, &past), face, stage, &lines, active, song - shutter as f64, paints); }
@@ -1307,7 +1314,7 @@ impl SkewPlay {
             finish();
             if let Some(i) = active.filter(|&i| animate && since < LEAVE && i > 0 && !empty(i - 1) && style_on(i - 1) != style_on(i) && matches!(before, Scene::None)) {
                 show(make(i - 1, stage), style_on(i - 1), &past, shutter, &|last| last.alpha = fading);
-                finish();
+                finish_in(own_paints(self, i - 1));
             }
             draw(&here, 1.);
             finish();
@@ -1326,15 +1333,15 @@ impl SkewPlay {
                 show(last, style_on(i - 1), &past, shutter, &|last| if !stays {
                     let gone = smooth((last.since - start) / LEAVE as f32);
                     // Out of the way of the first word before it is gone.
-                    last.alpha = 1. - smooth((last.since - start) / LEAVE as f32 * 1.9);
+                    last.alpha = 1. - smooth((last.since - start) / LEAVE as f32 * 3.);
                     let way = [Vec2::new(0., -1.), Vec2::new(-1., 0.), Vec2::new(0., 1.), Vec2::new(1., 0.)][i % 4];
                     last.out = Turn { pivot: stage.center(), grow: 1. + gone * 0.18, angle: 0., shift: way * gone * stage.height() * 0.26 };
                 });
-                finish();
+                finish_in(own_paints(self, i - 1));
             }
             // Long after its last word a line fades, so an old one doesn't stand through a solo.
             show(line, style_on(i), &past, shutter, &|line| if animate { line.alpha = 1. - 0.75 * smooth((line.since - line.length - 3.5) / 1.5); });
-            finish();
+            finish_in(own_paints(self, i));
             let response = ui.interact(stage, egui::Id::new(("moving-lyrics", &self.lyrics_key)), egui::Sense::hover());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &lines[i].text));
         } else {

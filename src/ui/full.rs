@@ -144,7 +144,8 @@ impl SkewPlay {
         // A click on these is for them and never for the song.
         let tabs = Rect::from_min_size(Pos2::new(shell.page.left() + shell.side, shell.head.bottom() + space::M), Vec2::new(210., 40.));
         let tabbed = self.look == Look::Mosaic && !online && !fullscreen;
-        let floats = if away > 0.5 { [Rect::NOTHING; 3] } else { [ends.0.union(ends.1).expand(4.).union(shell.head), shell.dock, if tabbed { tabs } else { Rect::NOTHING }] };
+        // Buttons take clicks a little beside them too.
+        let floats = if away > 0.5 { [Rect::NOTHING; 3] } else { [ends.0.union(ends.1).expand(4.).union(shell.head), shell.dock, if tabbed { tabs } else { Rect::NOTHING }].map(|r| if r.is_positive() { r.expand(8.) } else { r }) };
         if self.on_stage(ctx) {
             self.living_cover(ctx, screen, self.lyrics_style == Style::Wall);
             self.lyrics_stage(ctx, screen, &shell, away);
@@ -281,10 +282,11 @@ impl SkewPlay {
         // On a light card what is written over it is dark, and the buttons above get some shade.
         let light = ctx.animate_bool_with_time(egui::Id::new("stage-light"), self.light_sheet && self.lyrics_style.moves(), if self.live { 0.2 } else { 0. });
         if light > 0.01 && away < 0.98 {
-            let top = Rect::from_min_max(screen.min, Pos2::new(screen.right(), shell.head.bottom() + 60. + tabs * 1.6));
-            Self::region(ctx, "stage-shade", top, egui::Margin::ZERO, |ui| super::wall::shade(ui.painter(), top, (190. * light * (1. - away)) as u8, 0));
+            let top = Rect::from_min_max(screen.min, Pos2::new(screen.right(), shell.head.bottom() + 70. + tabs * 2.4));
+            // On the card itself, so that it is under everything that floats over it.
+            super::wall::shade(&ctx.layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new("moving-lyrics"))), top, (215. * light * (1. - away)) as u8, 0);
         }
-        for name in ["stage-shade", "lyrics-stage-song"] { ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new(name))); }
+        ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new("lyrics-stage-song")));
         let ink = |c: egui::Color32| theme::mix(c, egui::Color32::from_rgb(30, 28, 32), light);
         Self::region(ctx, "lyrics-stage-song", foot, egui::Margin::ZERO, |ui| {
             // The dock says what plays while it is there.
