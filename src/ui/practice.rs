@@ -47,6 +47,20 @@ impl SkewPlay {
         let before = std::mem::replace(&mut self.alarm_seen, clock);
         if self.alarm.due(before, clock) { self.wake(); }
         if self.alarm.on { ctx.request_repaint_after(self.alarm.left(clock).min(Duration::from_secs(20))); }
+        self.sink(ctx);
+        if let Some((since, goal)) = self.waking {
+            let songs = match &self.alarm_with { alarm::With::Queue => Some(Vec::new()), alarm::With::Songs(_, songs) => Some(songs.clone()), alarm::With::Smart(id) => { let id = *id; self.smart_songs(id) } };
+            // Waking up doesn't wait for a list: then it goes on where it stopped.
+            let songs = songs.or_else(|| (since.elapsed() > Duration::from_secs(8)).then(Vec::new));
+            if let Some(songs) = songs {
+                self.waking = None;
+                self.rising = Some((Instant::now(), goal));
+                match songs.iter().find(|t| self.allowed(t)).cloned() {
+                    Some(first) => { self.queue.play_from(songs, &first); self.auto_started = false; self.failures = 0; self.start(first); }
+                    None => self.play_pause(),
+                }
+            } else { ctx.request_repaint_after(Duration::from_millis(250)); }
+        }
         if let Some((since, goal)) = self.rising {
             // Turned by hand in the meantime: then that is what is wanted.
             let now = crate::audio::volume_percent(self.snapshot.volume) as f32;
@@ -54,6 +68,26 @@ impl SkewPlay {
             let to = (goal * alarm::risen(since)).round();
             if to != now { self.set_volume_percent(to); self.risen = to; }
             if to >= goal { self.rising = None; } else { ctx.request_repaint_after(Duration::from_millis(500)); }
+        }
+    }
+    /// Lets the music go out before the sleep timer pauses it, and puts the volume back after that.
+    fn sink(&mut self, ctx: &egui::Context) {
+        let left = match self.sleep { Some(Sleep::At(at)) => Some(at.saturating_duration_since(Instant::now())), _ => None };
+        match (left, self.sinking) {
+            (Some(left), held) if self.snapshot.playing && left < alarm::SINK => {
+                let now = crate::audio::volume_percent(self.snapshot.volume) as f32;
+                let (goal, last) = held.unwrap_or((now, now));
+                // Turned by hand in the meantime: it goes on from there.
+                let goal = if (now - last).abs() > 1.5 { (now / alarm::sunk(left).max(0.1)).min(100.) } else { goal };
+                let to = (goal * alarm::sunk(left)).round();
+                if to != now { self.set_volume_percent(to); }
+                self.sinking = Some((goal, to));
+                ctx.request_repaint_after(Duration::from_millis(250));
+            }
+            (Some(left), None) if self.snapshot.playing => ctx.request_repaint_after(left.saturating_sub(alarm::SINK).min(Duration::from_secs(20))),
+            // The timer was turned off, or has paused the music.
+            (_, Some((goal, _))) => { self.sinking = None; self.set_volume_percent(goal); }
+            _ => {}
         }
     }
     fn wake(&mut self) {
@@ -66,8 +100,7 @@ impl SkewPlay {
         let goal = (crate::audio::volume_percent(self.snapshot.volume) as f32).max(25.);
         self.risen = (goal * 0.08).round();
         self.set_volume_percent(self.risen);
-        self.rising = Some((Instant::now(), goal));
-        self.play_pause();
+        self.waking = Some((Instant::now(), goal));
         self.show_notice(&format!("It's {}. Time to get up.", self.alarm.label()), None);
     }
     pub(crate) fn set_alarm(&self) { alarm::wake_pc(self.alarm.on.then(|| self.alarm.left(alarm::clock()))); }
@@ -114,10 +147,33 @@ impl SkewPlay {
         if !open || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.practice = false; }
     }
 
+    /// What the alarm plays.
+    fn wake_with(&mut self, ui: &mut egui::Ui) {
+        use alarm::With;
+        let lists = self.smart_names();
+        let named = match &self.alarm_with {
+            With::Queue => "Where the music stopped".to_owned(),
+            With::Smart(id) => lists.iter().find(|l| l.0 == *id).map_or("Where the music stopped".into(), |l| l.1.clone()),
+            With::Songs(name, _) => name.clone(),
+        };
+        let mut next = None;
+        buttons::select(ui, 380., &named, "Wake me with", |ui| {
+            if buttons::select_option(ui, self.alarm_with == With::Queue, "Where the music stopped").clicked() { next = Some(With::Queue); }
+            for (id, name) in &lists { if buttons::select_option(ui, self.alarm_with == With::Smart(*id), name).clicked() { next = Some(With::Smart(*id)); } }
+            if let With::Songs(name, _) = &self.alarm_with { let _ = buttons::select_option(ui, true, name); }
+            let songs: Vec<_> = self.queue.tracks.iter().filter(|t| !t.is_collection()).take(200).cloned().collect();
+            if let Some(first) = songs.first() {
+                let name = match songs.len() { 1 => lyrics::clean(first).0, n => format!("{} and {} more", lyrics::clean(first).0, n - 1) };
+                if buttons::select_option(ui, false, "The queue as it is now").clicked() { next = Some(With::Songs(name, songs)); }
+            }
+        });
+        if let Some(next) = next { self.alarm_with = next; }
+    }
     pub(crate) fn timer_dialog(&mut self, ctx: &egui::Context) {
         if !self.timers || self.mini.is_some() { return; }
         let mut open = true;
         let before = self.alarm;
+        let with = self.alarm_with.clone();
         let modal = egui::Modal::new(egui::Id::new("timers")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
             ui.set_width(380.);
             dialog_title(ui, "Sleep and wake", "", &mut open);
@@ -146,11 +202,14 @@ impl SkewPlay {
             });
             ui.add_space(space::S);
             buttons::switch(ui, &mut self.alarm.daily, "Every day");
-            small(ui, "Plays on from your queue and gets louder over a minute. SkewPlay has to be open, or closed to the clock. It asks Windows to wake the PC from sleep, which works where \"Allow wake timers\" is on in Windows' power options; it can't turn on a PC that is off.");
+            ui.add_space(space::S);
+            self.wake_with(ui);
+            ui.add_space(space::XS);
+            small(ui, "Gets louder over a minute. SkewPlay has to be open, or closed to the clock. It asks Windows to wake the PC from sleep, which works where \"Allow wake timers\" is on in Windows' power options; it can't turn on a PC that is off.");
             ui.add_space(space::M);
             if buttons::pill(ui, None, "Done", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { open = false; }
         });
-        if before != self.alarm { self.save_preferences(); self.set_alarm(); }
+        if before != self.alarm || with != self.alarm_with { self.save_preferences(); self.set_alarm(); }
         if !open || modal.should_close() { self.timers = false; }
     }
 }

@@ -111,6 +111,14 @@ fn long(tracks: &[Track]) -> Option<String> {
 }
 
 impl SkewPlay {
+    /// The smart playlists by name.
+    pub(crate) fn smart_names(&mut self) -> Vec<(u64, String)> { self.smart.book().lists.iter().map(|l| (l.id, l.name.clone())).collect() }
+    /// What is in one of them now; nothing while that is still being looked for.
+    pub(crate) fn smart_songs(&mut self, id: u64) -> Option<Vec<Track>> {
+        self.keep_smart();
+        self.smart.pool.as_ref()?;
+        Some(self.smart.found.get(&id).map(|f| f.0.clone()).unwrap_or_default())
+    }
     pub(crate) fn smart_count(&mut self) -> usize { self.smart.book().lists.len() }
     pub(crate) fn open_smart(&mut self) {
         self.show_page("smart");

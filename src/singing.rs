@@ -108,7 +108,7 @@ impl Singing {
         } else {
             let mut words = weights(&text);
             // Where the end is known, the voice goes on until then.
-            if line.end.is_some_and(|e| e - line.time > 0.3) && let Some(last) = words.last_mut() { last.3 = 0.; }
+            if line.end.is_some_and(|e| e - line.time > 0.3) { if let Some(last) = words.last_mut() { last.3 = 0.; } }
             let whole = words.iter().map(|w| w.2 + w.3).sum::<f32>().max(0.05);
             let length = match line.end { Some(end) if end - line.time > 0.3 => { let known = end - line.time; known.min(sung_for(line.time, None, text.len()) * 2.5) * 0.97 } _ if line.pace > 0. => lasts(whole * line.pace, next.map(|n| (n - line.time) as f32)) as f64, _ => sung_for(line.time, next, text.len()) };
             let (each, mut begin) = (length as f32 / whole, 0.);

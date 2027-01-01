@@ -328,6 +328,14 @@ struct SkewPlay {
     /// gets louder and how loud it gets; and the volume it was last turned to.
     #[cfg(feature = "desktop")]
     alarm: alarm::Alarm,
+    /// What it plays, and since when that is being looked for.
+    #[cfg(feature = "desktop")]
+    alarm_with: alarm::With,
+    #[cfg(feature = "desktop")]
+    waking: Option<(std::time::Instant, f32)>,
+    /// The volume before the sleep timer let it sink, and what it was last turned to.
+    #[cfg(feature = "desktop")]
+    sinking: Option<(f32, f32)>,
     #[cfg(feature = "desktop")]
     alarm_seen: u32,
     #[cfg(feature = "desktop")]
@@ -739,6 +747,12 @@ impl SkewPlay {
             sleep: None,
             #[cfg(feature = "desktop")]
             alarm: serde_json::from_value(preferences["alarm"].clone()).unwrap_or_default(),
+            #[cfg(feature = "desktop")]
+            alarm_with: serde_json::from_value(preferences["alarmWith"].clone()).unwrap_or_default(),
+            #[cfg(feature = "desktop")]
+            waking: None,
+            #[cfg(feature = "desktop")]
+            sinking: None,
             #[cfg(feature = "desktop")]
             alarm_seen: alarm::clock(),
             #[cfg(feature = "desktop")]
@@ -1673,7 +1687,7 @@ impl SkewPlay {
             if std::time::Instant::now() >= at {
                 self.sleep = None;
                 #[cfg(feature = "desktop")] if self.following() { self.together_leave(false); }
-                #[cfg(feature = "desktop")] if self.snapshot.playing { native::set_playing(false); }
+                #[cfg(feature = "desktop")] if self.snapshot.playing { native::set_playing(false); self.snapshot.playing = false; }
                 self.show_notice("Sleep timer: playback paused", None);
             }
         }
@@ -2185,7 +2199,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if !self.alone(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"card":self.cards.save(),"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"radioMood":self.ours.mood.name(),"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"alarmWith":self.alarm_with,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"card":self.cards.save(),"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"radioMood":self.ours.mood.name(),"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.

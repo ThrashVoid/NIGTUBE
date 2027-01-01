@@ -7,6 +7,14 @@ use std::time::{Duration, Instant};
 #[serde(default)]
 pub struct Alarm { pub on: bool, pub hour: u32, pub minute: u32, /** Every day, or only the next time. */ pub daily: bool }
 impl Default for Alarm { fn default() -> Self { Self { on: false, hour: 7, minute: 0, daily: true } } }
+/// What it plays: where the music stopped, a smart playlist as it is that day, or songs that were
+/// put aside for it, under a name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum With { #[default] Queue, Smart(u64), Songs(String, Vec<crate::model::Track>) }
+/// How long the music goes out before the sleep timer pauses it.
+pub const SINK: Duration = Duration::from_secs(40);
+/// The volume on the way down, as a share of what it was.
+pub fn sunk(left: Duration) -> f32 { let t = (left.as_secs_f32() / SINK.as_secs_f32()).clamp(0., 1.); t * (2. - t) }
 /// How long the music takes to reach its volume.
 pub const RISE: Duration = Duration::from_secs(60);
 
@@ -68,6 +76,11 @@ pub fn stay_awake() {}
 mod tests {
     use super::*;
     const H: u32 = 3600;
+    #[test]
+    fn it_sinks_gently_to_nothing() {
+        let at = |s: f32| sunk(Duration::from_secs_f32(s));
+        assert!(at(60.) == 1. && at(40.) == 1. && at(0.) == 0. && at(20.) > 0.6 && at(39.) > at(30.) && at(30.) > at(3.));
+    }
     #[test]
     fn it_goes_off_once() {
         let a = Alarm { on: true, hour: 7, minute: 30, daily: true };
