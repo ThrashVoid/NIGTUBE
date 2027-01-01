@@ -73,7 +73,29 @@ pub fn ttml(xml: &str) -> Vec<Line> {
         let time = at(&p, "begin").or(words.first().map(|w| w.time))?;
         (!text.is_empty()).then_some(Line { time, end: at(&p, "end"), text, words })
     }).collect();
-    tidy(lines)
+    let mut lines = tidy(lines);
+    unglue(&mut lines);
+    lines
+}
+/// Some files have no space between any two words: "Allyousayisabunchoflies". Each word has its
+/// own time there, so the spaces can be put back between words in Latin letters.
+fn unglue(lines: &mut [Line]) {
+    let latin = |c: Option<char>| c.is_some_and(|c| c.is_alphabetic() && !crate::romanize::needs(c.encode_utf8(&mut [0; 4])) || matches!(c, '\'' | '’' | ',' | '.' | '!' | '?'));
+    // "It" "'" "s" is one word.
+    let quote = |c: Option<char>| matches!(c, Some('\'' | '’'));
+    let bare = |w: &Word| w.text.trim().trim_matches(['\'', '’']).chars().count();
+    let side = |w: &[Word]| !(quote(w[1].text.chars().next()) || quote(w[0].text.chars().last()) && (bare(&w[0]) == 0 || bare(&w[1]) <= 2)) && latin(w[0].text.chars().last()) && latin(w[1].text.chars().next());
+    let (mut with, mut without) = (0, 0);
+    for l in lines.iter() {
+        let pairs = l.words.windows(2).filter(|w| side(w)).count();
+        if pairs >= 2 { if l.text.contains(' ') { with += 1; } else { without += 1; } }
+    }
+    // One line of syllables, as in "ah-ah-ah", doesn't make such a file.
+    if without < 4 || without < with * 4 { return; }
+    for l in lines.iter_mut().filter(|l| !l.text.contains(' ')) {
+        let text = l.words.iter().enumerate().fold(String::new(), |mut all, (i, w)| { if i > 0 && side(&l.words[i - 1..=i]) { all.push(' '); } all.push_str(w.text.trim()); all });
+        if text.chars().filter(|c| *c != ' ').eq(l.text.chars()) { l.text = text; }
+    }
 }
 trait Local { fn has_tag_name_local(&self, name: &str) -> bool; }
 impl Local for roxmltree::Node<'_, '_> { fn has_tag_name_local(&self, name: &str) -> bool { self.is_element() && self.tag_name().name() == name } }
@@ -255,6 +277,53 @@ mod tests {
         let lines = ttml(r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body dur="1:00"><div><p begin="00:01.500" end="00:03.000" ttm:agent="v1"><span begin="00:01.500" end="00:02.000">Be</span><span begin="00:02.000" end="00:02.200">lieve</span> <span begin="2.2" end="3">me</span><span ttm:role="x-translation" xml:lang="hi">x</span><span ttm:role="x-bg" begin="1" end="2"><span begin="1" end="2">(oh)</span></span></p></div></body></tt>"#);
         assert_eq!(lines.len(), 1);
         assert_eq!((lines[0].text.as_str(), lines[0].words.len(), lines[0].time), ("Believe me", 3, 1.5));
+    }
+    #[test]
+    fn a_file_without_spaces_gets_them_back() {
+        let line = |parts: &str| Line { text: parts.replace('|', ""), words: parts.split('|').map(|t| Word { text: t.into(), ..Default::default() }).collect(), ..Default::default() };
+        let mut all = vec![line("All|you|say|is|lies"), line("Com|plete|and|perfect"), line("I'm|so|tired"), line("Don|'|t|you|know|it|'s"), line("愛|して|る")];
+        unglue(&mut all);
+        assert_eq!((all[0].text.as_str(), all[2].text.as_str(), all[4].text.as_str()), ("All you say is lies", "I'm so tired", "愛してる"));
+        assert_eq!(all[3].text, "Don't you know it's");
+        let mut one = vec![line("Oh| |my| |own"), line("Ah|ah|ah")];
+        unglue(&mut one);
+        assert_eq!(one[1].text, "Ahahah");
+    }
+    /// Turns a file of the AMLL database into what SkewPlay keeps, for trying lyrics by hand.
+    #[test]
+    #[ignore = "reads SKEWPLAY_TTML and writes SKEWPLAY_TTML.json"]
+    fn a_real_file_is_converted() {
+        let path = std::env::var("SKEWPLAY_TTML").unwrap();
+        let lines = ttml(&std::fs::read_to_string(&path).unwrap());
+        let roman = crate::romanize::lines(&lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>()).unwrap_or_else(|e| { println!("{e}"); Vec::new() });
+        let l = Lyrics { lines, roman, synced: true, source: "AMLL".into(), revision: crate::lyrics::REVISION, ..Default::default() };
+        std::fs::write(format!("{path}.json"), serde_json::to_vec(&l).unwrap()).unwrap();
+    }
+    /// What real files of the AMLL database look like once they are read.
+    #[test]
+    #[ignore = "reads the .ttml files in the folder SKEWPLAY_TTMLS"]
+    fn real_files_are_read_well() {
+        let (mut files, mut all, mut empty) = (0, 0, 0);
+        let (mut untimed, mut glued, mut late, mut instant, mut backwards) = (Vec::new(), Vec::new(), Vec::new(), 0, 0);
+        for f in std::fs::read_dir(std::env::var("SKEWPLAY_TTMLS").unwrap()).unwrap().flatten() {
+            let lines = ttml(&std::fs::read_to_string(f.path()).unwrap());
+            files += 1;
+            if lines.is_empty() { empty += 1; println!("nothing in {:?}", f.file_name()); }
+            for (i, l) in lines.iter().enumerate() {
+                if l.text.is_empty() { continue; }
+                all += 1;
+                let next = lines.get(i + 1);
+                let s = crate::singing::Singing::of(l, next.map(|n| n.time));
+                if !s.timed { untimed.push((f.file_name(), l.text.clone())); }
+                let latin = l.text.chars().filter(|c| c.is_ascii_alphabetic()).count();
+                if latin > 14 && !l.text.contains(' ') && l.words.len() > 2 { glued.push((f.file_name(), l.text.clone())); }
+                if next.is_some_and(|n| !n.text.is_empty() && l.end.unwrap_or(0.) > n.time + 0.4) { late.push((f.file_name(), l.text.clone())); }
+                instant += l.words.iter().filter(|w| w.end - w.time < 0.03).count();
+                backwards += l.words.windows(2).filter(|w| w[1].time + 1e-6 < w[0].end - 0.05).count();
+            }
+        }
+        println!("{files} files, {empty} empty, {all} lines; {} not timed, {} without spaces, {} still sung when the next begins; {instant} words without length, {backwards} that overlap", untimed.len(), glued.len(), late.len());
+        for (name, some) in [("not timed", &untimed), ("without spaces", &glued), ("still sung", &late)] { for l in some.iter().step_by((some.len() / 8).max(1)).take(9) { println!("{name}: {l:?}"); } }
     }
     #[test]
     fn cues_of_the_exact_video_are_read() {

@@ -2245,7 +2245,7 @@ impl SkewPlay {
                 self.art_mix = if self.art_before.is_some() { 0. } else { 1. };
             }
         }
-        let (mix, amount) = if self.live && !self.alone() {
+        let (mix, amount) = if self.live && self.preview_path.is_none() {
             let dt = ctx.input(|i| i.stable_dt).min(0.1);
             (1. - (-dt / 0.35).exp(), 1. - (-dt / 0.3).exp())
         } else {
@@ -2558,7 +2558,7 @@ impl eframe::App for SkewPlay {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.wheel.glide(raw, self.live) { ctx.request_repaint(); }
         // Previews render without the real pointer; a fixture may place one to show hover states.
-        if self.alone() {
+        if self.preview_path.is_some() {
             raw.events.retain(|e|!matches!(e,egui::Event::PointerMoved(_)|egui::Event::PointerButton{..}|egui::Event::MouseWheel{..}|egui::Event::PointerGone));
             let at=self.preview_fixture.as_ref().and_then(|f|f["pointer"].as_array().cloned()).and_then(|a|Some(Pos2::new(a.first()?.as_f64()? as f32,a.get(1)?.as_f64()? as f32)));
             raw.events.push(at.map_or(egui::Event::PointerGone,egui::Event::PointerMoved));

@@ -48,27 +48,22 @@ pub fn spoken(line: &crate::lyrics::Line, read: &str) -> crate::lyrics::Line {
     // When each letter of the original is sung: evenly within its piece.
     let weigh = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).count();
     let mut moments: Vec<(f64, f64)> = Vec::new();
-    let mut groups = vec![0usize];
     for w in &line.words {
-        if w.text.starts_with(char::is_whitespace) && *groups.last().unwrap_or(&0) != moments.len() { groups.push(moments.len()); }
         let count = weigh(&w.text).max(1) as f64;
-        let mut done = 0.;
-        let mut ended = false;
-        for c in w.text.chars() {
-            if c.is_whitespace() { ended = true; continue; }
-            if std::mem::take(&mut ended) && *groups.last().unwrap_or(&0) != moments.len() { groups.push(moments.len()); }
-            if !c.is_alphanumeric() { continue; }
+        for n in 0..weigh(&w.text) {
             let at = |n: f64| w.time + (w.end - w.time) * n / count;
-            moments.push((at(done), at(done + 1.)));
-            done += 1.;
+            moments.push((at(n as f64), at(n as f64 + 1.)));
         }
-        if ended && *groups.last().unwrap_or(&0) != moments.len() { groups.push(moments.len()); }
     }
     if moments.is_empty() { return out; }
-    if groups.last() != Some(&moments.len()) { groups.push(moments.len()); }
+    // How many letters came before each word. Files differ in whether the pieces have the spaces.
+    let mut groups = vec![0usize];
+    for word in line.text.split_whitespace() { let before = groups[groups.len() - 1]; let n = weigh(word); if n > 0 { groups.push(before + n); } }
+    if groups.last() != Some(&moments.len()) { return out; }
     let parts: Vec<&str> = read.split_whitespace().collect();
+    let sounds = parts.iter().filter(|p| weigh(p) > 0).count();
     // Word for word where there are as many, and else by how far along the line each one is.
-    let same = groups.len() == parts.len() + 1;
+    let same = groups.len() == parts.len() + 1 && sounds == parts.len();
     let letters: usize = parts.iter().map(|p| weigh(p).max(1)).sum();
     let when = |at: f64, end: bool| {
         let at = at.clamp(0., moments.len() as f64);

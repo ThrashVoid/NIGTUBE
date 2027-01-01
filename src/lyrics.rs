@@ -17,7 +17,7 @@ pub struct Word {
     pub text: String,
 }
 /// Raised when lyrics are looked for in a better way, so that those found before are looked up anew.
-pub const REVISION: u32 = 1;
+pub const REVISION: u32 = 2;
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Lyrics {
     pub lines: Vec<Line>,
