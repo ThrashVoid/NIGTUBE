@@ -139,7 +139,7 @@ impl SkewPlay {
         let spotify = self.beside_spotify() && page != "search";
         match id {
             "spotify" => spotify,
-            "library" => !spotify && ["library", "files", "history", "stats", "collection"].contains(&page),
+            "library" => !spotify && ["library", "files", "history", "stats", "collection", "smart", "smart-list"].contains(&page),
             _ => page == id,
         }
     }

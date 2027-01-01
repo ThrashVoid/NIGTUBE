@@ -100,6 +100,7 @@ impl SkewPlay {
         #[cfg(feature = "desktop")]
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
+            if buttons::pill(ui, Some(Icon::Queue), "Smart playlists", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_smart(); }
             self.releases_button(ui);
             if buttons::pill(ui, Some(Icon::Shuffle), "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::YouTube); }
         });
@@ -158,7 +159,7 @@ impl SkewPlay {
     /// What a song's menu can offer.
     pub(crate) fn menu_for(&self, track: &Track) -> Menu {
         let online = crate::downloadable(track);
-        let remove = if self.nav.view.page == "history" { Some("Remove from history") } else if self.nav.view.page == "collection" && self.nav.view.own && !track.entry.is_empty() { Some("Remove from this playlist") } else { None };
+        let remove = if self.nav.view.page == "history" { Some("Remove from history") } else if self.nav.view.page == "smart-list" { Some("Leave out of this playlist") } else if self.nav.view.page == "collection" && self.nav.view.own && !track.entry.is_empty() { Some("Remove from this playlist") } else { None };
         #[cfg(feature = "desktop")] let spotify = track.is_spotify() && crate::spotify::auth::signed_in();
         #[cfg(not(feature = "desktop"))] let spotify = false;
         Menu { online, spotify, remove, file: track.id.starts_with("file:"), playing: false, saved: online && self.saved(&track.id), liked: if spotify || self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }

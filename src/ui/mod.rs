@@ -11,6 +11,8 @@ pub mod releases;
 #[cfg(feature = "desktop")]
 pub mod transfer;
 #[cfg(feature = "desktop")]
+pub mod smart;
+#[cfg(feature = "desktop")]
 pub mod headphones;
 #[cfg(feature = "desktop")]
 pub mod lights;
@@ -152,6 +154,10 @@ impl SkewPlay {
                         "spotify" => self.spotify_page(ui),
                         #[cfg(feature = "desktop")]
                         "releases" => self.releases_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "smart" => self.smart_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "smart-list" => self.smart_list_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });

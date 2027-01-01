@@ -125,6 +125,8 @@ impl SkewPlay {
             #[cfg(feature = "desktop")] crate::native::save_history(&self.recent);
             return;
         }
+        #[cfg(feature = "desktop")]
+        if self.nav.view.page == "smart-list" { self.leave_out(&track); return; }
         let Some(list) = self.nav.view.focus.as_ref().map(|t| t.id.clone()) else { return };
         #[cfg(feature = "desktop")]
         self.edit(move || crate::music::remove_from_playlist(&list, &track).map(|()| Edited::Removed(track.entry)));

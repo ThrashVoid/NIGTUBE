@@ -1733,7 +1733,8 @@ fn prepare_audio(media: &Media) -> Result<PreparedAudio> {
 }
 /// `renew` finds another address for a song when its own doesn't work any more.
 fn prepare_with(media: &Media, renew: impl Fn(&ResolvedStream) -> Result<ResolvedStream> + Send + 'static) -> Result<PreparedAudio> {
-    let (decoder, duration) = open_song(media)?;
+    let (mut decoder, duration) = open_song(media)?;
+    if let Media::Stream(stream) = media { decoder = crate::feel::listened(decoder, &stream.video); }
     let reopen = match media {
         // Songs get cut off: the network goes away for a moment, or the address runs out during
         // a long pause. Then the same address is tried first, and after that a new one.
@@ -1752,6 +1753,8 @@ fn prepare_with(media: &Media, renew: impl Fn(&ResolvedStream) -> Result<Resolve
     };
     Ok(PreparedAudio { feed: crate::feed::Feed::new(decoder, reopen), duration })
 }
+/// A file's sound, and its length in seconds, 0 if unknown.
+pub fn sound_of(path: &Path) -> Result<(Box<dyn crate::feed::Decode>, f64)> { open_song(&Media::File(path.into())) }
 /// Opens a song and decodes its first moment. Also returns its length in seconds, 0 if unknown.
 fn open_song(media: &Media) -> Result<(Box<dyn crate::feed::Decode>, f64)> {
     use rodio::Source;

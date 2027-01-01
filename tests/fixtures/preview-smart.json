@@ -1,0 +1,3826 @@
+{
+ "snapshot": {
+  "connected": true,
+  "current": {
+   "id": "fx001",
+   "title": "Golden Hours",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  "playing": true,
+  "position": 83.0,
+  "duration": 214.0,
+  "volume": 0.7
+ },
+ "queue": [
+  {
+   "id": "fx001",
+   "title": "Golden Hours",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  {
+   "id": "fx036",
+   "title": "Paper Echoes",
+   "artist": "Mira Okonkwo",
+   "image": "http://127.0.0.1:__PORT__/art/0.png"
+  },
+  {
+   "id": "fx037",
+   "title": "Slow Postcards",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  {
+   "id": "fx038",
+   "title": "Midnight Echoes",
+   "artist": "The Low Parade",
+   "image": "http://127.0.0.1:__PORT__/art/2.png"
+  },
+  {
+   "id": "fx039",
+   "title": "Paper Gardens",
+   "artist": "The Low Parade",
+   "image": "http://127.0.0.1:__PORT__/art/3.png"
+  },
+  {
+   "id": "fx040",
+   "title": "Velvet Echoes",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/4.png"
+  },
+  {
+   "id": "fx041",
+   "title": "Neon Gardens",
+   "artist": "Juno & the Lanterns",
+   "image": "http://127.0.0.1:__PORT__/art/5.png"
+  },
+  {
+   "id": "fx042",
+   "title": "Glass Summer",
+   "artist": "Echo Valley",
+   "image": "http://127.0.0.1:__PORT__/art/6.png"
+  }
+ ],
+ "lyrics": {
+  "lines": [
+   {
+    "time": 60.0,
+    "text": "Streetlights fading down the avenue"
+   },
+   {
+    "time": 68.5,
+    "text": "I count the windows as they flicker on"
+   },
+   {
+    "time": 77.0,
+    "text": "Your voice is a radio in the rain"
+   },
+   {
+    "time": 85.5,
+    "text": "Playing something I almost knew"
+   },
+   {
+    "time": 94.0,
+    "text": "Hold the golden hour a little longer"
+   },
+   {
+    "time": 102.5,
+    "text": "Before the city swallows up the sun"
+   },
+   {
+    "time": 111.0,
+    "text": "We were only ever passing through"
+   },
+   {
+    "time": 119.5,
+    "text": "But the light remembered us"
+   }
+  ],
+  "plain": "Streetlights fading down the avenue\nI count the windows as they flicker on\nYour voice is a radio in the rain\nPlaying something I almost knew\nHold the golden hour a little longer\nBefore the city swallows up the sun\nWe were only ever passing through\nBut the light remembered us",
+  "instrumental": false,
+  "synced": true,
+  "title": "Golden Hours",
+  "artist": "Lumen Park"
+ },
+ "library": true,
+ "page": "smart",
+ "smart": {
+  "pool": [
+   {
+    "track": {
+     "id": "fx000",
+     "title": "Golden Hours",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 289
+    },
+    "plays": [
+     4,
+     8,
+     11,
+     16,
+     24,
+     30
+    ],
+    "last": 4,
+    "here": true,
+    "feel": {
+     "bpm": 113.2,
+     "energy": 0.47,
+     "glad": 0.25,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx001",
+     "title": "Distant Signals",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 263
+    },
+    "plays": [
+     110
+    ],
+    "last": 110,
+    "here": false,
+    "feel": {
+     "bpm": 152.2,
+     "energy": 0.76,
+     "glad": 0.07,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx002",
+     "title": "Glass Rivers",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 192
+    },
+    "plays": [],
+    "last": 0,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx003",
+     "title": "Midnight Signals",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 202
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 126.7,
+     "energy": 0.54,
+     "glad": 0.68,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx004",
+     "title": "Slow Windows",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 166
+    },
+    "plays": [
+     24,
+     27
+    ],
+    "last": 24,
+    "here": true,
+    "feel": {
+     "bpm": 97.4,
+     "energy": 0.17,
+     "glad": 0.15,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx005",
+     "title": "Electric Lanterns",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 273
+    },
+    "plays": [
+     5,
+     20,
+     20,
+     23
+    ],
+    "last": 5,
+    "here": false,
+    "feel": {
+     "bpm": 119.1,
+     "energy": 0.48,
+     "glad": 0.32,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx006",
+     "title": "Undertow",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 268
+    },
+    "plays": [
+     1,
+     2,
+     3,
+     8,
+     12,
+     13,
+     24,
+     25,
+     26,
+     27,
+     29,
+     36,
+     38,
+     40
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 137.0,
+     "energy": 0.76,
+     "glad": 0.93,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx007",
+     "title": "Night Bus",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 173
+    },
+    "plays": [
+     106,
+     123,
+     137
+    ],
+    "last": 106,
+    "here": false,
+    "feel": {
+     "bpm": 115.6,
+     "energy": 0.86,
+     "glad": 0.04,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx008",
+     "title": "Saltwater",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 229
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 132.4,
+     "energy": 0.92,
+     "glad": 0.55,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx009",
+     "title": "Low Tide",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 238
+    },
+    "plays": [
+     4,
+     6,
+     11,
+     20,
+     26,
+     31,
+     35,
+     39
+    ],
+    "last": 4,
+    "here": false,
+    "feel": {
+     "bpm": 77.3,
+     "energy": 0.03,
+     "glad": 0.74,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx010",
+     "title": "Kilometres",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 203
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 132.7,
+     "energy": 0.8,
+     "glad": 0.33,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx011",
+     "title": "Halogen",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 231
+    },
+    "plays": [
+     103,
+     106,
+     109,
+     109,
+     110,
+     110,
+     118,
+     123,
+     126,
+     127,
+     129,
+     129,
+     133,
+     139
+    ],
+    "last": 103,
+    "here": false,
+    "feel": {
+     "bpm": 131.1,
+     "energy": 0.96,
+     "glad": 0.69,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx012",
+     "title": "Paper Moons",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 195
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 144.7,
+     "energy": 0.82,
+     "glad": 0.53,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx013",
+     "title": "Neon Rivers",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 278
+    },
+    "plays": [
+     18,
+     32
+    ],
+    "last": 18,
+    "here": false,
+    "feel": {
+     "bpm": 121.4,
+     "energy": 0.52,
+     "glad": 0.55,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx014",
+     "title": "Velvet Gardens",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 225
+    },
+    "plays": [
+     17,
+     18,
+     24,
+     32,
+     36
+    ],
+    "last": 17,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx015",
+     "title": "Harbor Lights",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 233
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 86.4,
+     "energy": 0.47,
+     "glad": 0.77,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx016",
+     "title": "Cold Coffee",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 285
+    },
+    "plays": [
+     12,
+     18,
+     23,
+     23,
+     23,
+     24,
+     27,
+     29
+    ],
+    "last": 12,
+    "here": true
+   },
+   {
+    "track": {
+     "id": "fx017",
+     "title": "Wildfire",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 170
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 133.0,
+     "energy": 0.94,
+     "glad": 0.48,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx018",
+     "title": "Second Sun",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 190
+    },
+    "plays": [
+     117,
+     119,
+     135,
+     139
+    ],
+    "last": 117,
+    "here": false,
+    "feel": {
+     "bpm": 114.7,
+     "energy": 0.72,
+     "glad": 0.03,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx019",
+     "title": "Northbound",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 270
+    },
+    "plays": [],
+    "last": 0,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx020",
+     "title": "Golden Hours (Reprise)",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 273
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 114.4,
+     "energy": 0.11,
+     "glad": 0.97,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx021",
+     "title": "Distant Signals (Reprise)",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 254
+    },
+    "plays": [
+     1,
+     16,
+     23,
+     24
+    ],
+    "last": 1,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx022",
+     "title": "Glass Rivers (Reprise)",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 236
+    },
+    "plays": [
+     20,
+     36,
+     40
+    ],
+    "last": 20,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx023",
+     "title": "Midnight Signals (Reprise)",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 287
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 132.8,
+     "energy": 0.82,
+     "glad": 0.42,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx024",
+     "title": "Slow Windows (Reprise)",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 184
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 97.3,
+     "energy": 0.56,
+     "glad": 0.96,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx025",
+     "title": "Electric Lanterns (Reprise)",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 288
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 133.9,
+     "energy": 0.33,
+     "glad": 0.92,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx026",
+     "title": "Undertow (Reprise)",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 277
+    },
+    "plays": [
+     110,
+     114,
+     118,
+     124,
+     124,
+     127,
+     127,
+     130,
+     131,
+     138,
+     138
+    ],
+    "last": 110,
+    "here": false,
+    "feel": {
+     "bpm": 142.0,
+     "energy": 0.26,
+     "glad": 0.98,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx027",
+     "title": "Night Bus (Reprise)",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 271
+    },
+    "plays": [
+     1,
+     2,
+     3,
+     8,
+     9,
+     16,
+     19,
+     26,
+     29,
+     31,
+     31,
+     35,
+     40
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 122.0,
+     "energy": 0.56,
+     "glad": 0.24,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx028",
+     "title": "Saltwater (Reprise)",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 223
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 115.8,
+     "energy": 0.84,
+     "glad": 0.72,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx029",
+     "title": "Low Tide (Reprise)",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 225
+    },
+    "plays": [
+     2,
+     9,
+     19,
+     20
+    ],
+    "last": 2,
+    "here": false,
+    "feel": {
+     "bpm": 104.6,
+     "energy": 0.53,
+     "glad": 0.34,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx030",
+     "title": "Kilometres (Reprise)",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 183
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 108.0,
+     "energy": 0.36,
+     "glad": 0.75,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx031",
+     "title": "Halogen (Reprise)",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 166
+    },
+    "plays": [
+     1,
+     13,
+     25,
+     26,
+     28,
+     28,
+     31,
+     31,
+     37,
+     39
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 150.1,
+     "energy": 0.9,
+     "glad": 0.47,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx032",
+     "title": "Paper Moons (Reprise)",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 270
+    },
+    "plays": [],
+    "last": 0,
+    "here": true
+   },
+   {
+    "track": {
+     "id": "fx033",
+     "title": "Neon Rivers (Reprise)",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 234
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 105.5,
+     "energy": 0.7,
+     "glad": 0.89,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx034",
+     "title": "Velvet Gardens (Reprise)",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 166
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 113.0,
+     "energy": 0.27,
+     "glad": 0.09,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx035",
+     "title": "Harbor Lights (Reprise)",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 274
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 142.2,
+     "energy": 0.98,
+     "glad": 1.0,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx036",
+     "title": "Cold Coffee (Reprise)",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 180
+    },
+    "plays": [
+     3,
+     5,
+     7,
+     10,
+     11,
+     12,
+     12,
+     14,
+     19,
+     25,
+     27,
+     29,
+     36,
+     40,
+     40
+    ],
+    "last": 3,
+    "here": true,
+    "feel": {
+     "bpm": 116.1,
+     "energy": 0.75,
+     "glad": 0.28,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx037",
+     "title": "Wildfire (Reprise)",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 275
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 110.5,
+     "energy": 0.09,
+     "glad": 0.69,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx038",
+     "title": "Second Sun (Reprise)",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 279
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 93.0,
+     "energy": 0.15,
+     "glad": 0.63,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx039",
+     "title": "Northbound (Reprise)",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 222
+    },
+    "plays": [
+     5,
+     17,
+     36
+    ],
+    "last": 5,
+    "here": false,
+    "feel": {
+     "bpm": 110.4,
+     "energy": 0.24,
+     "glad": 0.83,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx040",
+     "title": "Golden Hours at Dawn",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 266
+    },
+    "plays": [
+     2,
+     3,
+     6,
+     9,
+     22,
+     37
+    ],
+    "last": 2,
+    "here": true,
+    "feel": {
+     "bpm": 104.8,
+     "energy": 0.09,
+     "glad": 0.12,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx041",
+     "title": "Distant Signals at Dawn",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 188
+    },
+    "plays": [
+     2,
+     7,
+     34
+    ],
+    "last": 2,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx042",
+     "title": "Glass Rivers at Dawn",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 239
+    },
+    "plays": [
+     6,
+     9,
+     14,
+     23,
+     25,
+     32,
+     40
+    ],
+    "last": 6,
+    "here": false,
+    "feel": {
+     "bpm": 111.1,
+     "energy": 0.84,
+     "glad": 0.29,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx043",
+     "title": "Midnight Signals at Dawn",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 205
+    },
+    "plays": [
+     123
+    ],
+    "last": 123,
+    "here": false,
+    "feel": {
+     "bpm": 133.0,
+     "energy": 0.52,
+     "glad": 0.59,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx044",
+     "title": "Slow Windows at Dawn",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 275
+    },
+    "plays": [],
+    "last": 0,
+    "here": true
+   },
+   {
+    "track": {
+     "id": "fx045",
+     "title": "Electric Lanterns at Dawn",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 190
+    },
+    "plays": [
+     20,
+     21,
+     28,
+     28,
+     30,
+     31,
+     40
+    ],
+    "last": 20,
+    "here": false,
+    "feel": {
+     "bpm": 134.7,
+     "energy": 0.46,
+     "glad": 0.19,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx046",
+     "title": "Undertow at Dawn",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 238
+    },
+    "plays": [
+     11,
+     16,
+     18,
+     19
+    ],
+    "last": 11,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx047",
+     "title": "Night Bus at Dawn",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 252
+    },
+    "plays": [
+     2,
+     3,
+     8,
+     10,
+     11,
+     13,
+     16,
+     19,
+     21,
+     30,
+     30,
+     31,
+     37
+    ],
+    "last": 2,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx048",
+     "title": "Saltwater at Dawn",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 203
+    },
+    "plays": [
+     5,
+     19,
+     24,
+     30,
+     30
+    ],
+    "last": 5,
+    "here": true
+   },
+   {
+    "track": {
+     "id": "fx049",
+     "title": "Low Tide at Dawn",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 255
+    },
+    "plays": [
+     1,
+     30
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 71.1,
+     "energy": 0.06,
+     "glad": 0.78,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx050",
+     "title": "Kilometres at Dawn",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 210
+    },
+    "plays": [],
+    "last": 0,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx051",
+     "title": "Halogen at Dawn",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 253
+    },
+    "plays": [
+     3,
+     4,
+     4,
+     4,
+     4,
+     13,
+     16,
+     17,
+     20,
+     26,
+     27,
+     29,
+     32
+    ],
+    "last": 3,
+    "here": false,
+    "feel": {
+     "bpm": 103.8,
+     "energy": 0.18,
+     "glad": 0.51,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx052",
+     "title": "Paper Moons at Dawn",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 204
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 155.3,
+     "energy": 0.6,
+     "glad": 0.86,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx053",
+     "title": "Neon Rivers at Dawn",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 153
+    },
+    "plays": [
+     124,
+     136
+    ],
+    "last": 124,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx054",
+     "title": "Velvet Gardens at Dawn",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 217
+    },
+    "plays": [
+     8,
+     36
+    ],
+    "last": 8,
+    "here": false,
+    "feel": {
+     "bpm": 95.0,
+     "energy": 0.14,
+     "glad": 0.48,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx055",
+     "title": "Harbor Lights at Dawn",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 212
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 131.2,
+     "energy": 0.7,
+     "glad": 0.8,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx056",
+     "title": "Cold Coffee at Dawn",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 168
+    },
+    "plays": [
+     19
+    ],
+    "last": 19,
+    "here": true,
+    "feel": {
+     "bpm": 121.3,
+     "energy": 0.88,
+     "glad": 0.89,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx057",
+     "title": "Wildfire at Dawn",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 193
+    },
+    "plays": [
+     2,
+     2,
+     4,
+     7,
+     10,
+     18,
+     25,
+     28,
+     29,
+     36,
+     37
+    ],
+    "last": 2,
+    "here": false,
+    "feel": {
+     "bpm": 122.5,
+     "energy": 0.13,
+     "glad": 0.07,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx058",
+     "title": "Second Sun at Dawn",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 157
+    },
+    "plays": [
+     5
+    ],
+    "last": 5,
+    "here": false,
+    "feel": {
+     "bpm": 124.4,
+     "energy": 0.54,
+     "glad": 0.74,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx059",
+     "title": "Northbound at Dawn",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 191
+    },
+    "plays": [
+     1,
+     9,
+     13,
+     15,
+     22,
+     23,
+     24,
+     28,
+     34
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 102.0,
+     "energy": 0.16,
+     "glad": 0.62,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx060",
+     "title": "Golden Hours II",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 261
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 130.7,
+     "energy": 0.63,
+     "glad": 0.14,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx061",
+     "title": "Distant Signals II",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 286
+    },
+    "plays": [
+     103,
+     110,
+     128
+    ],
+    "last": 103,
+    "here": false,
+    "feel": {
+     "bpm": 136.0,
+     "energy": 0.77,
+     "glad": 0.94,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx062",
+     "title": "Glass Rivers II",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 163
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 163.7,
+     "energy": 0.81,
+     "glad": 0.42,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx063",
+     "title": "Midnight Signals II",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 220
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 109.9,
+     "energy": 0.39,
+     "glad": 0.22,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx064",
+     "title": "Slow Windows II",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 165
+    },
+    "plays": [
+     16,
+     23,
+     24
+    ],
+    "last": 16,
+    "here": true,
+    "feel": {
+     "bpm": 121.4,
+     "energy": 0.81,
+     "glad": 0.66,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx065",
+     "title": "Electric Lanterns II",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 201
+    },
+    "plays": [
+     7,
+     11,
+     26
+    ],
+    "last": 7,
+    "here": false,
+    "feel": {
+     "bpm": 101.6,
+     "energy": 0.1,
+     "glad": 0.72,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx066",
+     "title": "Undertow II",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 152
+    },
+    "plays": [
+     105,
+     134,
+     139
+    ],
+    "last": 105,
+    "here": false,
+    "feel": {
+     "bpm": 110.4,
+     "energy": 0.8,
+     "glad": 0.38,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx067",
+     "title": "Night Bus II",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 278
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 105.8,
+     "energy": 0.61,
+     "glad": 0.51,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx068",
+     "title": "Saltwater II",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 155
+    },
+    "plays": [
+     10,
+     35
+    ],
+    "last": 10,
+    "here": true,
+    "feel": {
+     "bpm": 115.0,
+     "energy": 0.8,
+     "glad": 0.36,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx069",
+     "title": "Low Tide II",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 255
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 125.0,
+     "energy": 0.77,
+     "glad": 0.61,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx070",
+     "title": "Kilometres II",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 226
+    },
+    "plays": [
+     5
+    ],
+    "last": 5,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx071",
+     "title": "Halogen II",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 246
+    },
+    "plays": [
+     6,
+     8,
+     16,
+     22,
+     26,
+     28,
+     31,
+     34,
+     35
+    ],
+    "last": 6,
+    "here": false,
+    "feel": {
+     "bpm": 116.0,
+     "energy": 0.97,
+     "glad": 0.67,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx072",
+     "title": "Paper Moons II",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 225
+    },
+    "plays": [
+     106,
+     120,
+     123,
+     135
+    ],
+    "last": 106,
+    "here": true,
+    "feel": {
+     "bpm": 75.1,
+     "energy": 0.25,
+     "glad": 0.1,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx073",
+     "title": "Neon Rivers II",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 255
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 133.3,
+     "energy": 0.9,
+     "glad": 0.17,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx074",
+     "title": "Velvet Gardens II",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 234
+    },
+    "plays": [
+     114,
+     115,
+     119,
+     126,
+     127,
+     130,
+     133,
+     138
+    ],
+    "last": 114,
+    "here": false,
+    "feel": {
+     "bpm": 116.5,
+     "energy": 0.42,
+     "glad": 0.08,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx075",
+     "title": "Harbor Lights II",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 197
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 101.9,
+     "energy": 0.3,
+     "glad": 0.56,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx076",
+     "title": "Cold Coffee II",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 168
+    },
+    "plays": [
+     4,
+     32
+    ],
+    "last": 4,
+    "here": true,
+    "feel": {
+     "bpm": 104.8,
+     "energy": 0.14,
+     "glad": 0.52,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx077",
+     "title": "Wildfire II",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 235
+    },
+    "plays": [
+     1,
+     7,
+     13,
+     31,
+     40
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 116.6,
+     "energy": 0.67,
+     "glad": 0.11,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx078",
+     "title": "Second Sun II",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 194
+    },
+    "plays": [
+     5,
+     7,
+     7,
+     24,
+     36,
+     38
+    ],
+    "last": 5,
+    "here": false,
+    "feel": {
+     "bpm": 95.8,
+     "energy": 0.2,
+     "glad": 0.32,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx079",
+     "title": "Northbound II",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 245
+    },
+    "plays": [
+     1,
+     16,
+     25,
+     26,
+     30,
+     35
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 113.0,
+     "energy": 0.12,
+     "glad": 0.6,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx080",
+     "title": "Golden Hours Again",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 224
+    },
+    "plays": [
+     101,
+     107,
+     112,
+     118,
+     122,
+     130
+    ],
+    "last": 101,
+    "here": true
+   },
+   {
+    "track": {
+     "id": "fx081",
+     "title": "Distant Signals Again",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 210
+    },
+    "plays": [
+     5,
+     8,
+     19,
+     22,
+     27,
+     34,
+     37
+    ],
+    "last": 5,
+    "here": false,
+    "feel": {
+     "bpm": 111.8,
+     "energy": 0.43,
+     "glad": 0.22,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx082",
+     "title": "Glass Rivers Again",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 196
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 88.7,
+     "energy": 0.55,
+     "glad": 0.43,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx083",
+     "title": "Midnight Signals Again",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 186
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 122.2,
+     "energy": 0.13,
+     "glad": 0.08,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx084",
+     "title": "Slow Windows Again",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 282
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 127.6,
+     "energy": 0.56,
+     "glad": 0.96,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx085",
+     "title": "Electric Lanterns Again",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 270
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 133.2,
+     "energy": 0.96,
+     "glad": 0.6,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx086",
+     "title": "Undertow Again",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 159
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 104.1,
+     "energy": 0.77,
+     "glad": 0.5,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx087",
+     "title": "Night Bus Again",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 244
+    },
+    "plays": [
+     100,
+     109,
+     110,
+     112,
+     119,
+     121,
+     124,
+     127
+    ],
+    "last": 100,
+    "here": false,
+    "feel": {
+     "bpm": 141.7,
+     "energy": 0.83,
+     "glad": 0.08,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx088",
+     "title": "Saltwater Again",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 181
+    },
+    "plays": [
+     123
+    ],
+    "last": 123,
+    "here": true,
+    "feel": {
+     "bpm": 105.2,
+     "energy": 0.29,
+     "glad": 0.67,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx089",
+     "title": "Low Tide Again",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 154
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 125.4,
+     "energy": 0.89,
+     "glad": 0.2,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx090",
+     "title": "Kilometres Again",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 243
+    },
+    "plays": [
+     108
+    ],
+    "last": 108,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx091",
+     "title": "Halogen Again",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 183
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 109.3,
+     "energy": 0.81,
+     "glad": 0.09,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx092",
+     "title": "Paper Moons Again",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 252
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 124.6,
+     "energy": 0.28,
+     "glad": 0.11,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx093",
+     "title": "Neon Rivers Again",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 248
+    },
+    "plays": [
+     108,
+     115,
+     136
+    ],
+    "last": 108,
+    "here": false,
+    "feel": {
+     "bpm": 79.0,
+     "energy": 0.26,
+     "glad": 0.55,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx094",
+     "title": "Velvet Gardens Again",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 210
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 113.8,
+     "energy": 0.42,
+     "glad": 0.5,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx095",
+     "title": "Harbor Lights Again",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 238
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 77.6,
+     "energy": 0.04,
+     "glad": 0.39,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx096",
+     "title": "Cold Coffee Again",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 285
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 127.5,
+     "energy": 0.92,
+     "glad": 0.37,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx097",
+     "title": "Wildfire Again",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 264
+    },
+    "plays": [
+     110,
+     119,
+     124,
+     137
+    ],
+    "last": 110,
+    "here": false,
+    "feel": {
+     "bpm": 139.2,
+     "energy": 0.93,
+     "glad": 0.08,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx098",
+     "title": "Second Sun Again",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 254
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 150.4,
+     "energy": 0.82,
+     "glad": 0.37,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx099",
+     "title": "Northbound Again",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 237
+    },
+    "plays": [
+     3,
+     30,
+     37
+    ],
+    "last": 3,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx100",
+     "title": "Golden Hours in Blue",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 156
+    },
+    "plays": [
+     10,
+     31
+    ],
+    "last": 10,
+    "here": true,
+    "feel": {
+     "bpm": 108.1,
+     "energy": 0.74,
+     "glad": 0.26,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx101",
+     "title": "Distant Signals in Blue",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 195
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 133.2,
+     "energy": 0.59,
+     "glad": 0.88,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx102",
+     "title": "Glass Rivers in Blue",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 263
+    },
+    "plays": [
+     1,
+     2,
+     3,
+     3,
+     8,
+     27,
+     30,
+     32,
+     36,
+     38,
+     40
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 104.2,
+     "energy": 0.12,
+     "glad": 0.72,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx103",
+     "title": "Midnight Signals in Blue",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 160
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 162.8,
+     "energy": 0.72,
+     "glad": 0.59,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx104",
+     "title": "Slow Windows in Blue",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 232
+    },
+    "plays": [
+     8,
+     17,
+     18,
+     20,
+     26
+    ],
+    "last": 8,
+    "here": true,
+    "feel": {
+     "bpm": 127.0,
+     "energy": 0.45,
+     "glad": 0.3,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx105",
+     "title": "Electric Lanterns in Blue",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 202
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 124.1,
+     "energy": 0.94,
+     "glad": 0.31,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx106",
+     "title": "Undertow in Blue",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 282
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 124.8,
+     "energy": 0.64,
+     "glad": 0.44,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx107",
+     "title": "Night Bus in Blue",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 287
+    },
+    "plays": [
+     101,
+     109,
+     122,
+     127,
+     136
+    ],
+    "last": 101,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx108",
+     "title": "Saltwater in Blue",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 214
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 129.6,
+     "energy": 0.66,
+     "glad": 0.42,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx109",
+     "title": "Low Tide in Blue",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 282
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 85.1,
+     "energy": 0.2,
+     "glad": 0.43,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx110",
+     "title": "Kilometres in Blue",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 222
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 90.5,
+     "energy": 0.34,
+     "glad": 0.1,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx111",
+     "title": "Halogen in Blue",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 216
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 120.5,
+     "energy": 0.17,
+     "glad": 0.33,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx112",
+     "title": "Paper Moons in Blue",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 166
+    },
+    "plays": [
+     27
+    ],
+    "last": 27,
+    "here": true,
+    "feel": {
+     "bpm": 111.1,
+     "energy": 1.0,
+     "glad": 0.41,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx113",
+     "title": "Neon Rivers in Blue",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 279
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 121.6,
+     "energy": 0.79,
+     "glad": 0.9,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx114",
+     "title": "Velvet Gardens in Blue",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 288
+    },
+    "plays": [
+     5,
+     7,
+     7,
+     7,
+     8,
+     11,
+     16,
+     21,
+     24,
+     25,
+     30,
+     33,
+     35,
+     40
+    ],
+    "last": 5,
+    "here": false,
+    "feel": {
+     "bpm": 97.2,
+     "energy": 0.08,
+     "glad": 0.99,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx115",
+     "title": "Harbor Lights in Blue",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 259
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 150.1,
+     "energy": 0.55,
+     "glad": 0.97,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx116",
+     "title": "Cold Coffee in Blue",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 285
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 102.8,
+     "energy": 0.92,
+     "glad": 0.33,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx117",
+     "title": "Wildfire in Blue",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 175
+    },
+    "plays": [
+     110,
+     116,
+     116,
+     118,
+     119,
+     128,
+     132,
+     135,
+     136
+    ],
+    "last": 110,
+    "here": false,
+    "feel": {
+     "bpm": 119.8,
+     "energy": 0.46,
+     "glad": 0.4,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx118",
+     "title": "Second Sun in Blue",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 172
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 121.6,
+     "energy": 0.13,
+     "glad": 0.17,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx119",
+     "title": "Northbound in Blue",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 273
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 119.9,
+     "energy": 0.86,
+     "glad": 0.16,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx120",
+     "title": "Golden Hours Slowly",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 273
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 95.4,
+     "energy": 0.21,
+     "glad": 0.02,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx121",
+     "title": "Distant Signals Slowly",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 199
+    },
+    "plays": [
+     4,
+     9,
+     19,
+     19,
+     22,
+     24,
+     27,
+     27,
+     34,
+     39
+    ],
+    "last": 4,
+    "here": false,
+    "feel": {
+     "bpm": 135.8,
+     "energy": 0.98,
+     "glad": 0.13,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx122",
+     "title": "Glass Rivers Slowly",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 268
+    },
+    "plays": [
+     118
+    ],
+    "last": 118,
+    "here": false,
+    "feel": {
+     "bpm": 110.2,
+     "energy": 0.42,
+     "glad": 0.84,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx123",
+     "title": "Midnight Signals Slowly",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 273
+    },
+    "plays": [
+     11,
+     32,
+     37
+    ],
+    "last": 11,
+    "here": false,
+    "feel": {
+     "bpm": 123.8,
+     "energy": 0.65,
+     "glad": 0.54,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx124",
+     "title": "Slow Windows Slowly",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 252
+    },
+    "plays": [
+     11,
+     11,
+     13
+    ],
+    "last": 11,
+    "here": true,
+    "feel": {
+     "bpm": 126.3,
+     "energy": 0.85,
+     "glad": 0.24,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx125",
+     "title": "Electric Lanterns Slowly",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 245
+    },
+    "plays": [
+     1,
+     14,
+     16,
+     18,
+     38
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 86.0,
+     "energy": 0.07,
+     "glad": 0.93,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx126",
+     "title": "Undertow Slowly",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 153
+    },
+    "plays": [
+     100,
+     103,
+     116,
+     133
+    ],
+    "last": 100,
+    "here": false,
+    "feel": {
+     "bpm": 123.1,
+     "energy": 0.15,
+     "glad": 0.06,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx127",
+     "title": "Night Bus Slowly",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 270
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 109.1,
+     "energy": 0.46,
+     "glad": 0.44,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx128",
+     "title": "Saltwater Slowly",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 166
+    },
+    "plays": [
+     101,
+     113,
+     128,
+     138,
+     139,
+     139,
+     139
+    ],
+    "last": 101,
+    "here": true,
+    "feel": {
+     "bpm": 136.0,
+     "energy": 0.99,
+     "glad": 0.2,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx129",
+     "title": "Low Tide Slowly",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 251
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 119.8,
+     "energy": 0.89,
+     "glad": 0.17,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx130",
+     "title": "Kilometres Slowly",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 253
+    },
+    "plays": [
+     8,
+     25
+    ],
+    "last": 8,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx131",
+     "title": "Halogen Slowly",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 201
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 110.2,
+     "energy": 0.27,
+     "glad": 0.52,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx132",
+     "title": "Paper Moons Slowly",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 214
+    },
+    "plays": [
+     15,
+     27,
+     28,
+     29,
+     36
+    ],
+    "last": 15,
+    "here": true,
+    "feel": {
+     "bpm": 128.3,
+     "energy": 0.73,
+     "glad": 0.2,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx133",
+     "title": "Neon Rivers Slowly",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 274
+    },
+    "plays": [
+     1,
+     1,
+     7,
+     7,
+     10,
+     10,
+     12,
+     19,
+     21,
+     24,
+     24,
+     28,
+     28,
+     30,
+     35,
+     36,
+     39
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 121.0,
+     "energy": 0.73,
+     "glad": 0.89,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx134",
+     "title": "Velvet Gardens Slowly",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 272
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 94.5,
+     "energy": 0.72,
+     "glad": 0.37,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx135",
+     "title": "Harbor Lights Slowly",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 233
+    },
+    "plays": [
+     101,
+     104,
+     105,
+     106,
+     110,
+     114,
+     114,
+     118,
+     125,
+     127,
+     128,
+     130,
+     130,
+     132,
+     134,
+     135,
+     138
+    ],
+    "last": 101,
+    "here": false,
+    "feel": {
+     "bpm": 91.6,
+     "energy": 0.31,
+     "glad": 0.08,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx136",
+     "title": "Cold Coffee Slowly",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 258
+    },
+    "plays": [
+     3,
+     6,
+     6,
+     8,
+     20,
+     31,
+     32,
+     33,
+     34
+    ],
+    "last": 3,
+    "here": true,
+    "feel": {
+     "bpm": 95.9,
+     "energy": 0.22,
+     "glad": 0.3,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx137",
+     "title": "Wildfire Slowly",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 246
+    },
+    "plays": [
+     6
+    ],
+    "last": 6,
+    "here": false,
+    "feel": {
+     "bpm": 120.5,
+     "energy": 0.59,
+     "glad": 0.07,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx138",
+     "title": "Second Sun Slowly",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 237
+    },
+    "plays": [],
+    "last": 0,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx139",
+     "title": "Northbound Slowly",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 233
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 120.7,
+     "energy": 0.1,
+     "glad": 0.86,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx140",
+     "title": "Golden Hours Forever",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 173
+    },
+    "plays": [
+     17,
+     20,
+     30,
+     33
+    ],
+    "last": 17,
+    "here": true,
+    "feel": {
+     "bpm": 110.4,
+     "energy": 0.53,
+     "glad": 0.51,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx141",
+     "title": "Distant Signals Forever",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 232
+    },
+    "plays": [
+     26,
+     28,
+     40
+    ],
+    "last": 26,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx142",
+     "title": "Glass Rivers Forever",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 160
+    },
+    "plays": [
+     1,
+     12
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 91.1,
+     "energy": 0.45,
+     "glad": 0.73,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx143",
+     "title": "Midnight Signals Forever",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 260
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 92.0,
+     "energy": 0.29,
+     "glad": 0.29,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx144",
+     "title": "Slow Windows Forever",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 285
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 74.1,
+     "energy": 0.3,
+     "glad": 0.69,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx145",
+     "title": "Electric Lanterns Forever",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 262
+    },
+    "plays": [
+     12,
+     21,
+     24,
+     31
+    ],
+    "last": 12,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx146",
+     "title": "Undertow Forever",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 194
+    },
+    "plays": [
+     9,
+     10,
+     17,
+     25,
+     26,
+     29,
+     35
+    ],
+    "last": 9,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx147",
+     "title": "Night Bus Forever",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 189
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 104.2,
+     "energy": 0.32,
+     "glad": 0.19,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx148",
+     "title": "Saltwater Forever",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 212
+    },
+    "plays": [
+     3,
+     13,
+     25
+    ],
+    "last": 3,
+    "here": true,
+    "feel": {
+     "bpm": 145.6,
+     "energy": 0.82,
+     "glad": 0.66,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx149",
+     "title": "Low Tide Forever",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 236
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 110.3,
+     "energy": 0.78,
+     "glad": 0.31,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx150",
+     "title": "Kilometres Forever",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 234
+    },
+    "plays": [
+     3,
+     3,
+     3,
+     13,
+     14,
+     18,
+     31,
+     32,
+     34
+    ],
+    "last": 3,
+    "here": false,
+    "feel": {
+     "bpm": 136.7,
+     "energy": 0.92,
+     "glad": 0.99,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx151",
+     "title": "Halogen Forever",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 229
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 143.5,
+     "energy": 0.76,
+     "glad": 0.11,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx152",
+     "title": "Paper Moons Forever",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 211
+    },
+    "plays": [
+     11,
+     17,
+     18,
+     22,
+     27
+    ],
+    "last": 11,
+    "here": true,
+    "feel": {
+     "bpm": 103.5,
+     "energy": 0.31,
+     "glad": 0.39,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx153",
+     "title": "Neon Rivers Forever",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 170
+    },
+    "plays": [
+     3,
+     7,
+     14,
+     17,
+     19,
+     25,
+     32,
+     36,
+     37
+    ],
+    "last": 3,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx154",
+     "title": "Velvet Gardens Forever",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 232
+    },
+    "plays": [
+     100
+    ],
+    "last": 100,
+    "here": false,
+    "feel": {
+     "bpm": 129.8,
+     "energy": 0.84,
+     "glad": 0.74,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx155",
+     "title": "Harbor Lights Forever",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 152
+    },
+    "plays": [
+     38
+    ],
+    "last": 38,
+    "here": false,
+    "feel": {
+     "bpm": 116.4,
+     "energy": 0.3,
+     "glad": 0.15,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx156",
+     "title": "Cold Coffee Forever",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 205
+    },
+    "plays": [],
+    "last": 0,
+    "here": true,
+    "feel": {
+     "bpm": 134.5,
+     "energy": 0.21,
+     "glad": 0.66,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx157",
+     "title": "Wildfire Forever",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 274
+    },
+    "plays": [
+     8
+    ],
+    "last": 8,
+    "here": false,
+    "feel": {
+     "bpm": 106.6,
+     "energy": 0.61,
+     "glad": 0.62,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx158",
+     "title": "Second Sun Forever",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 174
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 123.6,
+     "energy": 0.59,
+     "glad": 0.8,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx159",
+     "title": "Northbound Forever",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/4.png",
+     "seconds": 229
+    },
+    "plays": [
+     1,
+     11,
+     20,
+     36
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 135.7,
+     "energy": 0.61,
+     "glad": 0.66,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx160",
+     "title": "Golden Hours Tonight",
+     "artist": "Lumen Park",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/9.png",
+     "seconds": 176
+    },
+    "plays": [
+     29,
+     36
+    ],
+    "last": 29,
+    "here": true,
+    "feel": {
+     "bpm": 90.6,
+     "energy": 0.56,
+     "glad": 0.19,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx161",
+     "title": "Distant Signals Tonight",
+     "artist": "Velvet Harbor",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 155
+    },
+    "plays": [
+     2,
+     6,
+     11,
+     13,
+     18,
+     18,
+     18,
+     19,
+     20,
+     23,
+     26,
+     35
+    ],
+    "last": 2,
+    "here": false,
+    "feel": {
+     "bpm": 150.4,
+     "energy": 0.69,
+     "glad": 0.62,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx162",
+     "title": "Glass Rivers Tonight",
+     "artist": "Saltwater Choir",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/8.png",
+     "seconds": 161
+    },
+    "plays": [
+     4,
+     10,
+     26,
+     26,
+     31,
+     31,
+     32,
+     35
+    ],
+    "last": 4,
+    "here": false,
+    "feel": {
+     "bpm": 116.6,
+     "energy": 0.77,
+     "glad": 0.96,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx163",
+     "title": "Midnight Signals Tonight",
+     "artist": "Nova Brandt",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 191
+    },
+    "plays": [
+     24
+    ],
+    "last": 24,
+    "here": false
+   },
+   {
+    "track": {
+     "id": "fx164",
+     "title": "Slow Windows Tonight",
+     "artist": "Echo Valley",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 195
+    },
+    "plays": [
+     4,
+     15,
+     19,
+     37,
+     40,
+     40
+    ],
+    "last": 4,
+    "here": true,
+    "feel": {
+     "bpm": 73.6,
+     "energy": 0.42,
+     "glad": 0.48,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx165",
+     "title": "Electric Lanterns Tonight",
+     "artist": "Odd Weather",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 269
+    },
+    "plays": [
+     6,
+     10,
+     15,
+     21
+    ],
+    "last": 6,
+    "here": false,
+    "feel": {
+     "bpm": 105.1,
+     "energy": 0.12,
+     "glad": 0.45,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx166",
+     "title": "Undertow Tonight",
+     "artist": "The Paper Tides",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/6.png",
+     "seconds": 155
+    },
+    "plays": [
+     1,
+     3,
+     5,
+     8,
+     9,
+     28,
+     29,
+     32,
+     40
+    ],
+    "last": 1,
+    "here": false,
+    "feel": {
+     "bpm": 135.6,
+     "energy": 0.91,
+     "glad": 0.95,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx167",
+     "title": "Night Bus Tonight",
+     "artist": "Mira Okonkwo",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/11.png",
+     "seconds": 232
+    },
+    "plays": [
+     11,
+     15,
+     32,
+     32,
+     33
+    ],
+    "last": 11,
+    "here": false,
+    "feel": {
+     "bpm": 110.6,
+     "energy": 0.85,
+     "glad": 0.89,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx168",
+     "title": "Saltwater Tonight",
+     "artist": "Juno & the Lanterns",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/5.png",
+     "seconds": 214
+    },
+    "plays": [
+     102
+    ],
+    "last": 102,
+    "here": true,
+    "feel": {
+     "bpm": 92.4,
+     "energy": 0.2,
+     "glad": 0.55,
+     "secs": 70
+    }
+   },
+   {
+    "track": {
+     "id": "fx169",
+     "title": "Low Tide Tonight",
+     "artist": "Ikigai",
+     "album": "",
+     "image": "http://127.0.0.1:__PORT__/art/10.png",
+     "seconds": 272
+    },
+    "plays": [],
+    "last": 0,
+    "here": false,
+    "feel": {
+     "bpm": 145.5,
+     "energy": 0.57,
+     "glad": 0.9,
+     "secs": 70
+    }
+   }
+  ]
+ }
+}

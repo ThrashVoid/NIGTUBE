@@ -63,6 +63,10 @@ mod saver;
 #[cfg(feature = "desktop")]
 mod files;
 #[cfg(feature = "desktop")]
+mod feel;
+#[cfg(feature = "desktop")]
+mod smart;
+#[cfg(feature = "desktop")]
 mod feed;
 #[cfg(feature = "desktop")]
 mod levels;
@@ -266,6 +270,8 @@ struct SkewPlay {
     transfer: Option<ui::transfer::Window>,
     #[cfg(feature = "desktop")]
     transfer_busy: bool,
+    #[cfg(feature = "desktop")]
+    smart: ui::smart::State,
     #[cfg(feature = "desktop")]
     headphones: presets::Headphones,
     #[cfg(feature = "desktop")]
@@ -670,6 +676,8 @@ impl SkewPlay {
             transfer: None,
             #[cfg(feature = "desktop")]
             transfer_busy: false,
+            #[cfg(feature = "desktop")]
+            smart: Default::default(),
             #[cfg(feature = "desktop")]
             headphones: presets::Headphones::load(!plain),
             #[cfg(feature = "desktop")]
@@ -2486,7 +2494,7 @@ impl eframe::App for SkewPlay {
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
         #[cfg(feature = "desktop")]
-        let asked = self.practice || self.timers || self.tap.is_some();
+        let asked = self.practice || self.timers || self.tap.is_some() || self.smart.editing();
         #[cfg(not(feature = "desktop"))]
         let asked = false;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !asked {
@@ -2535,7 +2543,7 @@ impl eframe::App for SkewPlay {
             self.playlist_dialog(ctx);
             self.ask_dialog(ctx);
             #[cfg(feature = "desktop")]
-            self.transfer_dialog(ctx);
+            { self.transfer_dialog(ctx); self.smart_dialog(ctx); }
         }
         #[cfg(feature = "desktop")]
         self.stats_frame(ctx, frame);
