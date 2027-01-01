@@ -162,8 +162,12 @@ fn main() -> eframe::Result {
     if saver::asked()==Some(saver::Ask::Peek) { return Ok(()); }
     #[cfg(feature = "desktop")]
     let resting=saver::on();
+    #[cfg(feature = "desktop")]
+    let desk=saver::asked()==Some(saver::Ask::Desk);
+    #[cfg(feature = "desktop")]
+    if desk&&saver::desk().is_none() { return Ok(()); }
     #[cfg(not(feature = "desktop"))]
-    let resting=false;
+    let (resting,desk)=(false,false);
     // Windows starts SkewPlay this way when someone signs in: playing is a click away, but no window.
     let hidden=cfg!(windows)&&trace::flag("--hidden");
     #[cfg(all(windows,feature="desktop"))]
@@ -182,7 +186,8 @@ fn main() -> eframe::Result {
             .with_min_inner_size(if std::env::args().any(|a| a == "--preview-mini") { ui::mini::MINI } else { MIN_WINDOW })
             // Opaque: the glass frosts the app's own backdrop, never the desktop behind it.
             .with_transparent(false);
-    if resting { viewport = viewport.with_fullscreen(true).with_decorations(false).with_always_on_top().with_taskbar(false); }
+    if desk { viewport = viewport.with_position([-20000., -20000.]).with_active(false).with_decorations(false).with_taskbar(false); }
+    else if resting { viewport = viewport.with_fullscreen(true).with_decorations(false).with_always_on_top().with_taskbar(false); }
     // eframe always shows the window for its first frame, so that happens off the screen.
     if hidden { viewport = viewport.with_position([-20000., -20000.]).with_active(false); }
     let options = eframe::NativeOptions {
@@ -477,6 +482,9 @@ struct SkewPlay {
     /// This copy is the screen saver.
     #[cfg(feature = "desktop")]
     saver: Option<saver::Saver>,
+    /// This copy's own window, to be put into another one (see `saver::fill`).
+    #[cfg(all(windows,feature="desktop"))]
+    desk_window: Option<isize>,
     #[cfg(feature = "desktop")]
     saver_shift: f64,
     #[cfg(feature = "desktop")]
@@ -679,7 +687,9 @@ impl SkewPlay {
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
         let place=window::Place::load(&preferences);
         #[cfg(all(windows,feature="desktop"))]
-        let hwnd=window::handle(cc).filter(|_|!trace::flag("--render-preview")&&!saver::on());
+        let desk_window=window::handle(cc);
+        #[cfg(all(windows,feature="desktop"))]
+        let hwnd=desk_window.filter(|_|!trace::flag("--render-preview")&&!saver::on());
         // Nothing of it is on screen before the first frame is drawn.
         #[cfg(all(windows,feature="desktop"))]
         if let Some(hwnd)=hwnd.filter(|_|!hide_first){window::put(hwnd,place,false);}
@@ -726,6 +736,8 @@ impl SkewPlay {
         Self {
             #[cfg(feature = "desktop")]
             saver: saver::on().then(Default::default),
+            #[cfg(all(windows,feature="desktop"))]
+            desk_window: desk_window.map(|h| h.0 as isize),
             #[cfg(feature = "desktop")]
             saver_shift: 0.,
             #[cfg(feature = "desktop")]
@@ -1474,7 +1486,7 @@ impl SkewPlay {
                     let (shown,shift)=saver.snapshot(&native::data_dir().join("now.json"));
                     self.snapshot=shown;
                     self.saver_shift=shift;
-                    saver::awake(self.snapshot.playing);
+                    if saver::desk().is_none() { saver::awake(self.snapshot.playing); }
                 } else if self.preview_fixture.is_none(){
                     self.snapshot = native::snapshot();
                     self.follow_spotify();

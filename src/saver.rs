@@ -3,23 +3,27 @@
 //! apart from the desktop, and asks for the password when it ends. So SkewPlay can be that screen
 //! saver. Windows starts a second, small copy of it with `/s`, which shows what the player writes
 //! down about the song (`now.json`) and ends at a key or a move of the mouse.
+//! Started with `/w` and the number of a window, it fills that one instead and leaves keys and mouse
+//! alone: so Skew shows it behind the icons of the desktop.
 use crate::model::{Snapshot, Track};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How Windows starts a screen saver, if it did.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Ask { Show, Peek, Options }
+pub enum Ask { Show, Peek, Options, /** In another program's window. */ Desk }
 fn read(first: &str) -> Option<Ask> {
     // "/p 12345", "/c:12345", and with a dash.
     let rest = first.strip_prefix(['/', '-'])?;
-    match rest.split(':').next()?.to_ascii_lowercase().as_str() { "s" => Some(Ask::Show), "p" => Some(Ask::Peek), "c" => Some(Ask::Options), _ => None }
+    match rest.split(':').next()?.to_ascii_lowercase().as_str() { "s" => Some(Ask::Show), "p" => Some(Ask::Peek), "c" => Some(Ask::Options), "w" => Some(Ask::Desk), _ => None }
 }
 pub fn asked() -> Option<Ask> {
     static ASK: std::sync::OnceLock<Option<Ask>> = std::sync::OnceLock::new();
     *ASK.get_or_init(|| if cfg!(target_arch = "wasm32") { None } else { std::env::args().nth(1).and_then(|a| read(&a)) })
 }
 /// Whether this copy only shows lyrics on a resting PC.
-pub fn on() -> bool { asked() == Some(Ask::Show) }
+pub fn on() -> bool { matches!(asked(), Some(Ask::Show | Ask::Desk)) }
+/// The window it is to fill, as a wallpaper.
+pub fn desk() -> Option<isize> { if asked() != Some(Ask::Desk) { return None; } std::env::args().nth(2)?.parse().ok().filter(|h| *h != 0) }
 
 /// What the player last wrote down.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -70,6 +74,7 @@ impl Saver {
     /// Whether someone is back: a key, a button, the wheel, or more than a nudge of the mouse.
     pub fn disturbed(&mut self, ctx: &eframe::egui::Context) -> bool {
         use eframe::egui::Event;
+        if asked() == Some(Ask::Desk) { return false; }
         // The keys that started it are still being let go.
         let settling = self.began.elapsed() < Duration::from_millis(700);
         ctx.input(|i| i.events.iter().any(|e| match e {
@@ -86,7 +91,7 @@ impl Saver {
 #[cfg(not(windows))]
 pub fn awake(_: bool) {}
 #[cfg(windows)]
-pub use system::{awake, is_ours, lock_now, set};
+pub use system::{awake, fill, is_ours, lock_now, set};
 #[cfg(windows)]
 mod system {
     use std::time::{Duration, Instant};
@@ -171,6 +176,28 @@ mod system {
             if let Some(before) = borrowed { set(false, &before); }
         });
     }
+    /// Puts this program's window into `parent` and keeps it as large. Gives whether it can be seen,
+    /// or nothing when the other window is gone.
+    pub fn fill(own: isize, parent: isize) -> Option<bool> {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+        let (own, parent) = (HWND(own as *mut _), HWND(parent as *mut _));
+        unsafe {
+            if !IsWindow(Some(parent)).as_bool() { return None; }
+            if GetAncestor(own, GA_PARENT) != parent {
+                SetWindowLongPtrW(own, GWL_STYLE, (WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN).0 as isize);
+                SetWindowLongPtrW(own, GWL_EXSTYLE, WS_EX_NOACTIVATE.0 as isize);
+                SetParent(own, Some(parent)).ok()?;
+                // What is clicked is the desktop.
+                let _ = EnableWindow(own, false);
+            }
+            let (mut room, mut now) = (RECT::default(), RECT::default());
+            GetClientRect(parent, &mut room).ok()?;
+            let _ = GetClientRect(own, &mut now);
+            if (now.right, now.bottom) != (room.right, room.bottom) { let _ = SetWindowPos(own, None, 0, 0, room.right, room.bottom, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
+            Some(IsWindowVisible(own).as_bool())
+        }
+    }
     /// Keeps the screen on while there is something to read.
     pub fn awake(on: bool) { unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }); } }
 }
@@ -180,7 +207,7 @@ mod tests {
     use super::*;
     #[test]
     fn windows_ways_of_asking() {
-        assert_eq!(["/s", "/S", "-s", "/p", "/c:1234", "--hidden", "s", ""].map(read), [Some(Ask::Show), Some(Ask::Show), Some(Ask::Show), Some(Ask::Peek), Some(Ask::Options), None, None, None]);
+        assert_eq!(["/s", "/S", "-s", "/p", "/c:1234", "/w", "--hidden", "s", ""].map(read), [Some(Ask::Show), Some(Ask::Show), Some(Ask::Show), Some(Ask::Peek), Some(Ask::Options), Some(Ask::Desk), None, None, None]);
     }
     #[test]
     fn the_song_goes_on_between_two_notes() {

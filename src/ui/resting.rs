@@ -16,6 +16,13 @@ impl SkewPlay {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
+        #[cfg(windows)]
+        if let (Some(parent), Some(own)) = (crate::saver::desk(), self.desk_window) {
+            // Nothing is drawn while nobody can see it, and it ends with the song's player.
+            let seen = crate::saver::fill(own, parent);
+            if seen.is_none() || self.snapshot.current.is_none() && ctx.input(|i| i.time) > 5. { ctx.send_viewport_cmd(egui::ViewportCommand::Close); return; }
+            if seen == Some(false) { ctx.request_repaint_after(std::time::Duration::from_millis(500)); return; }
+        }
         ctx.set_cursor_icon(egui::CursorIcon::None);
         if ctx.style().animation_time != if self.live { theme::MOTION } else { 0. } { ctx.style_mut(|s| theme::set_motion(s, self.live)); }
         theme::set_accent(ctx, self.accent);
@@ -27,8 +34,11 @@ impl SkewPlay {
         if self.snapshot.current.is_some() {
             let shell = super::shell::shell_layout(screen, self.look, false, 1.);
             self.full_player_view(ctx, screen, shell);
-            let edge = screen.height() * 0.045;
-            theme::paint_line(&over, Pos2::new(screen.right() - edge, screen.top() + edge), Align2::RIGHT_TOP, &time, FontId::proportional((screen.height() * 0.03).max(22.)), if self.light_sheet && self.lyrics_style.moves() { egui::Color32::from_rgb(60, 56, 64) } else { color::TEXT_2 }, 300.);
+            // As a wallpaper it has the taskbar's clock beside it.
+            if crate::saver::desk().is_none() {
+                let edge = screen.height() * 0.045;
+                theme::paint_line(&over, Pos2::new(screen.right() - edge, screen.top() + edge), Align2::RIGHT_TOP, &time, FontId::proportional((screen.height() * 0.03).max(22.)), if self.light_sheet && self.lyrics_style.moves() { egui::Color32::from_rgb(60, 56, 64) } else { color::TEXT_2 }, 300.);
+            }
         } else {
             self.background(ctx, screen, &[]);
             // It wanders a little, so that it burns into no screen.
