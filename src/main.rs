@@ -165,7 +165,7 @@ fn main() -> eframe::Result {
     #[cfg(feature = "desktop")]
     let desk=saver::asked()==Some(saver::Ask::Desk);
     #[cfg(feature = "desktop")]
-    if desk&&saver::desk().is_none() { return Ok(()); }
+    if desk { let Some(_parent)=saver::desk() else { return Ok(()); }; #[cfg(windows)] saver::end_with(_parent); }
     #[cfg(not(feature = "desktop"))]
     let (resting,desk)=(false,false);
     // Windows starts SkewPlay this way when someone signs in: playing is a click away, but no window.

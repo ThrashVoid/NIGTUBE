@@ -91,7 +91,7 @@ impl Saver {
 #[cfg(not(windows))]
 pub fn awake(_: bool) {}
 #[cfg(windows)]
-pub use system::{awake, fill, is_ours, lock_now, set};
+pub use system::{awake, end_with, fill, is_ours, lock_now, set};
 #[cfg(windows)]
 mod system {
     use std::time::{Duration, Instant};
@@ -197,6 +197,14 @@ mod system {
             if (now.right, now.bottom) != (room.right, room.bottom) { let _ = SetWindowPos(own, None, 0, 0, room.right, room.bottom, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
             Some(IsWindowVisible(own).as_bool())
         }
+    }
+    /// Ends this copy with the window it is in. Windows destroys this one's along with it, so
+    /// nothing in here would be asked again.
+    pub fn end_with(parent: isize) {
+        let _ = std::thread::Builder::new().name("parent".into()).spawn(move || {
+            while unsafe { IsWindow(Some(windows::Win32::Foundation::HWND(parent as *mut _))) }.as_bool() { std::thread::sleep(Duration::from_millis(500)); }
+            std::process::exit(0);
+        });
     }
     /// Keeps the screen on while there is something to read.
     pub fn awake(on: bool) { unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }); } }

@@ -188,24 +188,26 @@ impl SkewPlay {
             if let Some(Sleep::At(at)) = self.sleep { small(ui, &format!("Pausing in {} min.", at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60).max(1))); }
             ui.add_space(space::XL);
             buttons::switch(ui, &mut self.alarm.on, "Wake me with music");
-            ui.add_space(space::S);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S;
-                let mut turn = |ui: &mut egui::Ui, icon, what: &str, by: i32| if icons::button(ui, icon, what).clicked() { self.alarm = self.alarm.moved(by); };
-                turn(ui, Icon::ChevronDown, "An hour earlier", -60);
-                turn(ui, Icon::ChevronUp, "An hour later", 60);
-                let (r, _) = ui.allocate_exact_size(Vec2::new(112., 44.), egui::Sense::hover());
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, self.alarm.label(), egui::FontId::new(36., font(Type::Title).family), if self.alarm.on { color::TEXT } else { color::TEXT_3 });
-                let mut turn = |ui: &mut egui::Ui, icon, what: &str, by: i32| if icons::button(ui, icon, what).clicked() { self.alarm = self.alarm.moved(by); };
-                turn(ui, Icon::ChevronDown, "Five minutes earlier", -5);
-                turn(ui, Icon::ChevronUp, "Five minutes later", 5);
-            });
-            ui.add_space(space::S);
-            buttons::switch(ui, &mut self.alarm.daily, "Every day");
-            ui.add_space(space::S);
-            self.wake_with(ui);
-            ui.add_space(space::XS);
-            small(ui, "Gets louder over a minute. SkewPlay has to be open, or closed to the clock. It asks Windows to wake the PC from sleep, which works where \"Allow wake timers\" is on in Windows' power options; it can't turn on a PC that is off.");
+            if self.alarm.on {
+                ui.add_space(space::S);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S;
+                    let mut turn = |ui: &mut egui::Ui, icon, what: &str, by: i32| if icons::button(ui, icon, what).clicked() { self.alarm = self.alarm.moved(by); };
+                    turn(ui, Icon::ChevronDown, "An hour earlier", -60);
+                    turn(ui, Icon::ChevronUp, "An hour later", 60);
+                    let (r, _) = ui.allocate_exact_size(Vec2::new(112., 44.), egui::Sense::hover());
+                    ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, self.alarm.label(), egui::FontId::new(36., font(Type::Title).family), color::TEXT);
+                    let mut turn = |ui: &mut egui::Ui, icon, what: &str, by: i32| if icons::button(ui, icon, what).clicked() { self.alarm = self.alarm.moved(by); };
+                    turn(ui, Icon::ChevronDown, "Five minutes earlier", -5);
+                    turn(ui, Icon::ChevronUp, "Five minutes later", 5);
+                });
+                ui.add_space(space::S);
+                buttons::switch(ui, &mut self.alarm.daily, "Every day");
+                ui.add_space(space::S);
+                self.wake_with(ui);
+                ui.add_space(space::XS);
+                small(ui, "Gets louder over a minute. SkewPlay has to be open, or closed to the clock. It asks Windows to wake the PC from sleep, which works where \"Allow wake timers\" is on in Windows' power options; it can't turn on a PC that is off.");
+            }
             ui.add_space(space::M);
             if buttons::pill(ui, None, "Done", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { open = false; }
         });
