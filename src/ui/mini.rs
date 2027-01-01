@@ -3,14 +3,16 @@
 use super::shell::{loading_ring, transport};
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, Type};
-use crate::{lyrics, presentation, SkewPlay, MIN_WINDOW};
+use crate::{lyrics, presentation, script, singing::Singing, SkewPlay, MIN_WINDOW};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2, ViewportCommand, WindowLevel};
 
 pub const MINI: [f32; 2] = [380., 128.];
+/// How much taller it gets for the words of a song that has them.
+const WORDS: f32 = 46.;
 
 /// The window's size and place before it shrank.
 #[derive(Clone, Copy, Default)]
-pub struct Before { size: Option<Vec2>, at: Option<Pos2>, maximized: bool }
+pub struct Before { size: Option<Vec2>, at: Option<Pos2>, maximized: bool, /** Whether it has room for the words now. */ words: bool }
 
 impl SkewPlay {
     pub(crate) fn toggle_mini(&mut self, ctx: &egui::Context) {
@@ -31,7 +33,7 @@ impl SkewPlay {
         self.window_moved();
         let (before, monitor) = ctx.input(|i| {
             let v = i.viewport();
-            (Before { size: v.inner_rect.map(|r| r.size()), at: v.outer_rect.map(|r| r.min), maximized: v.maximized == Some(true) }, v.monitor_size)
+            (Before { size: v.inner_rect.map(|r| r.size()), at: v.outer_rect.map(|r| r.min), maximized: v.maximized == Some(true), words: false }, v.monitor_size)
         });
         if Self::os_fullscreen(ctx) { send(ViewportCommand::Fullscreen(false)); }
         if before.maximized { send(ViewportCommand::Maximized(false)); }
@@ -43,7 +45,42 @@ impl SkewPlay {
         // The bottom right corner, clear of the taskbar.
         if let Some(monitor) = monitor { send(ViewportCommand::OuterPosition(Pos2::new(monitor.x - MINI[0] - 24., monitor.y - MINI[1] - 72.))); }
         // A maximized window's size is the screen's; going back maximizes it again anyway.
-        self.mini = Some(if before.maximized { Before { size: None, at: None, maximized: true } } else { before });
+        self.mini = Some(if before.maximized { Before { size: None, at: None, maximized: true, words: false } } else { before });
+    }
+
+    /// Makes room for the words, or takes it away, when a song with or without them starts. The
+    /// foot of the window stays where it is.
+    fn mini_room(&mut self, ctx: &egui::Context) {
+        let Some(mini) = self.mini.as_mut().filter(|_| !self.lyrics_loading) else { return };
+        let has = self.snapshot.current.is_some() && self.lyrics.as_ref().is_some_and(|l| l.synced && !l.instrumental && !l.lines.is_empty());
+        if std::mem::replace(&mut mini.words, has) == has { return; }
+        let by = if has { WORDS } else { -WORDS };
+        let size = Vec2::new(MINI[0], MINI[1] + if has { WORDS } else { 0. });
+        let send = |command| ctx.send_viewport_cmd(command);
+        send(ViewportCommand::MinInnerSize(MINI.into()));
+        send(ViewportCommand::InnerSize(size));
+        if let Some(at) = ctx.input(|i| i.viewport().outer_rect).map(|r| r.min) { send(ViewportCommand::OuterPosition(Pos2::new(at.x, (at.y - by).max(0.)))); }
+    }
+    /// The line being sung, filling as it is, in one row or two.
+    fn mini_words(&mut self, ui: &egui::Ui, area: Rect) {
+        let Some(lines) = self.lyrics.as_ref().map(|l| &l.lines) else { return };
+        let time = self.lyrics_time();
+        let Some(i) = lyrics::active_index(lines, time + super::float_lyrics::LEAD) else { return };
+        let (line, next) = (&lines[i], lines.get(i + 1).map(|l| l.time));
+        if line.text.trim().is_empty() { return; }
+        let painter = ui.painter_at(area.expand(4.));
+        let mut laid = script::Laid::new(&painter, &line.text, &egui::FontId::new(17., theme::strong()), area.width());
+        if laid.size().y > area.height() { laid = script::Laid::new(&painter, &line.text, &egui::FontId::new(14., theme::strong()), area.width()); }
+        let since = (time - line.time) as f32;
+        let reached = Singing::of(line, next).reached(since);
+        let clear = if self.live { ((since + super::float_lyrics::LEAD as f32) / 0.25).clamp(0., 1.) } else { 1. };
+        let (sung, rest) = (theme::accent_from(self.accent), color::TEXT);
+        let at = area.center() - laid.size() * 0.5 + Vec2::new(0., (1. - clear) * 6.);
+        script::paint(&painter, &laid, at, &[], 0., |letter| {
+            let t = ((reached - letter) / super::float_lyrics::FEATHER + 0.5).clamp(0., 1.);
+            theme::mix(rest, sung, t).gamma_multiply(clear)
+        });
+        if self.live && self.snapshot.playing { ui.ctx().request_repaint(); }
     }
 
     pub(crate) fn mini_view(&mut self, ctx: &egui::Context, screen: Rect) {
@@ -54,7 +91,10 @@ impl SkewPlay {
             if area.drag_started() { ctx.send_viewport_cmd(ViewportCommand::StartDrag); }
             if area.double_clicked() { self.toggle_mini(ctx); return; }
             let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone());
-            let inner = screen.shrink(12.);
+            self.mini_room(ctx);
+            let whole = screen.shrink(12.);
+            let inner = Rect::from_min_size(whole.min, Vec2::new(whole.width(), whole.height().min(MINI[1] - 24.)));
+            if whole.height() > inner.height() + WORDS * 0.5 { self.mini_words(ui, Rect::from_min_max(Pos2::new(whole.left(), inner.bottom() + 10.), whole.max)); }
             let cover = Rect::from_min_size(inner.min, Vec2::splat(inner.height()));
             ui.painter().rect_filled(cover, radius::M, color::SKELETON);
             match &track {

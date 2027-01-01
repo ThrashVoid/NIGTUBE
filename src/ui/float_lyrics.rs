@@ -96,8 +96,8 @@ impl SkewPlay {
         }).collect();
         // The translation, smaller, under its line.
         let under: Vec<Option<Laid>> = (0..lines.len()).map(|i| {
-            let words = self.translation()?.line(i)?;
-            Some(Laid::new(ui.painter(), words, &egui::FontId::proportional(size * 0.52), inner.width()))
+            let words = self.under(i)?;
+            Some(Laid::new(ui.painter(), &words, &egui::FontId::proportional(size * 0.52), inner.width()))
         }).collect();
         let below = size * 0.12;
         let gap = size * 0.7;
