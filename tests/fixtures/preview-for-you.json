@@ -1,0 +1,1196 @@
+{
+ "snapshot": {
+  "connected": true,
+  "current": {
+   "id": "fx001",
+   "title": "Golden Hours",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  "playing": true,
+  "position": 83.0,
+  "duration": 214.0,
+  "volume": 0.7
+ },
+ "queue": [
+  {
+   "id": "fx001",
+   "title": "Golden Hours",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  {
+   "id": "fx036",
+   "title": "Paper Echoes",
+   "artist": "Mira Okonkwo",
+   "image": "http://127.0.0.1:__PORT__/art/0.png"
+  },
+  {
+   "id": "fx037",
+   "title": "Slow Postcards",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/1.png"
+  },
+  {
+   "id": "fx038",
+   "title": "Midnight Echoes",
+   "artist": "The Low Parade",
+   "image": "http://127.0.0.1:__PORT__/art/2.png"
+  },
+  {
+   "id": "fx039",
+   "title": "Paper Gardens",
+   "artist": "The Low Parade",
+   "image": "http://127.0.0.1:__PORT__/art/3.png"
+  },
+  {
+   "id": "fx040",
+   "title": "Velvet Echoes",
+   "artist": "Lumen Park",
+   "image": "http://127.0.0.1:__PORT__/art/4.png"
+  },
+  {
+   "id": "fx041",
+   "title": "Neon Gardens",
+   "artist": "Juno & the Lanterns",
+   "image": "http://127.0.0.1:__PORT__/art/5.png"
+  },
+  {
+   "id": "fx042",
+   "title": "Glass Summer",
+   "artist": "Echo Valley",
+   "image": "http://127.0.0.1:__PORT__/art/6.png"
+  }
+ ],
+ "recent": [
+  {
+   "track": {
+    "id": "fx011",
+    "title": "Slow Summer",
+    "artist": "The Low Parade",
+    "image": "http://127.0.0.1:__PORT__/art/11.png"
+   },
+   "played_at": 1700000000
+  },
+  {
+   "track": {
+    "id": "fx012",
+    "title": "Neon Rivers",
+    "artist": "Saffron Skies",
+    "image": "http://127.0.0.1:__PORT__/art/0.png"
+   },
+   "played_at": 1699999400
+  },
+  {
+   "track": {
+    "id": "fx013",
+    "title": "Neon Summer",
+    "artist": "Echo Valley",
+    "image": "http://127.0.0.1:__PORT__/art/1.png"
+   },
+   "played_at": 1699998800
+  },
+  {
+   "track": {
+    "id": "fx014",
+    "title": "Electric Satellites",
+    "artist": "Mira Okonkwo",
+    "image": "http://127.0.0.1:__PORT__/art/2.png"
+   },
+   "played_at": 1699998200
+  }
+ ],
+ "home_profile": "Alex",
+ "page": "home",
+ "for_you": true,
+ "service": [
+  {
+   "title": "Quick picks",
+   "tracks": [
+    {
+     "id": "fx001",
+     "title": "Golden Hours",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/1.png"
+    },
+    {
+     "id": "fx002",
+     "title": "Distant Signals",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/2.png"
+    },
+    {
+     "id": "fx003",
+     "title": "Glass Rivers",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/3.png"
+    },
+    {
+     "id": "fx004",
+     "title": "Midnight Signals",
+     "artist": "Quiet Machines",
+     "image": "http://127.0.0.1:__PORT__/art/4.png"
+    },
+    {
+     "id": "fx005",
+     "title": "Slow Windows",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/5.png"
+    },
+    {
+     "id": "fx006",
+     "title": "Electric Lanterns",
+     "artist": "Juno & the Lanterns",
+     "image": "http://127.0.0.1:__PORT__/art/6.png"
+    },
+    {
+     "id": "fx007",
+     "title": "Slow Hours",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/7.png"
+    },
+    {
+     "id": "fx008",
+     "title": "Slow Satellites",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/8.png"
+    },
+    {
+     "id": "fx009",
+     "title": "Velvet Gardens",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/9.png"
+    }
+   ]
+  },
+  {
+   "title": "Listen again",
+   "tracks": [
+    {
+     "id": "fx010",
+     "title": "Golden Hours",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/10.png"
+    },
+    {
+     "id": "fx011",
+     "title": "Slow Summer",
+     "artist": "The Low Parade",
+     "image": "http://127.0.0.1:__PORT__/art/11.png"
+    },
+    {
+     "id": "fx012",
+     "title": "Neon Rivers",
+     "artist": "Saffron Skies",
+     "image": "http://127.0.0.1:__PORT__/art/0.png"
+    },
+    {
+     "id": "fx013",
+     "title": "Neon Summer",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/1.png"
+    },
+    {
+     "id": "fx014",
+     "title": "Electric Satellites",
+     "artist": "Mira Okonkwo",
+     "image": "http://127.0.0.1:__PORT__/art/2.png"
+    },
+    {
+     "id": "fx015",
+     "title": "Golden Postcards",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/3.png"
+    },
+    {
+     "id": "fx016",
+     "title": "Paper Lanterns",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/4.png"
+    },
+    {
+     "id": "fx017",
+     "title": "Midnight Gardens",
+     "artist": "Saffron Skies",
+     "image": "http://127.0.0.1:__PORT__/art/5.png"
+    }
+   ]
+  },
+  {
+   "title": "Mixed for you",
+   "tracks": [
+    {
+     "id": "fx018",
+     "title": "Distant Gardens",
+     "artist": "Quiet Machines",
+     "image": "http://127.0.0.1:__PORT__/art/6.png"
+    },
+    {
+     "id": "fx019",
+     "title": "Golden Signals",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/7.png"
+    },
+    {
+     "id": "fx020",
+     "title": "Silver Gardens",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/8.png"
+    },
+    {
+     "id": "fx021",
+     "title": "Winter Hours",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/9.png"
+    },
+    {
+     "id": "fx022",
+     "title": "Slow Gardens",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/10.png"
+    },
+    {
+     "id": "fx023",
+     "title": "Paper Windows",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/11.png"
+    },
+    {
+     "id": "fx024",
+     "title": "Velvet Gardens",
+     "artist": "Quiet Machines",
+     "image": "http://127.0.0.1:__PORT__/art/0.png"
+    },
+    {
+     "id": "fx025",
+     "title": "Electric Summer",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/1.png"
+    }
+   ]
+  },
+  {
+   "title": "New releases",
+   "tracks": [
+    {
+     "id": "fx026",
+     "title": "Distant Echoes",
+     "artist": "Mira Okonkwo",
+     "image": "http://127.0.0.1:__PORT__/art/2.png"
+    },
+    {
+     "id": "fx027",
+     "title": "Velvet Satellites",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/3.png"
+    },
+    {
+     "id": "fx028",
+     "title": "Hollow Satellites",
+     "artist": "Oden Vale",
+     "image": "http://127.0.0.1:__PORT__/art/4.png"
+    },
+    {
+     "id": "fx029",
+     "title": "Velvet Postcards",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/5.png"
+    },
+    {
+     "id": "fx030",
+     "title": "Glass Echoes",
+     "artist": "Echo Valley",
+     "image": "http://127.0.0.1:__PORT__/art/6.png"
+    },
+    {
+     "id": "fx031",
+     "title": "Distant Horizons",
+     "artist": "Juno & the Lanterns",
+     "image": "http://127.0.0.1:__PORT__/art/7.png"
+    },
+    {
+     "id": "fx032",
+     "title": "Velvet Lanterns",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/8.png"
+    },
+    {
+     "id": "fx033",
+     "title": "Neon Rivers",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/9.png"
+    },
+    {
+     "id": "fx034",
+     "title": "Distant Satellites",
+     "artist": "Velvet Harbor",
+     "image": "http://127.0.0.1:__PORT__/art/10.png"
+    },
+    {
+     "id": "fx035",
+     "title": "Silver Horizons",
+     "artist": "Static Orchard",
+     "image": "http://127.0.0.1:__PORT__/art/11.png"
+    }
+   ]
+  }
+ ],
+ "mixes": {
+  "at": 0,
+  "all": [
+   {
+    "seed": {
+     "id": "fx000",
+     "title": "Golden Hours",
+     "artist": "Lumen Park",
+     "image": "http://127.0.0.1:__PORT__/art/1.png",
+     "seconds": 0,
+     "album": ""
+    },
+    "weight": 0.8,
+    "songs": [
+     {
+      "id": "m0-0",
+      "title": "Amber Amber",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-1",
+      "title": "Juniper Ember",
+      "artist": "Harbor Parade",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-2",
+      "title": "Ripple Indigo",
+      "artist": "Nectar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-3",
+      "title": "Cedar Meadow",
+      "artist": "Sable Trio",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-4",
+      "title": "Lantern Prairie",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-5",
+      "title": "Sable Sable",
+      "artist": "Harbor Parade",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-6",
+      "title": "Delta Willow",
+      "artist": "Nectar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-7",
+      "title": "Meadow Cedar",
+      "artist": "Sable Trio",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-8",
+      "title": "Tundra Fable",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-9",
+      "title": "Ember Juniper",
+      "artist": "Harbor Parade",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-10",
+      "title": "Nectar Nectar",
+      "artist": "Nectar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-11",
+      "title": "Velour Quartz",
+      "artist": "Sable Trio",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-12",
+      "title": "Fable Tundra",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-13",
+      "title": "Orbit Zephyr",
+      "artist": "Harbor Parade",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-14",
+      "title": "Willow Delta",
+      "artist": "Nectar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-15",
+      "title": "Harbor Harbor",
+      "artist": "Sable Trio",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-16",
+      "title": "Prairie Lantern",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-17",
+      "title": "Zephyr Orbit",
+      "artist": "Harbor Parade",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-18",
+      "title": "Indigo Ripple",
+      "artist": "Nectar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-19",
+      "title": "Quartz Velour",
+      "artist": "Sable Trio",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-20",
+      "title": "Amber Amber",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-21",
+      "title": "Juniper Ember",
+      "artist": "Harbor Parade",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-22",
+      "title": "Ripple Indigo",
+      "artist": "Nectar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-23",
+      "title": "Cedar Meadow",
+      "artist": "Sable Trio",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m0-24",
+      "title": "Lantern Prairie",
+      "artist": "Amber Club",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     }
+    ]
+   },
+   {
+    "seed": {
+     "id": "fx001",
+     "title": "Distant Signals",
+     "artist": "Nova Brandt",
+     "image": "http://127.0.0.1:__PORT__/art/2.png",
+     "seconds": 0,
+     "album": ""
+    },
+    "weight": 0.7000000000000001,
+    "songs": [
+     {
+      "id": "m1-0",
+      "title": "Ember Cedar",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-1",
+      "title": "Nectar Fable",
+      "artist": "Juniper Youth",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-2",
+      "title": "Velour Juniper",
+      "artist": "Prairie Trio",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-3",
+      "title": "Fable Nectar",
+      "artist": "Velour Club",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-4",
+      "title": "Orbit Quartz",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-5",
+      "title": "Willow Tundra",
+      "artist": "Juniper Youth",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-6",
+      "title": "Harbor Zephyr",
+      "artist": "Prairie Trio",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-7",
+      "title": "Prairie Delta",
+      "artist": "Velour Club",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-8",
+      "title": "Zephyr Harbor",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-9",
+      "title": "Indigo Lantern",
+      "artist": "Juniper Youth",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-10",
+      "title": "Quartz Orbit",
+      "artist": "Prairie Trio",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-11",
+      "title": "Amber Ripple",
+      "artist": "Velour Club",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-12",
+      "title": "Juniper Velour",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-13",
+      "title": "Ripple Amber",
+      "artist": "Juniper Youth",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-14",
+      "title": "Cedar Ember",
+      "artist": "Prairie Trio",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-15",
+      "title": "Lantern Indigo",
+      "artist": "Velour Club",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-16",
+      "title": "Sable Meadow",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-17",
+      "title": "Delta Prairie",
+      "artist": "Juniper Youth",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-18",
+      "title": "Meadow Sable",
+      "artist": "Prairie Trio",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-19",
+      "title": "Tundra Willow",
+      "artist": "Velour Club",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-20",
+      "title": "Ember Cedar",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-21",
+      "title": "Nectar Fable",
+      "artist": "Juniper Youth",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-22",
+      "title": "Velour Juniper",
+      "artist": "Prairie Trio",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-23",
+      "title": "Fable Nectar",
+      "artist": "Velour Club",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m1-24",
+      "title": "Orbit Quartz",
+      "artist": "Delta Parade",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     }
+    ]
+   },
+   {
+    "seed": {
+     "id": "fx002",
+     "title": "Glass Rivers",
+     "artist": "The Paper Tides",
+     "image": "http://127.0.0.1:__PORT__/art/3.png",
+     "seconds": 0,
+     "album": ""
+    },
+    "weight": 0.6000000000000001,
+    "songs": [
+     {
+      "id": "m2-0",
+      "title": "Indigo Delta",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-1",
+      "title": "Quartz Harbor",
+      "artist": "Meadow Trio",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-2",
+      "title": "Amber Lantern",
+      "artist": "Ripple Club",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-3",
+      "title": "Juniper Orbit",
+      "artist": "Zephyr Parade",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-4",
+      "title": "Ripple Ripple",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-5",
+      "title": "Cedar Velour",
+      "artist": "Meadow Trio",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-6",
+      "title": "Lantern Amber",
+      "artist": "Ripple Club",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-7",
+      "title": "Sable Ember",
+      "artist": "Zephyr Parade",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-8",
+      "title": "Delta Indigo",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-9",
+      "title": "Meadow Meadow",
+      "artist": "Meadow Trio",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-10",
+      "title": "Tundra Prairie",
+      "artist": "Ripple Club",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-11",
+      "title": "Ember Sable",
+      "artist": "Zephyr Parade",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-12",
+      "title": "Nectar Willow",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-13",
+      "title": "Velour Cedar",
+      "artist": "Meadow Trio",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-14",
+      "title": "Fable Fable",
+      "artist": "Ripple Club",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-15",
+      "title": "Orbit Juniper",
+      "artist": "Zephyr Parade",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-16",
+      "title": "Willow Nectar",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-17",
+      "title": "Harbor Quartz",
+      "artist": "Meadow Trio",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-18",
+      "title": "Prairie Tundra",
+      "artist": "Ripple Club",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-19",
+      "title": "Zephyr Zephyr",
+      "artist": "Zephyr Parade",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-20",
+      "title": "Indigo Delta",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-21",
+      "title": "Quartz Harbor",
+      "artist": "Meadow Trio",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-22",
+      "title": "Amber Lantern",
+      "artist": "Ripple Club",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-23",
+      "title": "Juniper Orbit",
+      "artist": "Zephyr Parade",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m2-24",
+      "title": "Ripple Ripple",
+      "artist": "Fable Youth",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     }
+    ]
+   },
+   {
+    "seed": {
+     "id": "fx006",
+     "title": "Night Bus",
+     "artist": "Ikigai",
+     "image": "http://127.0.0.1:__PORT__/art/7.png",
+     "seconds": 0,
+     "album": ""
+    },
+    "weight": 0.5,
+    "songs": [
+     {
+      "id": "m3-0",
+      "title": "Meadow Ember",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-1",
+      "title": "Tundra Indigo",
+      "artist": "Orbit Club",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-2",
+      "title": "Ember Meadow",
+      "artist": "Tundra Parade",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-3",
+      "title": "Nectar Prairie",
+      "artist": "Cedar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-4",
+      "title": "Velour Sable",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-5",
+      "title": "Fable Willow",
+      "artist": "Orbit Club",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-6",
+      "title": "Orbit Cedar",
+      "artist": "Tundra Parade",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-7",
+      "title": "Willow Fable",
+      "artist": "Cedar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-8",
+      "title": "Harbor Juniper",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-9",
+      "title": "Prairie Nectar",
+      "artist": "Orbit Club",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-10",
+      "title": "Zephyr Quartz",
+      "artist": "Tundra Parade",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-11",
+      "title": "Indigo Tundra",
+      "artist": "Cedar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-12",
+      "title": "Quartz Zephyr",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-13",
+      "title": "Amber Delta",
+      "artist": "Orbit Club",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-14",
+      "title": "Juniper Harbor",
+      "artist": "Tundra Parade",
+      "image": "http://127.0.0.1:__PORT__/art/6.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-15",
+      "title": "Ripple Lantern",
+      "artist": "Cedar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/7.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-16",
+      "title": "Cedar Orbit",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/8.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-17",
+      "title": "Lantern Ripple",
+      "artist": "Orbit Club",
+      "image": "http://127.0.0.1:__PORT__/art/9.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-18",
+      "title": "Sable Velour",
+      "artist": "Tundra Parade",
+      "image": "http://127.0.0.1:__PORT__/art/10.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-19",
+      "title": "Delta Amber",
+      "artist": "Cedar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/0.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-20",
+      "title": "Meadow Ember",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/1.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-21",
+      "title": "Tundra Indigo",
+      "artist": "Orbit Club",
+      "image": "http://127.0.0.1:__PORT__/art/2.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-22",
+      "title": "Ember Meadow",
+      "artist": "Tundra Parade",
+      "image": "http://127.0.0.1:__PORT__/art/3.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-23",
+      "title": "Nectar Prairie",
+      "artist": "Cedar Youth",
+      "image": "http://127.0.0.1:__PORT__/art/4.png",
+      "seconds": 200,
+      "album": ""
+     },
+     {
+      "id": "m3-24",
+      "title": "Velour Sable",
+      "artist": "Indigo Trio",
+      "image": "http://127.0.0.1:__PORT__/art/5.png",
+      "seconds": 200,
+      "album": ""
+     }
+    ]
+   }
+  ]
+ },
+ "home": []
+}

@@ -57,6 +57,11 @@ render menu-account preview-menu-account.json 1460x960
 render menu-card preview-menu-card.json 1460x960
 render audio-select preview-audio-select.json 1460x960 --preview-audio
 render appearance preview-appearance.json 1460x960
+python3 "$ROOT/scripts/preview-stats.py" "$TMP/listens" "$PORT"
+render for-you preview-for-you.json 1460x960 --preview-stats "$TMP/listens"
+render found preview-found.json 1460x960
+render found-compact preview-found.json 1040x700
+render found-mosaic preview-found.json 1460x960 --preview-mosaic
 render search preview-search.json 1460x960
 render search-results preview-search-results.json 1460x960
 render audio preview-home.json 1460x960 --preview-audio

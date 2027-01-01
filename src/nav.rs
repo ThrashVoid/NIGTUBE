@@ -34,8 +34,8 @@ pub struct View {
     pub keep: Option<Keep>,
     /// Its songs are still being fetched.
     pub loading: bool,
-    /// A search of Spotify's catalogue.
-    pub spotify: bool,
+    /// Where a search looks, and what has come back so far.
+    pub search: crate::find::Search,
     /// Set by `Nav` when the view is opened.
     pub id: u64,
 }

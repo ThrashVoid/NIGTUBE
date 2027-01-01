@@ -107,6 +107,11 @@ pub fn search(words: &str, kind: Kind) -> Result<Page> {
     let kind = match kind { Kind::Songs => "track", Kind::Albums => "album", Kind::Artists => "artist", Kind::Playlists => "playlist" };
     Ok(list(&get(&format!("/search?type={kind}&limit={SEARCH}&q={}", encode(words)))?))
 }
+/// Songs, albums, artists and playlists in one request.
+pub fn search_all(words: &str) -> Result<[Vec<Track>; 4]> {
+    let v = get(&format!("/search?type=track,album,artist,playlist&limit={SEARCH}&q={}", encode(words)))?;
+    Ok(["tracks", "albums", "artists", "playlists"].map(|k| v[k]["items"].as_array().map(|a| a.iter().filter_map(entry).collect()).unwrap_or_default()))
+}
 /// The account's liked songs, saved albums, followed artists or playlists.
 pub fn library(kind: Kind) -> Result<Page> {
     Ok(list(&get(match kind {
