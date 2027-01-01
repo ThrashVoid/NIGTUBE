@@ -7,6 +7,8 @@ mod cover_loader;
 mod glass;
 mod living;
 #[cfg(feature = "desktop")]
+mod alarm;
+#[cfg(feature = "desktop")]
 mod fourier;
 #[cfg(feature = "desktop")]
 mod karaoke;
@@ -258,6 +260,24 @@ struct SkewPlay {
     #[cfg(feature = "desktop")]
     spotify_plan: u64,
     sleep: Option<Sleep>,
+    /// Goes off at a time of day; the clock when it was last looked at; since when the music
+    /// gets louder and how loud it gets; and the volume it was last turned to.
+    #[cfg(feature = "desktop")]
+    alarm: alarm::Alarm,
+    #[cfg(feature = "desktop")]
+    alarm_seen: u32,
+    #[cfg(feature = "desktop")]
+    rising: Option<(std::time::Instant, f32)>,
+    #[cfg(feature = "desktop")]
+    risen: f32,
+    /// The part of the song that is repeated, and where the song was when it was last looked at.
+    #[cfg(feature = "desktop")]
+    looped: ui::practice::Loop,
+    #[cfg(feature = "desktop")]
+    looped_at: f64,
+    /// Which small windows are open.
+    practice: bool,
+    timers: bool,
     /// The volume, in percent, to go back to after muting.
     unmuted: f32,
     /// The window as it was before it became the mini player.
@@ -556,6 +576,8 @@ impl SkewPlay {
             if hotkeys_on { h.set(Some(hotkey_table.clone())); }
             Some(h)
         });
+        #[cfg(feature="desktop")]
+        if let Some(alarm) = serde_json::from_value::<alarm::Alarm>(preferences["alarm"].clone()).ok().filter(|a| a.on) { alarm::wake_pc(Some(alarm.left(alarm::clock()))); }
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
         let place=window::Place::load(&preferences);
         #[cfg(all(windows,feature="desktop"))]
@@ -619,6 +641,20 @@ impl SkewPlay {
             #[cfg(feature = "desktop")]
             spotify_plan: 0,
             sleep: None,
+            #[cfg(feature = "desktop")]
+            alarm: serde_json::from_value(preferences["alarm"].clone()).unwrap_or_default(),
+            #[cfg(feature = "desktop")]
+            alarm_seen: alarm::clock(),
+            #[cfg(feature = "desktop")]
+            rising: None,
+            #[cfg(feature = "desktop")]
+            risen: 0.,
+            #[cfg(feature = "desktop")]
+            looped: Default::default(),
+            #[cfg(feature = "desktop")]
+            looped_at: 0.,
+            practice: false,
+            timers: false,
             unmuted: 50.,
             mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
             saved_queue: restored.fingerprint(),
@@ -1570,6 +1606,8 @@ impl SkewPlay {
             }
             else if let Some(track)=self.queue.advance(false,true){self.auto_started=true;self.start(track);}
         }
+        #[cfg(feature = "desktop")]
+        self.keep_time(ctx);
         if let Some(Sleep::At(at)) = self.sleep {
             if std::time::Instant::now() >= at {
                 self.sleep = None;
@@ -2004,7 +2042,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"romanize":self.romanize,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"romanize":self.romanize,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2313,6 +2351,8 @@ impl eframe::App for SkewPlay {
             }
             #[cfg(feature="desktop")]
             if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
+            if let Some(on)=fixture["practice"].as_bool(){self.practice=on;}
+            if let Some(on)=fixture["timers"].as_bool(){self.timers=on;}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
@@ -2398,6 +2438,8 @@ impl eframe::App for SkewPlay {
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
+        #[cfg(feature = "desktop")]
+        { self.practice_dialog(ctx); self.timer_dialog(ctx); }
         #[cfg(feature = "desktop")]
         self.headphone_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]

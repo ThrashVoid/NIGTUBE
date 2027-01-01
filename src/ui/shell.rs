@@ -467,6 +467,8 @@ impl SkewPlay {
                 if ui.cursor().top() > before + 1. { buttons::menu_separator(ui); }
             }
             if buttons::menu_item(ui, Some(Icon::Mini), "Mini player (Ctrl+M)").clicked() { ui.close(); self.toggle_mini(ctx); }
+            #[cfg(feature = "desktop")]
+            if buttons::menu_item(ui, Some(Icon::Lyrics), "Sing and practice…").clicked() { ui.close(); self.practice = true; }
             buttons::menu_separator(ui);
             // Spotify's player has one speed.
             if !self.snapshot.spotify {
@@ -494,6 +496,8 @@ impl SkewPlay {
             ui.add_space(space::XS);
             if buttons::menu_row(ui, Some(Icon::Timer), "After this song", if self.sleep == Some(Sleep::EndOfSong) { buttons::Accessory::Selected } else { buttons::Accessory::None }, false).clicked() { self.sleep = Some(Sleep::EndOfSong); ui.close(); }
             if self.sleep.is_some() && buttons::menu_item(ui, Some(Icon::Close), "Turn timer off").clicked() { self.sleep = None; ui.close(); }
+            #[cfg(feature = "desktop")]
+            if buttons::menu_item(ui, Some(Icon::Timer), &if self.alarm.on { format!("Waking you at {}…", self.alarm.label()) } else { "Wake me with music…".into() }).clicked() { ui.close(); self.timers = true; }
             if let (Some(action), Some(track)) = (chosen, track) { self.row_action(action, track); }
         });
     }
@@ -520,6 +524,14 @@ impl SkewPlay {
         let duration = if self.snapshot.current.is_some() { self.snapshot.duration } else { 0. };
         let mut place = if duration > 0. { self.seeking.unwrap_or(self.position()) as f32 } else { 0. };
         let bar = ui.add_enabled_ui(duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut place, 0.0..=duration.max(1.) as f32, width, "Seek")).inner;
+        #[cfg(feature = "desktop")]
+        if let (Some(from), true) = (self.looped.from, duration > 0.) {
+            // The part that is repeated, under the bar.
+            let x = |t: f64| bar.rect.left() + 4. + (t / duration).clamp(0., 1.) as f32 * (bar.rect.width() - 8.);
+            let y = bar.rect.center().y + 7.;
+            let to = self.looped.to.unwrap_or(from);
+            ui.painter().line_segment([Pos2::new(x(from), y), Pos2::new(x(to).max(x(from) + 2.), y)], egui::Stroke::new(2_f32, theme::accent(ui.ctx())));
+        }
         if bar.changed() { self.seeking = Some(place as f64); }
         if let Some(foot) = times.filter(|_| duration > 0.) {
             buttons::bubble(ui, &bar, foot, &format!("{} / {}", crate::fmt(self.seeking.unwrap_or(self.position())), crate::fmt(duration)));

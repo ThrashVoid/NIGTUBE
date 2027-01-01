@@ -310,7 +310,7 @@ impl SkewPlay {
     }
 
     /// How fast songs play, in steps of 0.05.
-    fn speed_slider(&mut self, ui: &mut egui::Ui, width: f32) {
+    pub(crate) fn speed_slider(&mut self, ui: &mut egui::Ui, width: f32) {
         let mut speed = self.snapshot.audio.shape.speed;
         if buttons::value_slider_from(ui, "Speed", &mut speed, audio::SPEEDS, "×", width, Some(1.)) {
             let speed = (speed * 20.).round() / 20.;

@@ -14,6 +14,8 @@ pub mod headphones;
 pub mod lights;
 #[cfg(feature = "desktop")]
 pub mod anywhere;
+#[cfg(feature = "desktop")]
+pub mod practice;
 pub mod float_lyrics;
 pub mod full;
 pub mod home;
