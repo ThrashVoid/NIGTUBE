@@ -97,9 +97,13 @@ mod stats;
 #[cfg(feature="desktop")]
 mod recap;
 #[cfg(feature="desktop")]
+mod tune;
+#[cfg(feature="desktop")]
 mod transfer;
 #[cfg(feature="desktop")]
 mod releases;
+#[cfg(feature="desktop")]
+mod stage;
 #[cfg(feature="desktop")]
 mod studio;
 #[cfg(feature="desktop")]

@@ -253,7 +253,7 @@ pub fn fallbacks() -> Vec<(String, &'static [u8])> {
 }
 
 #[cfg(feature = "desktop")]
-pub use shaper::{stamps, warm, Letters};
+pub use shaper::{print, stamps, warm, Letters};
 
 #[cfg(feature = "desktop")]
 mod shaper {
@@ -351,6 +351,41 @@ mod shaper {
                 }
             }
             (out, [wide, tall])
+        })
+    }
+
+    /// A line of poster type as one picture of its ink, cut close around it. Writing that the
+    /// poster's letters don't cover comes in its own bold ones.
+    pub fn print(text: &str, size: f32) -> ([usize; 2], Vec<u8>) {
+        static OWN: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        fonts(|f| {
+            OWN.get_or_init(|| f.system.db_mut().load_font_data(include_bytes!("../assets/fonts/Anton-Regular.ttf").to_vec()));
+            // Cyrillic, Greek and the like aren't in Anton either.
+            let other = text.chars().any(|c| c.is_alphabetic() && !matches!(c as u32, 0..=0x24f | 0x1e00..=0x1eff));
+            let buffer = if other || super::needs(text) { shape(f, text, size, true, f32::INFINITY) } else {
+                let mut b = Buffer::new(&mut f.system, Metrics::new(size, size * 1.3));
+                b.set_wrap(Wrap::None);
+                b.set_text(text, &Attrs::new().family(Family::Name("Anton")), Shaping::Advanced, None);
+                b.shape_until_scroll(&mut f.system, false);
+                b
+            };
+            let glyphs: Vec<_> = buffer.layout_runs().flat_map(|r| r.glyphs.iter().map(|g| g.physical((0., r.line_y), 1.)).collect::<Vec<_>>()).collect();
+            let images: Vec<_> = glyphs.into_iter().filter_map(|g| {
+                let image = f.swash.get_image_uncached(&mut f.system, g.cache_key)?;
+                (image.placement.width > 0).then(|| (g.x + image.placement.left, g.y - image.placement.top, image))
+            }).collect();
+            let (left, top) = (images.iter().map(|i| i.0).min().unwrap_or(0), images.iter().map(|i| i.1).min().unwrap_or(0));
+            let wide = images.iter().map(|(x, _, i)| x - left + i.placement.width as i32).max().unwrap_or(0) as usize;
+            let tall = images.iter().map(|(_, y, i)| y - top + i.placement.height as i32).max().unwrap_or(0) as usize;
+            let mut ink = vec![0u8; wide * tall];
+            for (x, y, image) in images {
+                let (w, step) = (image.placement.width as usize, if image.content == SwashContent::Mask { 1 } else { 4 });
+                for (row, line) in image.data.chunks_exact(w * step).enumerate() {
+                    let at = ((y - top) as usize + row) * wide + (x - left) as usize;
+                    for (to, from) in ink[at..at + w].iter_mut().zip(line.chunks_exact(step)) { *to = (*to).max(from[step - 1]); }
+                }
+            }
+            ([wide, tall], ink)
         })
     }
 
