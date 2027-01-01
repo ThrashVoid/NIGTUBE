@@ -78,6 +78,12 @@ mod discord;
 mod lastfm;
 #[cfg(feature="desktop")]
 mod spotify;
+#[cfg(feature="desktop")]
+#[allow(dead_code)]
+mod studio;
+#[cfg(feature="desktop")]
+#[allow(dead_code)]
+mod video;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
