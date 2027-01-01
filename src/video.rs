@@ -88,7 +88,7 @@ fn pack(rgba: &[u8], w: usize, h: usize, out: &mut Vec<u8>) {
     }
 }
 /// How much a second of film may weigh, in bits: enough that text keeps its edges.
-fn weight(shape: Shape) -> u32 { (shape.size[0] as f64 * shape.size[1] as f64 * shape.pace as f64 * 0.16).clamp(1.5e6, 4e7) as u32 }
+fn weight(shape: Shape) -> u32 { (shape.size[0] as f64 * shape.size[1] as f64 * shape.pace as f64 * 0.07).clamp(1.5e6, 4e7) as u32 }
 fn whole(sound: &[f32]) -> Vec<u8> { sound.iter().flat_map(|s| ((s.clamp(-1., 1.) * 32767.).round() as i16).to_le_bytes()).collect() }
 
 #[cfg(windows)]

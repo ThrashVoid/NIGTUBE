@@ -1,6 +1,7 @@
 //! What works outside SkewPlay's own window: lyrics on the desktop, and shortcuts in any app.
 use crate::hotkeys::{Act, Keys};
-use crate::theme::{color, font, size, space, Type};
+use super::rows::Row;
+use crate::theme::{color, size, space, Type};
 use crate::{buttons, SkewPlay};
 use crate::buttons::Kind;
 use eframe::egui::{self, Key, Vec2};
@@ -92,41 +93,33 @@ impl SkewPlay {
 
     pub(crate) fn desktop_lyrics_settings(&mut self, ui: &mut egui::Ui) {
         let before = (self.desktop_lyrics, self.desktop_place);
-        buttons::switch(ui, &mut self.desktop_lyrics, "Lyrics on the desktop");
-        super::settings::note(ui, "The line being sung stands over your other windows while SkewPlay is behind them or closed to the clock. Clicks go through it. It also shows over games set to borderless or windowed; a game in exclusive full screen hides it.");
+        Row::new("Lyrics on the desktop", "The line being sung stands over your other windows while SkewPlay is behind them. Clicks go through it.")
+            .more("It also shows over games set to borderless or windowed. A game in exclusive full screen hides it.").switch(ui, &mut self.desktop_lyrics);
         if self.desktop_lyrics {
-            ui.add_space(space::S);
-            buttons::value_slider(ui, "Size", &mut self.desktop_place.size, 20.0..=90., "", 320.);
-            ui.add_space(space::S);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::S;
+            Row::new("Size of desktop lyrics", "").slider(ui, &mut self.desktop_place.size, 20.0..=90., "");
+            let usual = crate::overlay::Place::default();
+            Row::new("Place of desktop lyrics", if self.desktop_moving { "Drag the words where you want them, then press Done." } else { "" }).show(ui, 300., |ui| {
                 let label = if self.desktop_moving { "Done" } else { "Move it" };
                 if buttons::pill(ui, None, label, if self.desktop_moving { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT)).clicked() { self.desktop_moving = !self.desktop_moving; }
-                let usual = crate::overlay::Place::default();
-                if self.desktop_place != usual && buttons::pill(ui, None, "Back to the usual place", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.desktop_place = usual; }
+                if self.desktop_place != usual && buttons::pill(ui, None, "Usual place", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.desktop_place = usual; }
             });
-            if self.desktop_moving { super::settings::note(ui, "Drag the words where you want them, then press Done."); }
         } else { self.desktop_moving = false; }
         if before != (self.desktop_lyrics, self.desktop_place) && !ui.input(|i| i.pointer.any_down()) { self.save_preferences(); }
     }
 
     pub(crate) fn hotkey_settings(&mut self, ui: &mut egui::Ui) {
-        if buttons::switch(ui, &mut self.hotkeys_on, "Shortcuts in any app").changed() { self.picking = None; self.save_preferences(); self.tell_hotkeys(); }
-        super::settings::note(ui, "These work whichever app you are in, also while SkewPlay is closed to the clock. Click one to change it.");
+        if Row::new("Shortcuts in any app", "These work whichever app you are in, also while SkewPlay is closed to the clock.").switch(ui, &mut self.hotkeys_on) { self.picking = None; self.save_preferences(); self.tell_hotkeys(); }
         if !self.hotkeys_on { return; }
-        ui.add_space(space::S);
         #[cfg(windows)]
         let taken = self.hotkeys.as_ref().map(|h| h.taken()).unwrap_or_default();
         #[cfg(not(windows))]
         let taken: Vec<Act> = Vec::new();
-        let width = ui.available_width().min(560.);
         for act in Act::ALL {
             let picking = self.picking == Some(act);
-            let (row, response) = ui.allocate_exact_size(Vec2::new(width, size::HIT + 4.), egui::Sense::click());
-            buttons::surface(ui, row, &response, picking, crate::theme::radius::S);
-            let (text, tone) = if taken.contains(&act) && !picking { (format!("{} (another app has these keys)", act.name()), color::DANGER) } else { (act.name().to_owned(), color::TEXT) };
-            crate::theme::paint_line(ui.painter(), row.left_center() + Vec2::new(space::M, 0.), egui::Align2::LEFT_CENTER, &text, font(Type::Body), tone, width - 190.);
-            let mut end = ui.new_child(egui::UiBuilder::new().id_salt(("hotkey", act.key())).max_rect(row.shrink2(Vec2::new(space::M, 0.))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let clash = taken.contains(&act) && !picking;
+            let words = Row::new(act.name(), if picking { "Hold Ctrl or Alt and press a key, or press a function key. Backspace takes the shortcut away, Esc leaves it." } else if clash { "Another app has these keys. Click to pick others." } else { "" });
+            let Some((place, response)) = (if clash { words.tone(color::DANGER) } else { words }).press(ui, 190.) else { continue };
+            let mut end = ui.new_child(egui::UiBuilder::new().id_salt(("hotkey", act.key())).max_rect(place).layout(egui::Layout::right_to_left(egui::Align::Center)));
             end.spacing_mut().item_spacing.x = space::S;
             match (picking, self.hotkey_table.get(act)) {
                 (true, _) => { end.label(crate::theme::text("Press the keys", Type::Label)); }
@@ -136,6 +129,5 @@ impl SkewPlay {
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, act.name()));
             if response.clicked() { self.picking = (!picking).then_some(act); response.surrender_focus(); self.tell_hotkeys(); }
         }
-        super::settings::note(ui, if self.picking.is_some() { "Hold Ctrl or Alt and press a key, or press a function key. Backspace takes the shortcut away, Esc leaves it as it was." } else { "If a shortcut does nothing, another app may use it: pick other keys." });
     }
 }

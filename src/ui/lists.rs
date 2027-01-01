@@ -1,7 +1,7 @@
 //! Song lists and list-based pages: search, playlists, collections, downloads and the lyrics page.
 use crate::buttons::Tip;
 use super::home::{CardAction, CARD_TEXT};
-use super::{badge_icon, grid, page_header};
+use super::{badge_icon, grid};
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -28,33 +28,31 @@ impl SkewPlay {
     /// The account's playlists, saved albums and followed artists.
     pub(crate) fn library_page(&mut self, ui: &mut egui::Ui) {
         let kind = if self.nav.view.kind == SearchKind::Songs { SearchKind::Playlists } else { self.nav.view.kind };
-        page_header(ui, "Library", self.snapshot.connected.then_some("From your YouTube account"), self.nav.view.loading);
-        let mut pick = None;
+        let signed_in = self.library || self.snapshot.connected;
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S;
-            if self.library {
-                for k in [SearchKind::Playlists, SearchKind::Albums, SearchKind::Artists] { if buttons::chip(ui, k.label(), kind == k).clicked() { pick = Some(k); } }
-                ui.add_space(space::S);
-                if buttons::pill(ui, Some(Icon::Plus), "New playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.add_to_playlist(Vec::new()); }
-            }
-            #[cfg(feature = "desktop")]
-            if buttons::pill(ui, Some(Icon::Folder), "Music on this PC", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_files(); }
-            if !self.recent.is_empty() && buttons::pill(ui, Some(Icon::Refresh), "Listening history", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_history(); }
-            #[cfg(feature = "desktop")]
-            if buttons::pill(ui, Some(Icon::Audio), "Your stats", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_stats(); }
+            ui.label(text("Library", Type::Display));
+            if self.nav.view.loading { ui.add_space(space::S); ui.add(egui::Spinner::new().size(16.).color(color::TEXT_3)); }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                let tall = Vec2::new(0., size::HIT_L);
+                if self.library && buttons::pill(ui, Some(Icon::Plus), "New playlist", Kind::Secondary, tall).clicked() { self.add_to_playlist(Vec::new()); }
+                #[cfg(feature = "desktop")]
+                if buttons::pill(ui, None, "Move a playlist", Kind::Ghost, tall).tip("Copies one from Spotify to YouTube Music, or back").clicked() { self.open_transfer(crate::transfer::Side::YouTube); }
+            });
         });
+        ui.add_space(space::XL);
         #[cfg(feature = "desktop")]
-        ui.add_space(space::S);
-        #[cfg(feature = "desktop")]
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S;
-            if buttons::pill(ui, Some(Icon::Queue), "Smart playlists", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_smart(); }
-            self.releases_button(ui);
-            if buttons::pill(ui, Some(Icon::Shuffle), "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::YouTube); }
-        });
-        if let Some(k) = pick.filter(|k| *k != kind) { self.open_library(k); return; }
+        { self.library_places(ui); ui.add_space(space::XXL); }
         if self.nav.view.page != "library" { return; }
-        ui.add_space(space::L);
+        let mut pick = None;
+        if signed_in {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                for k in [SearchKind::Playlists, SearchKind::Albums, SearchKind::Artists] { if buttons::chip(ui, k.label(), kind == k).clicked() { pick = Some(k); } }
+            });
+            ui.add_space(space::XL);
+        }
+        if let Some(k) = pick.filter(|k| *k != kind) { self.open_library(k); return; }
         if self.nav.view.tracks.is_empty() {
             if self.nav.view.loading {
                 super::home::skeleton_shelves(ui, self.live, 1);
@@ -65,7 +63,7 @@ impl SkewPlay {
                     SearchKind::Artists if self.snapshot.connected => super::shell::empty_note(ui, Icon::Person, "You don't follow anyone yet", "Open an artist and press Follow to keep them here."),
                     _ if self.snapshot.connected => super::shell::empty_note(ui, Icon::Library, "No playlists yet", "Playlists you create or save on YouTube Music will appear here."),
                     _ => {
-                        super::shell::empty_note(ui, Icon::Library, "Your playlists live here", "Sign in with your Google account to see them. You can search for other people's playlists without one.");
+                        super::shell::empty_note(ui, Icon::Library, "Your playlists, albums and artists", "Sign in with your Google account and they are here. Other people's playlists can be searched for without one.");
                         ui.add_space(space::L);
                         ui.vertical_centered(|ui| if buttons::pill(ui, None, "Sign in with Google", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.sign_in(false); });
                     }
@@ -235,7 +233,10 @@ impl SkewPlay {
         p.text(Pos2::new(head.left() + 52., head.center().y), egui::Align2::LEFT_CENTER, "Title", font(Type::Caption), color::TEXT_3);
         // The album gets a column when there is room and it says something the page doesn't.
         let album_x = (width > 640. && tracks.iter().any(|t| !t.album.is_empty() && t.album != self.nav.view.title)).then_some(head.left() + 52. + (width - 220.) * 0.58);
-        if let Some(x) = album_x { p.text(Pos2::new(x, head.center().y), egui::Align2::LEFT_CENTER, "Album", font(Type::Caption), color::TEXT_3); }
+        // Without albums the artist has it, so that a wide row isn't empty between the title and the time.
+        let artists = album_x.is_none() && width > 900.;
+        let album_x = album_x.or(artists.then_some(head.left() + 52. + (width - 220.) * 0.5));
+        if let Some(x) = album_x { p.text(Pos2::new(x, head.center().y), egui::Align2::LEFT_CENTER, if artists { "Artist" } else { "Album" }, font(Type::Caption), color::TEXT_3); }
         p.text(Pos2::new(head.right() - 92., head.center().y), egui::Align2::RIGHT_CENTER, "Time", font(Type::Caption), color::TEXT_3);
         p.hline(head.x_range(), head.bottom(), egui::Stroke::new(1_f32, color::STROKE));
         ui.add_space(space::S);
@@ -266,10 +267,14 @@ impl SkewPlay {
             let p = ui.painter();
             let x = cover.right() + space::M;
             let max_w = album_x.map_or(r.right() - 140., |a| a - space::L) - x;
-            if let Some(x) = album_x { theme::paint_line(p, Pos2::new(x, r.center().y), egui::Align2::LEFT_CENTER, &track.album, font(Type::Label), color::TEXT_2, r.right() - 150. - x); }
+            let credit = self.elsewhere(track).map_or_else(|| presentation::artist(track), |at| format!("{} · {at}", presentation::artist(track)));
+            if let Some(x) = album_x { theme::paint_line(p, Pos2::new(x, r.center().y), egui::Align2::LEFT_CENTER, if artists { &credit } else { &track.album }, font(Type::Label), color::TEXT_2, r.right() - 150. - x); }
             let (title, _) = lyrics::clean(track);
-            theme::paint_line(p, Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::Body).clone(), if active { theme::accent(ui.ctx()) } else { color::TEXT }, max_w);
-            theme::paint_line(p, Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &self.elsewhere(track).map_or_else(|| presentation::artist(track), |at| format!("{} · {at}", presentation::artist(track))), font(Type::Label), color::TEXT_2, max_w);
+            let tone = if active { theme::accent(ui.ctx()) } else { color::TEXT };
+            if artists { theme::paint_line(p, Pos2::new(x, r.center().y), egui::Align2::LEFT_CENTER, &title, font(Type::Body), tone, max_w); } else {
+                theme::paint_line(p, Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &title, font(Type::Body), tone, max_w);
+                theme::paint_line(p, Pos2::new(x, r.center().y + 2.), egui::Align2::LEFT_TOP, &credit, font(Type::Label), color::TEXT_2, max_w);
+            }
             let duration = if active && self.snapshot.duration > 0. { crate::fmt(self.snapshot.duration) } else { presentation::duration(track).unwrap_or_else(|| "–".into()) };
             p.text(Pos2::new(r.right() - 92., r.center().y), egui::Align2::RIGHT_CENTER, duration, font(Type::Label), color::TEXT_3);
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("row-actions", index, &track.id)).max_rect(Rect::from_min_max(Pos2::new(r.right() - 76., r.top()), r.max - Vec2::new(6., 0.))).layout(Layout::right_to_left(Align::Center)));
@@ -304,7 +309,8 @@ impl SkewPlay {
             ui.vertical(|ui| {
                 ui.label(text("Downloads", Type::Display));
                 ui.add_space(space::XXS);
-                ui.label(text(format!("{} · saving to {}", if saved == 1 { "1 song saved".to_string() } else { format!("{saved} songs saved") }, self.snapshot.folder), Type::Label));
+                let count = if saved == 1 { "1 song saved".to_string() } else { format!("{saved} songs saved") };
+                ui.label(text(if self.snapshot.folder.is_empty() { count } else { format!("{count} in {}", self.snapshot.folder) }, Type::Label));
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if buttons::pill(ui, Some(Icon::Folder), "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
@@ -316,7 +322,7 @@ impl SkewPlay {
         ui.add_space(space::XL);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
-            for filter in ["All", "In progress", "Completed", "Failed"] {
+            for filter in ["All", "On the way", "Saved", "Failed"] {
                 if buttons::chip(ui, filter, self.filter == filter).clicked() { self.filter = filter.into(); }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -328,8 +334,8 @@ impl SkewPlay {
         let words = self.find.to_lowercase();
         let matches = |j: &crate::model::Job| words.split_whitespace().all(|w| [&j.track.title, &j.track.artist, &j.track.album].iter().any(|s| s.to_lowercase().contains(w)));
         let shown = |j: &crate::model::Job| matches(j) && match filter {
-            "In progress" => ["queued", "downloading", "converting"].contains(&j.status.as_str()),
-            "Completed" => j.status == "completed",
+            "On the way" => ["queued", "downloading", "converting"].contains(&j.status.as_str()),
+            "Saved" => j.status == "completed",
             "Failed" => ["failed", "cancelled"].contains(&j.status.as_str()),
             _ => true,
         };
@@ -344,32 +350,31 @@ impl SkewPlay {
             if self.snapshot.jobs.is_empty() { super::shell::empty_note(ui, Icon::Download, "Your offline collection starts here", "Download a song from its menu to keep it on this computer."); }
             else { super::shell::empty_note(ui, Icon::Search, "No downloads here", if words.trim().is_empty() { "None of your downloads are in this group." } else { "Try other words, or look in All." }); }
         }
-        ui.spacing_mut().item_spacing.y = space::S;
+        ui.spacing_mut().item_spacing.y = 0.;
         // Rows are drawn from a borrow of the job list; at most one action is applied afterwards.
         enum JobAction { Play, Reveal, Retry, Cancel, Delete, Song(CardAction) }
         let mut chosen: Option<(JobAction, usize)> = None;
-        let gap = ui.spacing().item_spacing.y;
-        let last = order.last().copied();
+        // What needs attention comes first: what is on its way, what failed, and then what is there.
+        let part = |j: &crate::model::Job| match j.status.as_str() { "queued" | "downloading" | "converting" => 0, "failed" | "cancelled" => 1, _ => 2 };
+        order.sort_by_key(|&i| part(&self.snapshot.jobs[i]));
+        let mut last = None;
+        const ROW: f32 = 64.;
         for index in order {
             let job = &self.snapshot.jobs[index];
-            let active = ["queued", "downloading", "converting"].contains(&job.status.as_str());
-            let failed = ["failed", "cancelled"].contains(&job.status.as_str());
-            let height = if !job.error.is_empty() { 104. } else { 76. };
-            // Off-screen rows only reserve their space.
-            if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), height))) {
-                // Same extent as a drawn row: egui adds no spacing after the final widget.
-                ui.add_space(if Some(index) == last { height } else { height + gap });
-                continue;
+            let part = part(job);
+            if last != Some(part) {
+                if last.is_some() { ui.add_space(space::XL); }
+                last = Some(part);
+                if filter == "All" { ui.label(text(["On the way", "Didn't arrive", "Saved"][part], Type::Headline)); ui.add_space(space::S); }
             }
-            let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), egui::Sense::click());
-            let (fill, edge) = theme::card();
-            ui.painter().rect_filled(r, radius::L, fill);
-            ui.painter().rect_stroke(r, radius::L, egui::Stroke::new(1_f32, edge), egui::StrokeKind::Inside);
-            let response = if job.status == "completed" {
-                if response.hovered() { ui.painter().rect_filled(r, radius::L, color::SURFACE_STRONG); }
-                if response.double_clicked() { chosen = Some((JobAction::Play, index)); }
-                response.tip("Double-click to play")
-            } else { response };
+            let (active, failed) = (part == 0, part == 1);
+            // Off-screen rows only reserve their space.
+            if !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), ROW))) { ui.add_space(ROW); continue; }
+            let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), egui::Sense::click());
+            let plays = self.snapshot.current.as_ref().is_some_and(|t| t.id == job.track.id);
+            let over = ui.rect_contains_pointer(r);
+            buttons::surface(ui, r.shrink2(Vec2::new(0., 1.)), &response, plays, radius::L);
+            if job.status == "completed" && response.clicked() { chosen = Some((JobAction::Play, index)); }
             // The same menu from a right click and from the row's More button.
             let menu = Menu { saved: true, ..self.menu_for(&job.track) };
             let menu_of = |ui: &mut egui::Ui, chosen: &mut Option<(JobAction, usize)>| {
@@ -378,49 +383,66 @@ impl SkewPlay {
                 if let Some(action) = song { *chosen = Some((JobAction::Song(action), index)); }
                 if active { return; }
                 buttons::menu_separator(ui);
+                if job.playable() && buttons::menu_item(ui, Some(Icon::Folder), "Show in folder").clicked() { *chosen = Some((JobAction::Reveal, index)); ui.close(); }
                 let label = if job.playable() { "Delete download" } else { "Remove from list" };
                 if buttons::menu_row(ui, Some(Icon::Trash), label, buttons::Accessory::None, true).clicked() { *chosen = Some((JobAction::Delete, index)); ui.close(); }
             };
             response.context_menu(|ui| menu_of(ui, &mut chosen));
-            let cover = Rect::from_min_size(Pos2::new(r.left() + 12., r.top() + 12.), Vec2::splat(52.));
-            ui.painter().rect_filled(cover, radius::M, color::SKELETON);
-            Self::cover(&job.track, cover.size()).corner_radius(radius::M).paint_at(ui, cover);
-            let actions_width = if job.status == "completed" { 250. } else { 150. };
-            let inset = 16.;
-            let x = cover.right() + space::L;
-            let max_w = r.right() - actions_width - x - space::L;
+            if job.status == "completed" { response.on_hover_cursor(egui::CursorIcon::PointingHand); }
+            let cover = Rect::from_center_size(Pos2::new(r.left() + 32., r.center().y), Vec2::splat(44.));
+            ui.painter().rect_filled(cover, radius::S, color::SKELETON);
+            Self::cover(&job.track, cover.size()).corner_radius(radius::S).paint_at(ui, cover);
             let p = ui.painter();
-            theme::paint_line(p, Pos2::new(x, cover.top() + 2.), egui::Align2::LEFT_TOP, &lyrics::clean(&job.track).0, font(Type::BodyStrong), color::TEXT, max_w);
-            theme::paint_line(p, Pos2::new(x, cover.top() + 22.), egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, max_w);
-            let status = match job.status.as_str() { "queued" => "Waiting to download".into(), "downloading" => format!("Downloading · {:.0}%", job.progress), "converting" => "Finishing…".into(), "completed" if job.missing => "File moved or deleted · plays online".into(), "completed" => "Saved · M4A".into(), "cancelled" => "Cancelled".into(), _ => "Download failed".into() };
-            let status_color = if failed { color::DANGER } else if job.playable() { color::SUCCESS } else { color::TEXT_3 };
-            let sy = cover.top() + 42.;
-            if active {
-                let bar = Rect::from_min_size(Pos2::new(x, sy + 4.), Vec2::new((max_w - 130.).clamp(40., 260.), 4.));
-                p.rect_filled(bar, 2., color::STROKE_STRONG);
-                p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * (job.progress / 100.).clamp(0., 1.), 4.)), 2., theme::accent(ui.ctx()));
-                p.text(Pos2::new(bar.right() + space::M, bar.center().y), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
+            if over && job.status == "completed" {
+                p.rect_filled(cover, radius::S, egui::Color32::from_black_alpha(130));
+                icons::paint(p, Rect::from_center_size(cover.center(), Vec2::splat(18.)), Icon::Play, egui::Color32::WHITE);
+            }
+            let x = cover.right() + space::L;
+            let room = r.right() - x - 230.;
+            let tone = if plays { theme::accent(ui.ctx()) } else { color::TEXT };
+            let named = theme::paint_line(p, Pos2::new(x, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(&job.track).0, font(Type::Body), tone, room);
+            // The line under it is taken by something else then.
+            if part != 2 && room - named.width() > 80. { theme::paint_line(p, Pos2::new(named.right() + space::S, r.center().y - 1.), egui::Align2::LEFT_BOTTOM, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, room - named.width() - space::S); }
+            // Under the name: who sings it, how far it is, or what went wrong.
+            let low = Pos2::new(x, r.center().y + 2.);
+            if failed {
+                let words = if job.error.is_empty() { if job.status == "cancelled" { "Cancelled" } else { "The download stopped" } } else { job.error.as_str() };
+                let sign = Pos2::new(x + 6., low.y + 8.);
+                if job.status != "cancelled" {
+                    p.circle_stroke(sign, 5.5, egui::Stroke::new(1.2_f32, color::DANGER));
+                    p.line_segment([sign - Vec2::new(0., 2.6), sign + Vec2::new(0., 0.6)], egui::Stroke::new(1.3_f32, color::DANGER));
+                    p.circle_filled(sign + Vec2::new(0., 2.8), 0.8, color::DANGER);
+                }
+                let indent = if job.status == "cancelled" { 0. } else { 18. };
+                let said = theme::paint_line(p, low + Vec2::new(indent, 0.), egui::Align2::LEFT_TOP, words, font(Type::Label), if job.status == "cancelled" { color::TEXT_2 } else { color::DANGER }, room - indent);
+                ui.interact(said, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).tip(words);
+            } else if active {
+                let bar = Rect::from_min_size(low + Vec2::new(0., 8.), Vec2::new(room.clamp(60., 420.), 4.));
+                p.rect_filled(bar, 2., egui::Color32::from_white_alpha(34));
+                let part = ui.ctx().animate_value_with_time(egui::Id::new(("job-part", &job.key)), if job.status == "converting" { 1. } else { (job.progress / 100.).clamp(0., 1.) }, ui.style().animation_time * 4.);
+                p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * part, 4.)), 2., color::TEXT);
             } else {
-                p.text(Pos2::new(x, sy + 6.), egui::Align2::LEFT_CENTER, status, font(Type::Caption), status_color);
+                theme::paint_line(p, low, egui::Align2::LEFT_TOP, &presentation::artist(&job.track), font(Type::Label), color::TEXT_2, room);
             }
-            if !job.error.is_empty() {
-                let rect = theme::paint_line(p, Pos2::new(x, sy + 20.), egui::Align2::LEFT_TOP, &job.error, font(Type::Caption), color::TEXT_3, max_w);
-                ui.interact(rect, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).tip(&job.error);
-            }
-            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(inset, 0.))).layout(Layout::right_to_left(Align::Center)));
+            let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - 220., r.top()), r.max - Vec2::new(12., 0.))).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = space::S;
             let h = Vec2::new(0., size::HIT);
+            if active {
+                if icons::button(&mut actions, Icon::Close, "Cancel the download").clicked() { chosen = Some((JobAction::Cancel, index)); }
+                actions.label(text(match job.status.as_str() { "queued" => "Waiting".to_owned(), "converting" => "Finishing…".into(), _ => format!("{:.0}%", job.progress) }, Type::Label));
+                continue;
+            }
             let more = icons::button(&mut actions, Icon::More, "More actions");
             egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| menu_of(ui, &mut chosen));
-            if job.status == "completed" {
-                if job.missing {
-                    if crate::downloadable(&job.track) && buttons::pill(&mut actions, Some(Icon::Download), "Again", Kind::Ghost, h).tip("Download this song again").clicked() { chosen = Some((JobAction::Retry, index)); }
-                } else if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).tip("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
-                if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Play, index)); }
-            } else if failed {
-                if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Retry, index)); }
-            } else if buttons::pill(&mut actions, None, "Cancel", Kind::Ghost, h).clicked() {
-                chosen = Some((JobAction::Cancel, index));
+            if failed {
+                if buttons::pill(&mut actions, None, "Try again", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Retry, index)); }
+            } else if job.missing {
+                if crate::downloadable(&job.track) && buttons::pill(&mut actions, None, "Download again", Kind::Secondary, h).tip("The file was moved or deleted. The song streams until then.").clicked() { chosen = Some((JobAction::Retry, index)); }
+            } else {
+                let kind = std::path::Path::new(&job.file).extension().map(|e| e.to_string_lossy().to_uppercase()).unwrap_or_default();
+                actions.label(text(presentation::duration(&job.track).unwrap_or_default(), Type::Label));
+                actions.add_space(space::M);
+                actions.label(text(kind, Type::Caption));
             }
         }
         let Some((action, index)) = chosen else { return };
@@ -500,7 +522,7 @@ impl SkewPlay {
             }
             let size = if immersive { if ui.available_width() > 650. { 38. } else { 30. } } else { 26. };
             let mut to = None;
-            let paints = self.lyric_paints();
+            let paints = self.line_paints();
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let focused = active == Some(index);
                 let past = active.is_some_and(|a| index < a);
@@ -519,7 +541,7 @@ impl SkewPlay {
         } else if !lyrics.plain.is_empty() {
             ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);
-            let paints = self.lyric_paints();
+            let paints = self.line_paints();
             let words = |ui: &mut egui::Ui, words: &str| {
                 if !crate::script::needs(words) { ui.label(text(words, Type::Title).family(egui::FontFamily::Proportional).color(paints.text).line_height(Some(30.))); return; }
                 for line in words.lines() { crate::script::label(ui, line, &egui::FontId::proportional(font(Type::Title).size), paints.text, egui::Sense::hover()); }

@@ -376,21 +376,23 @@ impl SkewPlay {
         }
         chosen
     }
-    /// Small marks of the places that have a song, ending at `at`. A click plays it from there.
+    /// The names of the places that have a song, ending at `at`. A click plays it from there.
     /// Returns how wide they are.
     fn place_marks(&self, ui: &mut egui::Ui, at: Pos2, places: &[(Place, Track)], id: egui::Id, chosen: &mut Option<(CardAction, Track)>) -> f32 {
-        const SIDE: f32 = 26.;
-        for (i, (place, track)) in places.iter().enumerate() {
-            let r = Rect::from_center_size(Pos2::new(at.x - SIDE * 0.5 - (places.len() - 1 - i) as f32 * (SIDE + 4.), at.y), Vec2::splat(SIDE));
+        let mut x = at.x;
+        for (i, (place, track)) in places.iter().enumerate().rev() {
+            let name = match place { Place::Files => "This PC", Place::Spotify => "Spotify", _ => "YouTube" };
+            let words = ui.painter().layout_no_wrap(name.to_owned(), font(Type::Caption), color::PLACEHOLDER);
+            let r = Rect::from_min_max(Pos2::new(x - words.size().x - 20., at.y - 13.), Pos2::new(x, at.y + 13.));
+            x = r.left() - 4.;
             let response = ui.interact(r, id.with(("place", i)), egui::Sense::click());
             let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
-            ui.painter().circle_filled(r.center(), SIDE * 0.5, Color32::from_white_alpha((20. + 24. * hover) as u8));
-            let icon = match place { Place::Files => Icon::Folder, Place::Spotify => Icon::Spotify, _ => Icon::Play };
-            icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(if icon == Icon::Play { 10. } else { 13. })), icon, icons::lerp(color::TEXT_2, color::TEXT, hover));
+            ui.painter().rect_filled(r, 13., Color32::from_white_alpha((16. + 24. * hover) as u8));
+            ui.painter().galley(r.center() - words.size() * 0.5, words, icons::lerp(color::TEXT_2, color::TEXT, hover));
             let response = response.tip(format!("Play from {}", match place { Place::Files => "this PC", p => p.name() })).on_hover_cursor(egui::CursorIcon::PointingHand);
             if response.clicked() { *chosen = Some((CardAction::Open, track.clone())); }
         }
-        places.len() as f32 * (SIDE + 4.) - 4.
+        at.x - x - 4.
     }
 
     fn best_card(&self, ui: &mut egui::Ui, r: Rect, track: &Track) -> Option<(CardAction, Track)> {
@@ -399,39 +401,40 @@ impl SkewPlay {
         let response = ui.interact(r, egui::Id::new(("best", &track.id)), egui::Sense::click());
         super::hover_hint(ui, response.hovered(), track);
         let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
-        let (fill, rim) = theme::card();
-        ui.painter().rect_filled(r, 24., fill);
-        ui.painter().rect_filled(r, 24., Color32::from_white_alpha((10. * hover) as u8));
-        ui.painter().rect_stroke(r, 24., egui::Stroke::new(1_f32, rim), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(r, radius::XL, Color32::from_white_alpha((14. + 10. * hover) as u8));
         let pad = 20.;
         let stacked = r.height() > 230.;
-        let side = if stacked { (r.height() - 2. * pad - 130.).clamp(96., 170.) } else { r.height() - 2. * pad };
+        let side = if stacked { (r.height() - 2. * pad - 90.).clamp(96., 176.) } else { r.height() - 2. * pad };
         let cover = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(side));
         let round = if artist(&track.id) { side * 0.5 } else { 16. };
         theme::art_shadow(ui.painter(), cover, round, 18.);
         ui.painter().rect_filled(cover, round, color::SKELETON);
         Self::cover(track, cover.size()).corner_radius(round).paint_at(ui, cover);
-        let (x, width) = if stacked { (r.left() + pad, r.width() - 2. * pad) } else { (cover.right() + 20., r.right() - pad - cover.right() - 20.) };
-        let foot = r.bottom() - pad - size::HIT_L;
+        // The name under the cover or beside it, and one button at the end of its lines.
+        let x = if stacked { r.left() + pad } else { cover.right() + 20. };
         let current = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id);
-        let line = if stacked { foot - space::M } else { foot - space::L };
-        theme::paint_line(ui.painter(), Pos2::new(x, line), egui::Align2::LEFT_BOTTOM, &what(track), font(Type::Body), color::TEXT_2, width);
-        theme::paint_title(ui.painter(), Pos2::new(x, line - 22.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, 26., if current { theme::accent(ui.ctx()) } else { color::TEXT }, width);
-        let mut at = ui.new_child(egui::UiBuilder::new().id_salt("best-buttons").max_rect(Rect::from_min_size(Pos2::new(x, foot), Vec2::new(width, size::HIT_L))).layout(Layout::left_to_right(Align::Center)));
-        at.spacing_mut().item_spacing.x = space::S;
-        let menu = self.menu_for(track);
+        const PLAY: f32 = 52.;
+        let middle = if stacked { (cover.bottom() + r.bottom() - 6.) * 0.5 } else { r.center().y };
+        let round_at = Pos2::new(r.right() - pad - PLAY * 0.5, middle);
+        let width = round_at.x - PLAY * 0.5 - size::HIT - space::M - x;
+        theme::paint_title(ui.painter(), Pos2::new(x, middle + 4.), egui::Align2::LEFT_BOTTOM, &lyrics::clean(track).0, 26., if current { theme::accent(ui.ctx()) } else { color::TEXT }, width);
+        theme::paint_line(ui.painter(), Pos2::new(x, middle + 8.), egui::Align2::LEFT_TOP, &what(track), font(Type::Body), color::TEXT_2, width);
+        let mut at = super::shell::centred(ui, "best-play", round_at, PLAY);
         if track.is_collection() {
-            if buttons::pill(&mut at, None, "Open", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { action = Some(CardAction::Open); }
+            let (b, open) = at.allocate_exact_size(Vec2::splat(PLAY), egui::Sense::click());
+            at.painter().circle_filled(b.center(), PLAY * 0.5, color::PRIMARY);
+            icons::paint(at.painter(), Rect::from_center_size(b.center(), Vec2::splat(18.)), Icon::Forward, color::ON_PRIMARY);
+            if open.tip("Open").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { action = Some(CardAction::Open); }
         } else {
-            let label = if current && self.snapshot.playing { "Pause" } else { "Play" };
-            if buttons::pill(&mut at, (label == "Play").then_some(Icon::Play), label, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { action = Some(CardAction::Open); }
-            if menu.online || menu.file { if buttons::pill(&mut at, Some(Icon::Radio), "Radio", Kind::Secondary, Vec2::new(0., size::HIT_L)).tip("Play it, then songs like it without end").clicked() { action = Some(CardAction::Radio); } }
+            let menu = self.menu_for(track);
+            if super::shell::play_button(&mut at, PLAY, Color32::WHITE, theme::ink(ui.ctx()), true, current && self.snapshot.playing).clicked() { action = Some(CardAction::Open); }
+            let mut at = super::shell::centred(ui, "best-more", Pos2::new(round_at.x - PLAY * 0.5 - size::HIT * 0.5 - space::S, middle), size::HIT);
             let more = icons::button(&mut at, Icon::More, "More actions");
             egui::Popup::menu(&more).show(|ui| super::lists::row_menu(ui, &mut action, menu));
             egui::Popup::context_menu(&response).show(|ui| super::lists::row_menu(ui, &mut action, menu));
             let places = self.places(track);
             if places.len() > 1 || places.first().is_some_and(|(p, _)| *p != Place::YouTube) {
-                self.place_marks(ui, Pos2::new(r.right() - pad, cover.top() + 13.), &places, response.id, &mut from);
+                self.place_marks(ui, Pos2::new(r.right() - pad, r.top() + pad + 13.), &places, response.id, &mut from);
             }
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{}, {}", track.title, what(track))));

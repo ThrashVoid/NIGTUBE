@@ -80,7 +80,7 @@ pub mod color {
     pub const TEXT_3: Color32 = Color32::from_rgb(160, 160, 168);
     /// Text whose colour is given when it is painted.
     pub const PLACEHOLDER: Color32 = Color32::PLACEHOLDER;
-    pub const TEXT_DISABLED: Color32 = Color32::from_rgb(104, 104, 112);
+    pub const TEXT_DISABLED: Color32 = Color32::from_rgb(122, 122, 130);
     /// Opaque fills for empty artwork, avatars and badges.
     pub const SURFACE: Color32 = Color32::from_rgb(35, 35, 38);
     /// A round place behind a sign, on any backdrop.
@@ -103,6 +103,8 @@ pub mod color {
     /// Cards on a glass pane: smoked glass, a 16 % dark film with a light rim instead of an
     /// opaque fill. It only darkens the pane, so text contrast rises.
     pub const GLASS_CARD: Color32 = Color32::from_rgba_premultiplied(2, 2, 3, 40);
+    /// Darkens the glass of menus and dialogs, so that words on it stay clear over any page.
+    pub const SMOKE: Color32 = Color32::from_rgba_premultiplied(11, 11, 13, 130);
     /// Light rim on glass cards, menus and dialogs.
     pub const GLASS_RIM: Color32 = Color32::from_rgba_premultiplied(36, 36, 38, 36);
 }
@@ -129,12 +131,13 @@ pub fn set_glass(ctx: &egui::Context, on: bool) {
     });
 }
 
-/// Fill for menus, dialogs, toasts and other floating panels. These float above text, and
-/// egui cannot blur what is beneath them, so a see-through fill would show the words behind
-/// through their own. They stay opaque in glass too and take the glass rim instead.
+/// Fill for menus, dialogs, toasts and other floating panels. With glass on, whatever is filled
+/// with it is turned into a pane that blurs what is under it once the frame is laid out.
 pub fn raised() -> Color32 { color::RAISED }
 /// Outline for floating panels.
 pub fn rim() -> Color32 { if glass() { color::GLASS_RIM } else { color::STROKE_STRONG } }
+/// Fill for rows that belong together: a light film on the backdrop, without an outline.
+pub fn group() -> Color32 { Color32::from_white_alpha(14) }
 /// Fill and outline for cards that sit on a pane.
 pub fn card() -> (Color32, Color32) { if glass() { (color::GLASS_CARD, color::GLASS_RIM) } else { (color::SURFACE, color::STROKE) } }
 
@@ -312,6 +315,12 @@ pub struct Paints {
     pub second: Color32,
 }
 impl Paints {
+    /// For lines that stand still and are read: clearly the song's colour while they are sung, and
+    /// otherwise light films of it, which stay readable over any cover.
+    pub fn for_lines(self) -> Self {
+        let text = mix(self.text, Color32::WHITE, 0.35);
+        Self { text, rest: text.gamma_multiply(0.58), sung: mix(self.sung, Color32::WHITE, 0.30), ..self }
+    }
     /// On the way from these colours to others.
     pub fn towards(self, to: Self, t: f32) -> Self {
         let m = |a, b| mix(a, b, t);
@@ -461,6 +470,8 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     v.handle_shape = egui::style::HandleShape::Circle;
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     v.striped = false;
+    // What can't be used has colours of its own; fading it as well would leave it unreadable.
+    v.disabled_alpha = 1.;
     v.indent_has_left_vline = false;
     v.widgets.noninteractive.bg_fill = color::RAISED;
     v.widgets.noninteractive.weak_bg_fill = color::RAISED;
@@ -468,7 +479,7 @@ pub fn apply_style(ctx: &egui::Context, live: bool) {
     v.widgets.noninteractive.fg_stroke.color = color::TEXT;
     v.widgets.noninteractive.corner_radius = egui::CornerRadius::same(radius::M as u8);
     for (w, fill, fg, stroke) in [
-        (&mut v.widgets.inactive, color::SURFACE_STRONG, color::TEXT, color::CONTROL),
+        (&mut v.widgets.inactive, color::SURFACE_STRONG, color::TEXT, Color32::from_white_alpha(40)),
         (&mut v.widgets.hovered, state::HOVER, color::TEXT, color::TEXT_2),
         (&mut v.widgets.active, state::PRESSED, color::TEXT, color::TEXT),
         (&mut v.widgets.open, state::SELECTED, color::TEXT, color::TEXT_2),

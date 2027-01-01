@@ -1,5 +1,6 @@
 //! Discord and Last.fm: their part of Settings, and what they are told about the music.
 use crate::buttons::{self, Kind};
+use super::rows::{self, Row};
 use crate::theme::{color, font, size, space, text, Type};
 use crate::{discord, lastfm, lyrics, presentation, translate, SkewPlay};
 use eframe::egui::{self, Vec2};
@@ -14,6 +15,8 @@ pub(crate) struct Services {
     pub spotify: super::spotify::Setup,
     key: String,
     secret: String,
+    /// Last.fm's two keys are being asked for.
+    asking: bool,
     listening: lastfm::Listening,
 }
 impl Services {
@@ -82,12 +85,9 @@ impl SkewPlay {
     }
 
     pub(crate) fn services_section(&mut self, ui: &mut egui::Ui) {
-        ui.label(text("Discord", Type::BodyStrong));
-        ui.add_space(space::XS);
         let before = (self.services.discord, self.services.discord_id.clone());
-        buttons::switch(ui, &mut self.services.discord, "Show what's playing on Discord");
-        note(ui, "Friends see the song, its artist and cover while it plays. It needs the Discord app to be open on this computer.");
-        if self.services.discord {
+        Row::new("Show what's playing on Discord", "Friends see the song, its artist and cover. The Discord app has to be open on this computer.").switch(ui, &mut self.services.discord);
+        if self.services.discord { rows::block(ui, "Discord application id", |ui| {
             if discord::BUILT_IN.is_empty() {
                 ui.add_space(space::S);
                 note(ui, "Discord needs an application ID. Make an application named SkewPlay on Discord's page, then copy its Application ID here.");
@@ -108,53 +108,44 @@ impl SkewPlay {
                 _ => ("Waiting for the Discord app…".into(), false),
             };
             if !words.is_empty() { ui.label(text(words, Type::Caption).color(if bad { color::DANGER } else { color::TEXT_2 })); }
-        }
+        }); }
         if before != (self.services.discord, self.services.discord_id.clone()) { self.save_preferences(); }
 
-        ui.add_space(space::XL);
-        ui.label(text("Last.fm", Type::BodyStrong));
-        note(ui, "Adds the songs you hear to your Last.fm history: after half a song, or four minutes. Songs heard offline are added later.");
-        ui.add_space(space::S);
         let state = lastfm::state();
+        let about = "Adds the songs you hear to your Last.fm history, after half a song or four minutes.";
+        let more = "Songs heard offline are added later.";
         match &state {
-            lastfm::State::Connected(name) => {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::M;
-                    ui.label(text(format!("Connected as {name}"), Type::Body));
-                    if buttons::pill(ui, None, "Disconnect", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { lastfm::disconnect(); }
-                });
-            }
-            lastfm::State::Waiting => {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::M;
-                    ui.add(egui::Spinner::new().size(14.).color(color::TEXT_3));
-                    ui.label(text("Allow SkewPlay on the Last.fm page in your browser…", Type::Label));
-                    if buttons::pill(ui, None, "Cancel", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { lastfm::cancel(); }
-                });
-            }
+            lastfm::State::Connected(name) => if Row::new("Last.fm", &format!("Connected as {name}. {about}")).more(more).button(ui, "Disconnect", Kind::Secondary) { lastfm::disconnect(); },
+            lastfm::State::Waiting => if Row::new("Last.fm", "Allow SkewPlay on the Last.fm page in your browser…").tone(color::TEXT_2).button(ui, "Cancel", Kind::Ghost) { lastfm::cancel(); },
             lastfm::State::Off | lastfm::State::Failed(_) => {
-                if !lastfm::built_in() {
-                    note(ui, "Last.fm needs an API key and a shared secret. Its page gives you both once you name an application. SkewPlay keeps them in Windows Credential Manager.");
-                    ui.add_space(space::S);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = space::S;
-                        field(ui, &mut self.services.key, "API key", false);
-                        field(ui, &mut self.services.secret, "Shared secret", true);
+                let row = match &state { lastfm::State::Failed(why) => Row::new("Last.fm", why).tone(color::DANGER), _ => Row::new("Last.fm", about).more(more) };
+                let mut go = false;
+                if !self.services.asking { go = row.button(ui, "Connect", Kind::Secondary); } else { row.words(ui); }
+                if go && !lastfm::built_in() { self.services.asking = true; go = false; }
+                if self.services.asking {
+                    rows::block(ui, "Last.fm key", |ui| {
+                        note(ui, "Last.fm needs an API key and a shared secret. Its page gives you both once you name an application. SkewPlay keeps them in Windows Credential Manager.");
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::S;
+                            field(ui, &mut self.services.key, "API key", false);
+                            field(ui, &mut self.services.secret, "Shared secret", true);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = space::S;
+                            let ready = [&self.services.key, &self.services.secret].iter().all(|k| lastfm::plausible(k.trim()));
+                            go = ui.add_enabled_ui(ready, |ui| buttons::pill(ui, None, "Connect Last.fm", if ready { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked();
+                            if buttons::pill(ui, None, "Get a key", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open(lastfm::NEW_KEY); }
+                            if buttons::pill(ui, None, "Cancel", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { self.services.asking = false; }
+                        });
                     });
-                    ui.add_space(space::S);
                 }
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::S;
-                    let ready = lastfm::built_in() || [&self.services.key, &self.services.secret].iter().all(|k| lastfm::plausible(k.trim()));
-                    if ui.add_enabled_ui(ready, |ui| buttons::pill(ui, None, "Connect Last.fm", if ready { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT_L))).inner.clicked() {
-                        let ctx = ui.ctx().clone();
-                        lastfm::connect(&self.services.key, &self.services.secret, move || ctx.request_repaint());
-                        self.services.key.clear();
-                        self.services.secret.clear();
-                    }
-                    if !lastfm::built_in() && buttons::pill(ui, None, "Get a key", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open(lastfm::NEW_KEY); }
-                });
-                if let lastfm::State::Failed(why) = &state { ui.add_space(space::XS); ui.add(egui::Label::new(text(why, Type::Caption).color(color::DANGER)).wrap()); }
+                if go {
+                    let ctx = ui.ctx().clone();
+                    lastfm::connect(&self.services.key, &self.services.secret, move || ctx.request_repaint());
+                    self.services.key.clear();
+                    self.services.secret.clear();
+                    self.services.asking = false;
+                }
             }
         }
     }

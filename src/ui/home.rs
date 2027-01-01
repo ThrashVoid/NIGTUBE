@@ -43,7 +43,7 @@ impl SkewPlay {
         let expired = self.snapshot.connected && !self.home_error.is_empty();
         let guest = !self.snapshot.connected || expired || self.home_guest;
         // In Afterglow the window's top row says hello instead.
-        if self.look == super::look::Look::Mosaic {
+        if self.look == super::look::Look::Mosaic && !self.welcomes() {
             let caption = if !guest && !self.home_profile.is_empty() { Some(format!("Made for {}", self.home_profile)) } else { None };
             page_header(ui, "Home", caption.as_deref(), self.home_refreshing());
         }
@@ -51,7 +51,12 @@ impl SkewPlay {
             let lead = if self.home.is_empty() { "Home could not be loaded." } else { "Couldn't refresh Home; showing the last loaded version." };
             if super::banner(ui, &format!("{lead} {}", self.home_notice), true) { self.home_notice.clear(); }
         }
-        if guest {
+        let welcome = self.welcomes();
+        if welcome {
+            self.welcome(ui);
+            if self.home.is_empty() { return; }
+            ui.add_space(space::XXXL);
+        } else if guest {
             self.connect_card(ui, expired);
             ui.add_space(space::XL);
         }
@@ -91,6 +96,47 @@ impl SkewPlay {
             let shelf = if key.1 == RECENT_ROW { recent } else { self.home[key.1].clone() };
             self.shelf_event(key, event, shelf);
         }
+    }
+
+    /// Whether nothing is here yet that is this person's own, neither an account nor songs.
+    pub(crate) fn welcomes(&self) -> bool {
+        self.nav.view.page == "home" && !self.home_loading && !self.snapshot.connected && self.home_error.is_empty() && self.recent.is_empty() && !self.snapshot.jobs.iter().any(|j| j.playable())
+    }
+    /// The first thing a new person sees: one field to play anything from, and two ways to bring
+    /// their own music.
+    fn welcome(&mut self, ui: &mut egui::Ui) {
+        let wide = ui.available_width().min(720.);
+        const TALL: f32 = 44. + 14. + 22. + 32. + 56. + 20. + 44.;
+        // Alone on the page it stands a little over the middle of it.
+        let room = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::new("page-low"))).unwrap_or(700.) - ui.cursor().top();
+        let over = if self.home.is_empty() { ((room - TALL) * 0.42).max(24.) } else { 40. };
+        ui.add_space(over);
+        let (whole, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), TALL), egui::Sense::hover());
+        let c = whole.center().x;
+        let p = ui.painter();
+        p.text(Pos2::new(c, whole.top() + 22.), egui::Align2::CENTER_CENTER, "Play anything", font(theme::hero_for(whole.width(), 640.)), color::TEXT);
+        p.text(Pos2::new(c, whole.top() + 69.), egui::Align2::CENTER_CENTER, "Every song on YouTube Music, with its lyrics. No account needed.", font(Type::Body), color::TEXT_2);
+        let field = Rect::from_min_size(Pos2::new(c - wide * 0.5, whole.top() + 112.), Vec2::new(wide, 56.));
+        if self.look == super::look::Look::Afterglow { self.search_field(ui, field); } else {
+            // Mosaic's bar has the field already: this one leads there.
+            let response = ui.interact(field, ui.id().with("welcome-field"), egui::Sense::click());
+            let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
+            ui.painter().rect_filled(field, 28., Color32::from_white_alpha((26. + 12. * hover) as u8));
+            icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 28., field.center().y), Vec2::splat(18.)), Icon::Search, color::TEXT_2);
+            ui.painter().text(Pos2::new(field.left() + 54., field.center().y), egui::Align2::LEFT_CENTER, "Songs, artists, albums", font(Type::Body), color::TEXT_2);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Search"));
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { self.search_focus = true; }
+        }
+        let names = [(None, "Sign in with Google"), (Some(Icon::Folder), "Use music on this PC"), (None, "Other ways")];
+        let widths = names.map(|(i, n)| buttons::pill_width(ui, i.is_some(), n, 44.));
+        let all = widths.iter().sum::<f32>() + 2. * space::S;
+        let mut at = ui.new_child(egui::UiBuilder::new().id_salt("welcome-ways").max_rect(Rect::from_min_size(Pos2::new(c - all * 0.5, field.bottom() + 20.), Vec2::new(all, 44.))).layout(Layout::left_to_right(Align::Center)));
+        at.spacing_mut().item_spacing.x = space::S;
+        let pressed: Vec<bool> = names.iter().zip([Kind::Secondary, Kind::Secondary, Kind::Ghost]).map(|((i, n), kind)| buttons::pill(&mut at, *i, n, kind, Vec2::new(0., 44.)).clicked()).collect();
+        if pressed[0] { self.sign_in(false); }
+        #[cfg(feature = "desktop")]
+        if pressed[1] { let ctx = ui.ctx().clone(); self.go_to(&ctx, "files"); }
+        if pressed[2] { self.music_consent = true; self.browser_focus = true; }
     }
 
     /// The head of Afterglow's Home: the playing song's cover, large, and the first songs beside
@@ -139,14 +185,16 @@ impl SkewPlay {
         let columns = ((right.width() + gap) / (most + gap)).ceil().clamp(3., 8.) as usize;
         let card = ((right.width() - gap * (columns - 1) as f32) / columns as f32).min(most);
         let step = (right.width() - card) / (columns - 1) as f32;
-        for (i, track) in shelf.tracks.iter().enumerate().take(columns) {
-            let r = Rect::from_min_size(Pos2::new(right.left() + i as f32 * step, right.top() + 40.), Vec2::new(card, card + CARD_TEXT));
+        // The large cover is the playing song already.
+        let others: Vec<(usize, &Track)> = shelf.tracks.iter().enumerate().filter(|(_, t)| t.id != track.id).collect();
+        for (place, &(i, track)) in others.iter().enumerate().take(columns) {
+            let r = Rect::from_min_size(Pos2::new(right.left() + place as f32 * step, right.top() + 40.), Vec2::new(card, card + CARD_TEXT));
             if let Some(action) = self.track_card(ui, r, track) { event = Some(ShelfEvent::Card(action, i)); }
         }
         let top = right.top() + 40. + card + CARD_TEXT + space::S;
         let rows = ((right.bottom() - top + 4.) / ROW).floor().max(0.) as usize;
         let half = (right.width() - gap) * 0.5;
-        for (place, (i, track)) in shelf.tracks.iter().enumerate().skip(columns).take(rows * 2).enumerate() {
+        for (place, &(i, track)) in others.iter().skip(columns).take(rows * 2).enumerate() {
             let r = Rect::from_min_size(Pos2::new(right.left() + (place % 2) as f32 * (half + gap), right.bottom() - (rows - place / 2) as f32 * ROW), Vec2::new(half, ROW));
             let mut at = ui.new_child(egui::UiBuilder::new().id_salt(("front-row", i)).max_rect(r));
             let row = super::shell::compact_row(&mut at, track, ROW, self.snapshot.current.as_ref().is_some_and(|c| c.id == track.id), i);
@@ -302,8 +350,7 @@ impl SkewPlay {
     /// what everyone can play.
     fn connect_card(&mut self, ui: &mut egui::Ui, failed: bool) {
         egui::Frame::NONE
-            .fill(theme::card().0)
-            .stroke(egui::Stroke::new(1_f32, theme::card().1))
+            .fill(theme::group())
             .corner_radius(radius::XL)
             .inner_margin(egui::Margin::symmetric(20, 16))
             .show(ui, |ui| {

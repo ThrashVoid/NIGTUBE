@@ -120,11 +120,15 @@ mod find;
 #[cfg(feature="desktop")]
 mod recap;
 #[cfg(feature="desktop")]
+mod tune;
+#[cfg(feature="desktop")]
 mod transfer;
 #[cfg(feature="desktop")]
 mod releases;
 #[cfg(feature="desktop")]
 mod spectrum;
+#[cfg(feature="desktop")]
+mod stage;
 #[cfg(feature="desktop")]
 mod studio;
 #[cfg(feature="desktop")]
@@ -1833,13 +1837,16 @@ impl SkewPlay {
         }
     }
     fn glass_pass(&self, painter: &egui::Painter, screen: Rect, frame: glass::Frame) {
-        let Some(shader) = self.shader.clone() else { return };
-        painter.add(egui::PaintCallback {
+        painter.add(self.glass_shape(screen, frame));
+    }
+    fn glass_shape(&self, screen: Rect, frame: glass::Frame) -> egui::Shape {
+        let Some(shader) = self.shader.clone() else { return egui::Shape::Noop };
+        egui::Shape::Callback(egui::PaintCallback {
             rect: screen,
             callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| {
                 shader.hold().paint(painter.gl(), &frame, info.pixels_per_point, info.screen_size_px.map(|v| v as i32));
             })),
-        });
+        })
     }
     /// Paints the window's backdrop, and panes that are part of it (the rail).
     /// Glass: one shader pass draws a dark field of the cover's light with frosted, rim-lit
@@ -1884,6 +1891,37 @@ impl SkewPlay {
         painter.add(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: egui::Color32::from_black_alpha(120) }.as_shape(rect, radius));
         painter.rect_filled(rect, radius, theme::color::CHROME);
         painter.rect_stroke(rect, radius, egui::Stroke::new(1_f32, theme::color::STROKE_STRONG), egui::StrokeKind::Inside);
+    }
+    /// Turns what opened over the page this frame (menus, lists, dialogs, the queue) into panes of
+    /// the same glass as the bars. Whatever drew itself as a raised surface is meant, so a new one
+    /// needs nothing of its own. Runs last, when everything has its place.
+    fn glaze(&self, ctx: &egui::Context) {
+        if !self.glass || self.shader.is_none() { return; }
+        const LEAST: f32 = 48.;
+        let fill = theme::raised();
+        let meant = |shape: &egui::Shape| -> Option<(Rect, f32, f32)> {
+            let rect = match shape { egui::Shape::Vec(all) => match all.last()? { egui::Shape::Rect(r) => r, _ => return None }, egui::Shape::Rect(r) => r, _ => return None };
+            if rect.rect.width() < LEAST || rect.rect.height() < LEAST || rect.stroke.is_empty() || rect.fill.a() == 0 { return None; }
+            // While it fades in, its colour is a part of the whole one.
+            let part = rect.fill.a() as f32 / 255.;
+            let near = |a: u8, b: u8| (a as f32 - b as f32 * part).abs() <= 1.5;
+            (near(rect.fill.r(), fill.r()) && near(rect.fill.g(), fill.g()) && near(rect.fill.b(), fill.b())).then(|| (rect.rect, rect.corner_radius.nw as f32, part))
+        };
+        let layers: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| matches!(l.order, egui::Order::Middle | egui::Order::Foreground)).collect());
+        for layer in layers {
+            let found: Vec<(usize, Rect, f32, f32)> = ctx.graphics(|g| g.get(layer).map(|l| l.all_entries().enumerate().filter_map(|(i, s)| meant(&s.shape).map(|(r, round, part)| (i, r, round, part))).collect())).unwrap_or_default();
+            for (i, rect, round, part) in found {
+                let screen = ctx.content_rect();
+                let mut frame = self.glass_frame(ctx, glass::Pass::Over);
+                frame.panes[0] = [rect.min.x - screen.min.x, rect.min.y - screen.min.y, rect.width(), rect.height()];
+                frame.radii[0] = round;
+                frame.alpha = part;
+                let pane = self.glass_shape(screen, frame);
+                // Smoked, as there is more to read on it than on a bar.
+                let smoke = egui::Shape::rect_filled(rect.shrink(1.), round - 1., theme::color::SMOKE.gamma_multiply(part));
+                ctx.graphics_mut(|g| if let Some(l) = g.get_mut(layer) { l.mutate_shape(egui::layers::ShapeIdx(i), |s| { s.clip_rect = rect.expand(40.); s.shape = egui::Shape::Vec(vec![pane, smoke]); }); });
+            }
+        }
     }
     /// Lets what scrolls to the window's edges melt into the backdrop: solid until `top.0` and
     /// gone at `top.1`, and gone at `bottom.0` and solid from `bottom.1`.
@@ -1999,6 +2037,8 @@ impl SkewPlay {
         let second = if self.second_accent() == theme::accent_from(self.secondary) { self.secondary } else { let [r, g, b, _] = self.second_accent().to_array(); [r, g, b].map(|c| c as f32 / 255.) };
         theme::paints(self.accent, second)
     }
+    /// The same for lines that are read one under the other.
+    pub(crate) fn line_paints(&self) -> theme::Paints { self.lyric_paints().for_lines() }
     /// The colours for one part of a song: as strong as its feeling asks for, and its chorus leads
     /// with the cover's other colour.
     pub(crate) fn part_paints(&self, look: &vibe::Look, line: usize) -> theme::Paints {
@@ -2348,12 +2388,12 @@ impl SkewPlay {
     }
     /// The cover opens to the whole window behind the lyrics and moves with the song, and light
     /// runs around the window's edge. `soft` leaves only its colours of it.
-    pub(crate) fn living_cover(&mut self, ctx: &egui::Context, screen: Rect, soft: bool) {
+    pub(crate) fn living_cover(&mut self, ctx: &egui::Context, screen: Rect, blur: living::Blur) {
         let Some(shader) = self.living_shader.clone().filter(|_| self.living_cover || self.edge_light) else { return };
         if let Some(track) = self.snapshot.current.clone().filter(|_| self.living_cover) { self.want_picture(ctx, &track); }
         let playing = self.snapshot.playing;
         let beat = if self.snapshot.spotify { 0. } else { stress::beat(self.sound_delay() / 1000.) };
-        self.living.step(ctx.input(|i| i.stable_dt).min(0.1), ctx.cumulative_pass_nr(), playing, beat, self.edge_light, soft, self.live);
+        self.living.step(ctx.input(|i| i.stable_dt).min(0.1), ctx.cumulative_pass_nr(), playing, beat, self.edge_light, blur, self.live);
         let frame = self.living.frame([screen.width(), screen.height()], self.accent, self.secondary, self.living_cover, 1.);
         ctx.layer_painter(egui::LayerId::background()).add(egui::PaintCallback {
             rect: screen,
@@ -2502,7 +2542,7 @@ impl eframe::App for SkewPlay {
         }
         // A window that nobody can see needn't keep the graphics card busy.
         #[cfg(all(windows, feature = "desktop"))]
-        if let Some(hwnd) = self.hwnd.filter(|_| !self.alone() && !minimized(ctx)) { window::rest_unseen(hwnd); }
+        if let Some(hwnd) = self.hwnd.filter(|_| !self.alone() && !self.stats.saves() && !minimized(ctx)) { window::rest_unseen(hwnd); }
         // Back from the taskbar by another way than its own button, winit would go on taking the
         // window for minimized, and full screen would keep the title bar.
         let small = minimized(ctx);
@@ -2591,6 +2631,7 @@ impl eframe::App for SkewPlay {
             let at = self.intro_freeze.unwrap_or_else(|| start.elapsed().as_secs_f32());
             self.intro_finished = !brand::intro(ctx, &self.logo, at, self.live);
         }
+        self.glaze(ctx);
         self.online_player(ctx, frame);
     }
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {

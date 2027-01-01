@@ -213,7 +213,7 @@ impl SkewPlay {
 
         let painter = ui.painter_at(Rect::from_min_max(Pos2::new(area.left(), body.top()), area.max));
         let accent = theme::accent(&ctx);
-        let paints = self.lyric_paints();
+        let paints = self.line_paints();
         self.feel(&lines, active, position, dt);
         if self.stressed.any() { moving = true; }
         let mut seek = None;

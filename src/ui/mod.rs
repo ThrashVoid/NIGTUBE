@@ -52,6 +52,10 @@ pub mod overlays;
 pub mod remote;
 #[cfg(feature = "desktop")]
 pub mod services;
+#[cfg(feature = "desktop")]
+pub mod places;
+pub mod rows;
+pub(crate) mod equalizer;
 pub mod settings;
 pub mod shell;
 pub mod thread_lyrics;
@@ -147,8 +151,10 @@ impl SkewPlay {
             let name = self.nav.view.page.clone();
             let side = shell.side as i8;
             let top = (shell.head.bottom() - page.top() + if page.height() < 640. { 18. } else { 30. }) as i8;
+            // Where a page starts and the dock begins, for what stays in place while the page scrolls.
+            ctx.data_mut(|d| { d.insert_temp(egui::Id::new("page-top"), page.top() + top as f32); d.insert_temp(egui::Id::new("page-low"), shell.dock.top() - 12.); });
             // Each history entry keeps its own scroll position.
-            crate::main_scroll(ui, page, &format!("{name}-{}", self.nav.view.id), |ui| {
+            crate::main_scroll(ui, page, &format!("{name}-{}{}", self.nav.view.id, if name == "settings" { settings::at(ctx).to_string() } else { String::new() }), |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: side, right: side, top, bottom: 126 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     self.problems(ui);
@@ -172,6 +178,8 @@ impl SkewPlay {
                         "smart-list" => self.smart_list_page(ui),
                         _ => self.collection_page(ui),
                     }
+                    // The last of it comes to rest clear of the dock.
+                    ui.add_space(space::XXL);
                 });
             });
         });

@@ -2,7 +2,7 @@ name: Make a film on Windows
 # SkewPlay makes its videos with Windows' own encoder, which only a real Windows has.
 on:
   push:
-    paths: [".github/workflows/film.yml", "src/video.rs", "src/studio.rs", "src/recap.rs"]
+    paths: [".github/workflows/film.yml", "src/video.rs", "src/studio.rs", "src/recap.rs", "src/stage.rs", "src/stage/**", "src/tune.rs"]
 permissions:
   contents: read
 jobs:
@@ -50,7 +50,7 @@ jobs:
   recap:
     needs: build
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 32
     steps:
       - uses: actions/download-artifact@v4
         with: { name: test }
@@ -67,7 +67,7 @@ jobs:
           $art = Start-Process python -ArgumentList "-m http.server 8123 --bind 127.0.0.1 --directory fixtures" -PassThru -WindowStyle Hidden
           $t = Get-Date
           $app = Start-Process .\skewplay.exe -ArgumentList "--render-preview x.png --preview-size 1200x800 --preview-fixture page.json --preview-stats stats --preview-recap 1 --preview-film $pwd\film.mp4" -PassThru
-          if (!$app.WaitForExit(600000)) { $app.Kill(); Get-ChildItem | Format-Table Name, Length; throw "It never ended" }
+          if (!$app.WaitForExit(1500000)) { $app.Kill(); Get-ChildItem | Format-Table Name, Length; throw "It never ended" }
           "Took $([int]((Get-Date) - $t).TotalSeconds) s"
           $art.Kill()
           Get-Item film.mp4 | Format-Table Name, Length
@@ -86,6 +86,6 @@ jobs:
             echo "FILM $f"
             ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames,duration,sample_rate,color_space -of compact "$f"
           done
-          ffmpeg -v error -i film-recap/film.mp4 -vf "select=not(mod(n\,63)),scale=180:-1,tile=8x2" -fps_mode passthrough -frames:v 1 -q:v 5 sheet.jpg
+          ffmpeg -v error -i film-recap/film.mp4 -vf "select=eq(mod(n\,120)\,85),scale=180:-1,tile=8x3" -fps_mode passthrough -frames:v 1 -q:v 5 sheet.jpg
           ffmpeg -v error -i film-windows-11-arm/film.mp4 -vf "select=not(mod(n\,20)),scale=180:-1,tile=3x1" -fps_mode passthrough -frames:v 1 -q:v 5 arm.jpg
           for p in sheet arm; do echo "PICTURE $p"; base64 -w 1000 $p.jpg; echo "END $p"; done

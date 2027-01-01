@@ -22,6 +22,11 @@ impl Picture {
     }
 }
 
+/// How much of the cover runs into colours: a little here and there, all of it, or all of it and
+/// dark as well, which suits lines that are read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blur { Some, All, Calm }
+
 /// What it does at the moment.
 #[derive(Default)]
 pub struct State {
@@ -36,25 +41,27 @@ pub struct State {
     beat: f32,
     /// How much of the light at the edge there is.
     edge: f32,
-    /// How much of the picture runs into colours: 0 here and there, 1 all of it.
+    /// How much of the picture runs into colours: 0 here and there, 1 all of it; and how calm it is.
     soft: f32,
+    calm: f32,
     /// The song whose cover is being fetched, and the window's frame it last was in sight.
     pub wanted: String,
     seen: u64,
 }
 impl State {
     /// A step of `dt` seconds. `pass` counts the window's frames.
-    pub fn step(&mut self, dt: f32, pass: u64, playing: bool, beat: f32, edge: bool, soft: bool, live: bool) {
-        let soft = if soft { 1. } else { 0. };
+    pub fn step(&mut self, dt: f32, pass: u64, playing: bool, beat: f32, edge: bool, blur: Blur, live: bool) {
+        let (soft, calm) = match blur { Blur::Some => (0., 0.), Blur::All => (1., 0.), Blur::Calm => (1., 1.) };
         // It opens anew each time the view comes up.
-        if pass > self.seen + 3 { self.opened = 0.; self.edge = 0.; self.speed = 1.; self.soft = soft; }
+        if pass > self.seen + 3 { self.opened = 0.; self.edge = 0.; self.speed = 1.; (self.soft, self.calm) = (soft, calm); }
         self.seen = pass;
-        if !live { (self.opened, self.mix, self.edge, self.beat, self.soft, self.before) = (1., 1., if edge { 1. } else { 0. }, 0., soft, None); return; }
+        if !live { (self.opened, self.mix, self.edge, self.beat, self.soft, self.calm, self.before) = (1., 1., if edge { 1. } else { 0. }, 0., soft, calm, None); return; }
         let ease = |rate: f32| 1. - (-dt * rate).exp();
         self.speed += (if playing { 1. } else { 0. } - self.speed) * ease(2.5);
         self.time += dt * self.speed;
         self.beat = (self.beat * (-dt * 6.5).exp()).max(if playing { beat.clamp(0., 1.) } else { 0. } * ease(38.) + self.beat * (1. - ease(38.)));
-        self.soft += (soft - self.soft) * ease(1.6);
+        self.soft += (soft - self.soft) * ease(2.4);
+        self.calm += (calm - self.calm) * ease(2.4);
         self.edge += (if edge { 1. } else { 0. } - self.edge) * ease(3.);
         if self.now.is_some() { self.opened = (self.opened + dt / 1.25).min(1.); self.mix = (self.mix + dt / 1.4).min(1.); }
         if self.mix >= 1. { self.before = None; }
@@ -79,13 +86,13 @@ impl State {
         // Quick away from its small place, and slow to settle.
         let open = 1. - (1. - self.opened).powi(3);
         let open = open * open * (3. - 2. * open);
-        Frame { size, time: self.time, now: self.now.clone().filter(|_| cover), before: self.before.clone(), mix: self.mix, open, shown: (self.opened * 6.).min(1.), beat: self.beat, edge: self.edge, first, second, soft: self.soft, alpha }
+        Frame { size, time: self.time, now: self.now.clone().filter(|_| cover), before: self.before.clone(), mix: self.mix, open, shown: (self.opened * 6.).min(1.), beat: self.beat, edge: self.edge, first, second, soft: self.soft, calm: self.calm, alpha }
     }
 }
 
 /// Everything the shader needs for one frame.
 #[derive(Clone)]
-pub struct Frame { size: [f32; 2], time: f32, now: Option<Arc<Picture>>, before: Option<Arc<Picture>>, mix: f32, open: f32, shown: f32, beat: f32, edge: f32, first: [f32; 3], second: [f32; 3], soft: f32, alpha: f32 }
+pub struct Frame { size: [f32; 2], time: f32, now: Option<Arc<Picture>>, before: Option<Arc<Picture>>, mix: f32, open: f32, shown: f32, beat: f32, edge: f32, first: [f32; 3], second: [f32; 3], soft: f32, calm: f32, alpha: f32 }
 
 /// A cover as a texture, with smaller copies of it to blur from, mirrored past its edges.
 pub fn upload(gl: &glow::Context, picture: &Picture) -> Option<glow::Texture> {
@@ -127,7 +134,7 @@ impl Living {
         p.start(gl);
         unsafe {
             gl.uniform_2_f32(p.at("u_size"), f.size[0], f.size[1]);
-            for (name, value) in [("u_time", f.time), ("u_mix", f.mix), ("u_open", f.open), ("u_beat", f.beat), ("u_cover", if now.is_some() { f.shown } else { 0. }), ("u_edge", f.edge), ("u_alpha", f.alpha), ("u_soft", f.soft), ("u_rough_on", 0.)] { p.number(gl, name, value); }
+            for (name, value) in [("u_time", f.time), ("u_mix", f.mix), ("u_open", f.open), ("u_beat", f.beat), ("u_cover", if now.is_some() { f.shown } else { 0. }), ("u_edge", f.edge), ("u_alpha", f.alpha), ("u_soft", f.soft), ("u_calm", f.calm), ("u_rough_on", 0.)] { p.number(gl, name, value); }
             for (name, c) in [("u_first", f.first), ("u_second", f.second)] { gl.uniform_3_f32(p.at(name), c[0], c[1], c[2]); }
             let exposed = |p: &Option<Arc<Picture>>| p.as_ref().map(|p| 1. + ((0.095 / p.light.max(0.001)).clamp(0.08, 1.15) - 1.) * f.open);
             let first = exposed(&f.now).unwrap_or(1.);
@@ -172,22 +179,22 @@ mod tests {
     fn it_opens_moves_with_the_song_and_opens_anew() {
         let mut s = State::default();
         s.show(Some(picture("a", 8, 8)));
-        for n in 0..200 { s.step(1. / 60., n + 10, true, 0.5, true, false, true); }
+        for n in 0..200 { s.step(1. / 60., n + 10, true, 0.5, true, Blur::Some, true); }
         assert!(s.opened == 1. && s.time > 3. && s.beat > 0.3 && s.moves(true));
         // Paused, it comes to rest.
-        for n in 200..500 { s.step(1. / 60., n + 10, false, 1., true, false, true); }
+        for n in 200..500 { s.step(1. / 60., n + 10, false, 1., true, Blur::Some, true); }
         let at = s.time;
-        s.step(1. / 60., 510, false, 1., true, false, true);
+        s.step(1. / 60., 510, false, 1., true, Blur::Some, true);
         assert!(s.time - at < 0.001 && !s.moves(false));
         // The next song's cover comes in over this one, which is let go afterwards.
         s.show(Some(picture("b", 8, 8)));
         assert!(s.before.is_some() && s.mix == 0.);
-        for n in 0..120 { s.step(1. / 60., n + 511, true, 0., true, false, true); }
+        for n in 0..120 { s.step(1. / 60., n + 511, true, 0., true, Blur::Some, true); }
         assert!(s.before.is_none() && s.mix == 1.);
-        s.step(1. / 60., 900, true, 0., true, false, true);
+        s.step(1. / 60., 900, true, 0., true, Blur::Some, true);
         assert!(s.opened < 0.1);
         // Without animations it is simply there.
-        s.step(1. / 60., 1900, true, 1., true, false, false);
+        s.step(1. / 60., 1900, true, 1., true, Blur::Some, false);
         assert!(s.opened == 1. && s.beat == 0.);
     }
 }

@@ -25,7 +25,7 @@ impl Look {
 pub fn picker(ui: &mut egui::Ui, now: Look) -> Option<Look> {
     let mut picked = None;
     let gap = space::L;
-    let width = ((ui.available_width().min(760.) - gap) * 0.5).max(220.);
+    let width = ((ui.available_width() - gap) * 0.5).max(220.);
     let picture = width * 0.56;
     let (row, _) = ui.allocate_exact_size(Vec2::new(2. * width + gap, picture + 78.), egui::Sense::hover());
     let card = |i: usize| Rect::from_min_size(row.min + Vec2::new(i as f32 * (width + gap), 0.), Vec2::new(width, row.height()));
@@ -37,8 +37,7 @@ pub fn picker(ui: &mut egui::Ui, now: Look) -> Option<Look> {
         response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, look == now, look.name()));
         let hover = ui.ctx().animate_bool_with_time(response.id, response.hovered(), ui.style().animation_time);
         let p = ui.painter();
-        p.rect_filled(r, radius::XL, theme::card().0);
-        p.rect_filled(r, radius::XL, Color32::from_white_alpha((6. + 8. * hover) as u8));
+        p.rect_filled(r, radius::XL, Color32::from_white_alpha((14. + 8. * hover) as u8));
         let view = Rect::from_min_size(r.min, Vec2::new(width, picture)).shrink(10.);
         draw(p, view, look, accent);
         let x = r.left() + 20.;
