@@ -1,6 +1,8 @@
 precision highp float;
 in vec2 uv;
-out vec4 color;
+layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 color_b;
+layout(location = 2) out vec4 color_c;
 uniform vec2 u_size;
 // Seconds the picture has moved; it slows down and stands still with the song.
 uniform float u_time;
@@ -20,6 +22,13 @@ uniform vec3 u_second;
 uniform float u_alpha;
 // How much of the picture runs into curtains of colour, beyond what always does.
 uniform float u_soft;
+// 1 works out everything soft, for pictures a quarter as wide and high: what bends and blurs the
+// cover, the smoke and the glow. 0 draws the window, with those pictures if u_rough_on.
+uniform int u_rough;
+uniform float u_rough_on;
+uniform sampler2D u_a;
+uniform sampler2D u_b;
+uniform sampler2D u_c;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float noise(vec2 p) {
@@ -36,68 +45,97 @@ vec3 look(vec2 st, float level, float turn) {
   return mix(textureLod(u_before, st, level).rgb, now, turn);
 }
 
+// How the cover is turned and moved as a whole, and where this place falls on it.
+vec2 placed(vec2 c) {
+  float t = u_time, open = u_open;
+  // The view wanders over the picture, leans in and out, and moves a little with the beat.
+  float full = mix(0.90, 1.08, 0.5 + 0.5 * sin(t * 0.17)) * max(1.25, max(u_size.x / u_size.y, 1.0));
+  float zoom = mix(0.34, full, open) * (1.0 + 0.016 * u_beat);
+  float lean = 0.045 * sin(t * 0.083 + 1.0) * open;
+  vec2 r = vec2(c.x * cos(lean) - c.y * sin(lean), c.x * sin(lean) + c.y * cos(lean));
+  return 0.5 + r / zoom + open * vec2(0.05 * sin(t * 0.21) + 0.02 * sin(t * 0.47), 0.15 * sin(t * 0.29 + 0.8) + 0.02 * cos(t * 0.53));
+}
+// How far this is from the window's edges, where along them, and how strong the light is there.
+vec2 near_edges(vec2 q) { vec2 h = u_size * 0.5; return h - abs(q * u_size - h); }
+float along_edge(vec2 c) { return atan(c.y, c.x * u_size.y / u_size.x) / 6.2831853; }
+// Two lights run around, one after the other, and the whole edge breathes.
+float running(float along) {
+  float a = 0.5 + 0.5 * cos(6.2831853 * (along - u_time * 0.115));
+  float b = 0.5 + 0.5 * cos(6.2831853 * (along * 2.0 + u_time * 0.085) + 1.3);
+  return clamp(pow(a, 3.0) + 0.55 * pow(b, 5.0), 0.0, 1.2);
+}
+float strong(float run) { return 0.09 + 0.62 * run + 0.55 * u_beat * (0.45 + 0.55 * run); }
+vec3 tinted(float along, float white) { return mix(mix(u_first, u_second, 0.5 + 0.5 * sin(6.2831853 * along + u_time * 0.21)), vec3(1.0), white); }
+
+// The soft parts. a: how the cover is bent, how much it runs into curtains, smoke.
+// b: the cover blurred into curtains, and its exposure. c: the glow of the edge, and how far the
+// next cover has come in.
+void rough(vec2 q, vec2 c, out vec4 a, out vec4 b, out vec4 g) {
+  float t = u_time, open = u_open;
+  a = vec4(0.0); b = vec4(0.0, 0.0, 0.0, 1.0); g = vec4(0.0, 0.0, 0.0, 1.0);
+  if (u_cover > 0.001) {
+    // Slow currents bend it, as water does.
+    vec2 flow = vec2(cloud(c * 1.7 + vec2(t * 0.11, -t * 0.07)), cloud(c * 1.7 + vec2(-t * 0.08, t * 0.10) + 19.7)) - 0.5;
+    vec2 ripple = vec2(noise(c * vec2(5.0, 13.0) + flow * 3.0 + vec2(t * 0.55, t * 0.2)), noise(c * vec2(4.0, 11.0) + flow * 3.0 + vec2(-t * 0.35, t * 0.62) + 5.1)) - 0.5;
+    a.xy = open * (flow * 0.030 + ripple * vec2(0.014, 0.008) * (1.0 + 0.8 * u_beat));
+    vec2 st = placed(c) + a.xy;
+    // It is sharp in some places and runs into long curtains of colour in others, which
+    // wander too. Past the picture's own edges, where it is mirrored, it always does.
+    float curtain = 0.85 * smoothstep(0.40, 0.95, noise(c * vec2(0.9, 0.8) + flow * 0.5 + vec2(t * 0.060, t * 0.085)) * 0.8 + ripple.x * 0.18 + 0.16 * q.y);
+    curtain = max(curtain, u_soft);
+    vec2 beyond = max(abs(st - 0.5) - 0.5, 0.0);
+    a.z = clamp(max(curtain, 0.7 * smoothstep(0.0, 0.45, max(beyond.x, beyond.y))) * open + (1.0 - open) * open * 2.0, 0.0, 1.0);
+    g.a = u_mix >= 0.999 ? 1.0 : smoothstep(0.0, 0.35, u_mix * 1.35 - cloud(c * 2.3 + 3.0));
+    for (int i = 0; i < 15; i++) {
+      float d = (float(i) - 7.0) / 7.0;
+      b.rgb += look(st + vec2(d * 0.012 * sin(float(i) * 2.4), d * (0.30 + 0.25 * u_soft)) * a.z, 1.2 + a.z * 3.0 + u_soft * 0.8, g.a);
+    }
+    b.rgb /= 15.0;
+    // Smoke that the light falls through drifts over it.
+    a.w = smoothstep(0.50, 0.95, cloud(vec2(c.x * 0.9, c.y * 1.9) + flow * 2.4 + vec2(-t * 0.09, t * 0.05)));
+    // Exposed like a photograph: a bright cover as a whole is taken down, a dark one is left.
+    vec3 mean = pow(look(vec2(0.5), 12.0, g.a), vec3(2.2));
+    b.a = mix(1.0, clamp(0.095 / max(dot(mean, vec3(0.2126, 0.7152, 0.0722)), 0.001), 0.08, 1.15), open);
+  }
+  if (u_edge > 0.001) {
+    vec2 near = near_edges(q);
+    float along = along_edge(c), run = running(along);
+    float swell = noise(vec2(along * 26.0 + t * 0.5, t * 0.8));
+    float wide = mix(9.0, 30.0, run * 0.6 + u_beat * 0.4) * (0.65 + 0.8 * swell);
+    vec2 close = exp(-near / wide), far = exp(-near / (wide * 3.4));
+    // Two edges that meet shine into the corner together.
+    g.rgb = tinted(along, 0.34) * ((close.x + close.y - close.x * close.y) * 0.55 + (far.x + far.y - far.x * far.y) * 0.17) * strong(run);
+  }
+}
+
 void main() {
   vec2 q = vec2(uv.x, 1.0 - uv.y);
   float aspect = u_size.x / u_size.y;
   vec2 c = (q - 0.5) * vec2(aspect, 1.0);
-  float t = u_time;
+  vec4 a, b, g;
+  if (u_rough == 1) { rough(q, c, a, b, g); color = a; color_b = b; color_c = g; return; }
+  if (u_rough_on > 0.5) { a = texture(u_a, uv); b = texture(u_b, uv); g = texture(u_c, uv); } else { rough(q, c, a, b, g); }
   vec3 out_color = vec3(0.0);
   float shown = 0.0;
 
   if (u_cover > 0.001) {
     // It starts as large as a cover in a player, and grows past the window's edges.
     float open = u_open;
-    float reach = max(aspect, 1.0);
     vec2 half_size = mix(vec2(0.17), vec2(aspect, 1.0) * 0.5 + 0.30, open);
     vec2 past = abs(c + vec2(0.0, 0.05 * (1.0 - open))) - half_size;
     float soft = mix(0.012, 0.30, smoothstep(0.0, 0.5, open));
     shown = 1.0 - smoothstep(-soft, 0.0, max(past.x, past.y));
 
     if (shown > 0.0) {
-      // The view wanders over the picture, leans in and out, and moves a little with the beat.
-      float full = mix(0.90, 1.08, 0.5 + 0.5 * sin(t * 0.17)) * max(1.25, reach);
-      float zoom = mix(0.34, full, open) * (1.0 + 0.016 * u_beat);
-      float lean = 0.045 * sin(t * 0.083 + 1.0) * open;
-      vec2 r = vec2(c.x * cos(lean) - c.y * sin(lean), c.x * sin(lean) + c.y * cos(lean));
-      vec2 st = 0.5 + r / zoom + open * vec2(0.05 * sin(t * 0.21) + 0.02 * sin(t * 0.47), 0.15 * sin(t * 0.29 + 0.8) + 0.02 * cos(t * 0.53));
-
-      // Slow currents bend it, as water does.
-      vec2 flow = vec2(cloud(c * 1.7 + vec2(t * 0.11, -t * 0.07)), cloud(c * 1.7 + vec2(-t * 0.08, t * 0.10) + 19.7)) - 0.5;
-      vec2 ripple = vec2(noise(c * vec2(5.0, 13.0) + flow * 3.0 + vec2(t * 0.55, t * 0.2)), noise(c * vec2(4.0, 11.0) + flow * 3.0 + vec2(-t * 0.35, t * 0.62) + 5.1)) - 0.5;
-      st += open * (flow * 0.030 + ripple * vec2(0.014, 0.008) * (1.0 + 0.8 * u_beat));
-
-      // It is sharp in some places and runs into long curtains of colour in others, which
-      // wander too. Past the picture's own edges, where it is mirrored, it always does.
-      float curtain = 0.85 * smoothstep(0.40, 0.95, noise(c * vec2(0.9, 0.8) + flow * 0.5 + vec2(t * 0.060, t * 0.085)) * 0.8 + ripple.x * 0.18 + 0.16 * q.y);
-      curtain = max(curtain, u_soft);
-      vec2 beyond = max(abs(st - 0.5) - 0.5, 0.0);
-      curtain = clamp(max(curtain, 0.7 * smoothstep(0.0, 0.45, max(beyond.x, beyond.y))) * open + (1.0 - open) * open * 2.0, 0.0, 1.0);
-
-      float turn = u_mix >= 0.999 ? 1.0 : smoothstep(0.0, 0.35, u_mix * 1.35 - cloud(c * 2.3 + 3.0));
-      vec3 art = look(st, 0.0, turn);
-      if (curtain > 0.003) {
-        vec3 sum = vec3(0.0);
-        float jitter = hash(gl_FragCoord.xy * 0.37) - 0.5;
-        for (int i = 0; i < 9; i++) {
-          float d = (float(i) - 4.0 + jitter) / 4.0;
-          sum += look(st + vec2(d * 0.012 * sin(float(i) * 2.4), d * (0.30 + 0.25 * u_soft)) * curtain, 1.2 + curtain * 3.0 + u_soft * 0.8, turn);
-        }
-        art = mix(art, sum / 9.0, smoothstep(0.0, 0.8, curtain));
-      }
-
+      float blurred = a.z > 0.003 ? smoothstep(0.0, 0.8, a.z) : 0.0;
+      vec3 art = b.rgb;
+      if (blurred < 0.999) art = mix(look(placed(c) + a.xy, 0.0, g.a), art, blurred);
       // A little richer.
       float grey = dot(art, vec3(0.299, 0.587, 0.114));
       art = max(mix(vec3(grey), art, 1.15), 0.0);
       vec3 lin = pow(art, vec3(mix(2.2, 2.45, open)));
-      // Smoke that the light falls through drifts over it.
-      float smoke = cloud(vec2(c.x * 0.9, c.y * 1.9) + flow * 2.4 + vec2(-t * 0.09, t * 0.05));
-      smoke = smoothstep(0.50, 0.95, smoke);
-      lin += pow(mix(u_first, vec3(1.0), 0.25), vec3(2.2)) * smoke * 0.16 * open;
-      lin *= 1.0 + 0.28 * u_beat * open;
-      // Exposed like a photograph: a bright cover as a whole is taken down, a dark one is left.
-      vec3 mean = pow(look(vec2(0.5), 12.0, turn), vec3(2.2));
-      float usual = dot(mean, vec3(0.2126, 0.7152, 0.0722));
-      lin *= mix(1.0, clamp(0.095 / max(usual, 0.001), 0.08, 1.15), open);
+      lin += pow(mix(u_first, vec3(1.0), 0.25), vec3(2.2)) * a.w * 0.16 * open;
+      lin *= (1.0 + 0.28 * u_beat * open) * b.a;
       float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
       lin /= 1.0 + max(l - 0.22, 0.0) / 0.40 * open;
       // Darker towards the edges, at the foot where small text is, and behind the words.
@@ -107,35 +145,22 @@ void main() {
       dark *= 1.0 - 0.45 * smoothstep(0.14, 0.0, q.y);
       dark *= 1.0 - 0.22 * exp(-dot(c * vec2(0.9, 1.9), c * vec2(0.9, 1.9)) * 4.0);
       out_color = pow(max(lin * mix(1.0, dark, open), 0.0), vec3(1.0 / 2.2));
-      float grain = hash(gl_FragCoord.xy + fract(t) * 61.0) - 0.5;
+      float grain = hash(gl_FragCoord.xy + fract(u_time) * 61.0) - 0.5;
       out_color += grain * 0.010;
     }
     shown *= u_cover;
   }
 
   vec3 sum_color = out_color * shown;
-  float cover = shown;
-
   if (u_edge > 0.001) {
-    // How far this is from the window's edge, and where along it, from 0 to 1.
-    vec2 p = q * u_size;
-    vec2 h = u_size * 0.5;
-    vec2 near = h - abs(p - h);
-    vec2 e = 12.0 - near;
+    sum_color += g.rgb * u_edge;
+    // The bright line at the very edge.
+    vec2 e = 12.0 - near_edges(q);
     float d = 12.0 - min(max(e.x, e.y), 0.0) - length(max(e, 0.0));
-    float along = atan(c.y, c.x / aspect) / 6.2831853;
-    // Two lights run around, one after the other, and the whole edge breathes.
-    float a = 0.5 + 0.5 * cos(6.2831853 * (along - t * 0.115));
-    float b = 0.5 + 0.5 * cos(6.2831853 * (along * 2.0 + t * 0.085) + 1.3);
-    float run = clamp(pow(a, 3.0) + 0.55 * pow(b, 5.0), 0.0, 1.2);
-    float strength = 0.09 + 0.62 * run + 0.55 * u_beat * (0.45 + 0.55 * run);
-    float swell = noise(vec2(along * 26.0 + t * 0.5, t * 0.8));
-    float wide = mix(9.0, 30.0, run * 0.6 + u_beat * 0.4) * (0.65 + 0.8 * swell);
-    vec2 close = exp(-near / wide), far = exp(-near / (wide * 3.4));
-    // Two edges that meet shine into the corner together.
-    float light = ((close.x + close.y - close.x * close.y) * 0.55 + exp(-max(d, 0.0) / 2.2) * 0.75 + (far.x + far.y - far.x * far.y) * 0.17) * strength;
-    vec3 tone = mix(mix(u_first, u_second, 0.5 + 0.5 * sin(6.2831853 * along + t * 0.21)), vec3(1.0), 0.34 + 0.4 * exp(-d / 3.0));
-    sum_color += tone * light * u_edge;
+    if (d < 16.0) {
+      float along = along_edge(c);
+      sum_color += tinted(along, 0.34 + 0.4 * exp(-d / 3.0)) * exp(-max(d, 0.0) / 2.2) * 0.75 * strong(running(along)) * u_edge;
+    }
   }
-  color = vec4(sum_color, cover) * u_alpha;
+  color = vec4(sum_color, shown) * u_alpha;
 }

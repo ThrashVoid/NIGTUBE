@@ -1,6 +1,7 @@
 //! The living cover: behind moving lyrics the playing song's cover opens to the whole window,
 //! where it wanders, ripples and runs into curtains of colour, and light runs around the
 //! window's edge with the beat. One shader pass (`living.frag`) from one picture.
+use crate::gpu::{Program, Small};
 use eframe::glow::{self, HasContext};
 use std::{collections::HashMap, sync::Arc};
 
@@ -98,30 +99,10 @@ pub fn upload(gl: &glow::Context, picture: &Picture) -> Option<glow::Texture> {
     }
 }
 
-pub struct Living { program: glow::Program, vao: glow::VertexArray, pictures: HashMap<String, glow::Texture> }
+pub struct Living { program: Program, pictures: HashMap<String, glow::Texture>, rough: Option<Small>, small: bool }
 impl Living {
     pub fn new(gl: &glow::Context) -> Result<Self, String> {
-        let version = if cfg!(target_arch = "wasm32") { "#version 300 es\n" } else { "#version 330 core\n" };
-        unsafe {
-            let program = gl.create_program()?;
-            let parts = [
-                (glow::VERTEX_SHADER, format!("{version}out vec2 uv;void main(){{vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p;gl_Position=vec4(p*2.0-1.0,0,1);}}")),
-                (glow::FRAGMENT_SHADER, format!("{version}{}", include_str!("living.frag"))),
-            ];
-            let mut made = Vec::new();
-            for (kind, source) in parts {
-                let shader = gl.create_shader(kind)?;
-                gl.shader_source(shader, &source);
-                gl.compile_shader(shader);
-                if !gl.get_shader_compile_status(shader) { return Err(gl.get_shader_info_log(shader)); }
-                gl.attach_shader(program, shader);
-                made.push(shader);
-            }
-            gl.link_program(program);
-            if !gl.get_program_link_status(program) { return Err(gl.get_program_info_log(program)); }
-            for shader in made { gl.detach_shader(program, shader); gl.delete_shader(shader); }
-            Ok(Self { program, vao: gl.create_vertex_array()?, pictures: HashMap::new() })
-        }
+        Ok(Self { program: Program::new(gl, include_str!("living.frag"))?, pictures: HashMap::new(), rough: None, small: true })
     }
     fn texture(&mut self, gl: &glow::Context, picture: &Picture) -> Option<glow::Texture> {
         if let Some(t) = self.pictures.get(&picture.id) { return Some(*t); }
@@ -129,7 +110,8 @@ impl Living {
         self.pictures.insert(picture.id.clone(), t);
         Some(t)
     }
-    pub fn paint(&mut self, gl: &glow::Context, f: &Frame) {
+    /// `screen` is the window's size in pixels.
+    pub fn paint(&mut self, gl: &glow::Context, f: &Frame, screen: [i32; 2]) {
         let keep: Vec<&str> = [&f.now, &f.before].iter().filter_map(|p| p.as_ref().map(|p| p.id.as_str())).collect();
         let stale: Vec<String> = self.pictures.keys().filter(|k| !keep.contains(&k.as_str())).cloned().collect();
         for key in stale { if let Some(t) = self.pictures.remove(&key) { unsafe { gl.delete_texture(t) } } }
@@ -137,27 +119,35 @@ impl Living {
         let now = f.now.as_ref().and_then(|p| self.texture(gl, p));
         let before = f.before.as_ref().and_then(|p| self.texture(gl, p)).or(now);
         if now.is_none() && f.edge < 0.001 { return; }
+        let p = &self.program;
+        p.start(gl);
         unsafe {
-            gl.use_program(Some(self.program));
-            gl.bind_vertex_array(Some(self.vao));
-            let at = |name: &str| gl.get_uniform_location(self.program, name);
-            gl.uniform_2_f32(at("u_size").as_ref(), f.size[0], f.size[1]);
-            for (name, value) in [("u_time", f.time), ("u_mix", f.mix), ("u_open", f.open), ("u_beat", f.beat), ("u_cover", if now.is_some() { f.shown } else { 0. }), ("u_edge", f.edge), ("u_alpha", f.alpha), ("u_soft", f.soft)] {
-                gl.uniform_1_f32(at(name).as_ref(), value);
+            gl.uniform_2_f32(p.at("u_size"), f.size[0], f.size[1]);
+            for (name, value) in [("u_time", f.time), ("u_mix", f.mix), ("u_open", f.open), ("u_beat", f.beat), ("u_cover", if now.is_some() { f.shown } else { 0. }), ("u_edge", f.edge), ("u_alpha", f.alpha), ("u_soft", f.soft), ("u_rough_on", 0.)] { p.number(gl, name, value); }
+            for (name, c) in [("u_first", f.first), ("u_second", f.second)] { gl.uniform_3_f32(p.at(name), c[0], c[1], c[2]); }
+            p.picture(gl, "u_now", 0, now);
+            p.picture(gl, "u_before", 1, before);
+            for (n, name) in ["u_a", "u_b", "u_c"].into_iter().enumerate() { gl.uniform_1_i32(p.at(name), 2 + n as i32); }
+            let size = crate::gpu::shrunk(screen, 4);
+            if self.small && self.rough.as_ref().is_none_or(|s| !s.fits(size)) {
+                if let Some(old) = self.rough.take() { old.destroy(gl); }
+                gl.active_texture(glow::TEXTURE2);
+                self.rough = Small::new(gl, 3, size);
+                self.small = self.rough.is_some();
             }
-            for (name, c) in [("u_first", f.first), ("u_second", f.second)] { gl.uniform_3_f32(at(name).as_ref(), c[0], c[1], c[2]); }
-            for (unit, (name, texture)) in [("u_now", now), ("u_before", before)].into_iter().enumerate() {
-                gl.active_texture(glow::TEXTURE0 + unit as u32);
-                gl.bind_texture(glow::TEXTURE_2D, texture);
-                gl.uniform_1_i32(at(name).as_ref(), unit as i32);
+            if let Some(rough) = &self.rough {
+                gl.uniform_1_i32(p.at("u_rough"), 1);
+                rough.draw(gl, || p.draw(gl));
+                for (n, name) in ["u_a", "u_b", "u_c"].into_iter().enumerate() { p.picture(gl, name, 2 + n as u32, Some(rough.pictures[n])); }
+                p.number(gl, "u_rough_on", 1.);
             }
-            gl.draw_arrays(glow::TRIANGLES, 0, 3);
-            for unit in [1, 0] { gl.active_texture(glow::TEXTURE0 + unit); gl.bind_texture(glow::TEXTURE_2D, None); }
-            gl.bind_vertex_array(None);
-            gl.use_program(None);
+            gl.uniform_1_i32(p.at("u_rough"), 0);
         }
+        p.draw(gl);
+        crate::gpu::release(gl, 5);
+        self.program.end(gl);
     }
-    pub fn destroy(&mut self, gl: &glow::Context) { for (_, t) in self.pictures.drain() { unsafe { gl.delete_texture(t) } } unsafe { gl.delete_program(self.program); gl.delete_vertex_array(self.vao) } }
+    pub fn destroy(&mut self, gl: &glow::Context) { for (_, t) in self.pictures.drain() { unsafe { gl.delete_texture(t) } } if let Some(small) = self.rough.take() { small.destroy(gl); } self.program.destroy(gl); }
 }
 
 #[cfg(test)]
