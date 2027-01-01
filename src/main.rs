@@ -15,6 +15,9 @@ mod fourier;
 mod karaoke;
 #[cfg(feature = "desktop")]
 mod hotkeys;
+#[cfg(feature = "desktop")]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod hud;
 mod hold;
 mod icons;
 mod lyrics;
@@ -428,6 +431,13 @@ struct SkewPlay {
     /// Shortcuts that work in any app, and the one whose keys are being picked.
     #[cfg(all(windows,feature="desktop"))]
     hotkeys: Option<hotkeys::Hotkeys>,
+    /// The song over a game, and what it was last told.
+    #[cfg(all(windows,feature="desktop"))]
+    hud: Option<hud::Hud>,
+    #[cfg(all(windows,feature="desktop"))]
+    hud_told: Option<hud::Song>,
+    /// It also comes up for a moment when a shortcut changes something.
+    hud_glance: bool,
     hotkeys_on: bool,
     #[cfg(feature="desktop")]
     hotkey_table: hotkeys::Table,
@@ -653,6 +663,8 @@ impl SkewPlay {
         let lock_screen = desktop.as_ref().map(|d| lockscreen::LockScreen::new(d.window()));
         #[cfg(all(windows,feature="desktop"))]
         let overlay = desktop.as_ref().map(|d| overlay::Overlay::new(d.window()));
+        #[cfg(all(windows,feature="desktop"))]
+        let hud = desktop.as_ref().map(|d| { let (tx, ctx) = (tx.clone(), cc.egui_ctx.clone()); hud::Hud::new(d.window(), move |act| { let _ = tx.send(Message::Anywhere(act)); ctx.request_repaint(); }) });
         #[cfg(feature="desktop")]
         let (hotkeys_on, hotkey_table) = (preferences["hotkeys"].as_bool().unwrap_or(false), hotkeys::Table::load(&preferences["hotkeyKeys"]));
         #[cfg(all(windows,feature="desktop"))]
@@ -826,6 +838,11 @@ impl SkewPlay {
             desktop_place: serde_json::from_value(preferences["desktopPlace"].clone()).unwrap_or_default(),
             #[cfg(all(windows,feature="desktop"))]
             hotkeys,
+            #[cfg(all(windows,feature="desktop"))]
+            hud,
+            #[cfg(all(windows,feature="desktop"))]
+            hud_told: None,
+            hud_glance: preferences["songOverGames"].as_bool().unwrap_or(true),
             #[cfg(feature="desktop")]
             hotkeys_on,
             #[cfg(not(feature="desktop"))]
@@ -1699,7 +1716,7 @@ impl SkewPlay {
         #[cfg(all(windows,feature="desktop"))]
         if let Some(desktop)=&mut self.desktop {desktop.update(&self.snapshot);}
         #[cfg(all(windows,feature="desktop"))]
-        { self.tell_lock_screen(); self.tell_overlay(); }
+        { self.tell_lock_screen(); self.tell_overlay(); self.tell_hud(); }
         #[cfg(feature = "desktop")]
         self.tell_others();
         #[cfg(feature = "desktop")]
@@ -2199,7 +2216,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if !self.alone(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"alarmWith":self.alarm_with,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"card":self.cards.save(),"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"radioMood":self.ours.mood.name(),"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"alarmWith":self.alarm_with,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"songOverGames":self.hud_glance,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"card":self.cards.save(),"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"radioMood":self.ours.mood.name(),"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.

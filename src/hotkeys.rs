@@ -2,17 +2,17 @@
 use eframe::egui::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Act { Play, Next, Previous, Louder, Quieter, Like, Lyrics, Window, Lock }
+pub enum Act { Play, Next, Previous, Louder, Quieter, Like, Lyrics, Window, Lock, Card }
 impl Act {
-    pub const ALL: [Self; 9] = [Self::Play, Self::Next, Self::Previous, Self::Louder, Self::Quieter, Self::Like, Self::Lyrics, Self::Window, Self::Lock];
+    pub const ALL: [Self; 10] = [Self::Play, Self::Next, Self::Previous, Self::Louder, Self::Quieter, Self::Like, Self::Lyrics, Self::Window, Self::Lock, Self::Card];
     pub fn name(self) -> &'static str {
-        match self { Self::Play => "Play or pause", Self::Next => "Next song", Self::Previous => "Previous song", Self::Louder => "Louder", Self::Quieter => "Quieter", Self::Like => "Like this song", Self::Lyrics => "Lyrics on the desktop", Self::Window => "Show or hide SkewPlay", Self::Lock => "Lock this PC with lyrics" }
+        match self { Self::Play => "Play or pause", Self::Next => "Next song", Self::Previous => "Previous song", Self::Louder => "Louder", Self::Quieter => "Quieter", Self::Like => "Like this song", Self::Lyrics => "Lyrics on the desktop", Self::Window => "Show or hide SkewPlay", Self::Lock => "Lock this PC with lyrics", Self::Card => "Song and controls over a game" }
     }
     pub fn key(self) -> &'static str {
-        match self { Self::Play => "play", Self::Next => "next", Self::Previous => "previous", Self::Louder => "louder", Self::Quieter => "quieter", Self::Like => "like", Self::Lyrics => "lyrics", Self::Window => "window", Self::Lock => "lock" }
+        match self { Self::Play => "play", Self::Next => "next", Self::Previous => "previous", Self::Louder => "louder", Self::Quieter => "quieter", Self::Like => "like", Self::Lyrics => "lyrics", Self::Window => "window", Self::Lock => "lock", Self::Card => "card" }
     }
     fn usual(self) -> Keys {
-        let key = match self { Self::Play => Key::Space, Self::Next => Key::ArrowRight, Self::Previous => Key::ArrowLeft, Self::Louder => Key::ArrowUp, Self::Quieter => Key::ArrowDown, Self::Like => Key::K, Self::Lyrics => Key::L, Self::Window => Key::M, Self::Lock => Key::O };
+        let key = match self { Self::Play => Key::Space, Self::Next => Key::ArrowRight, Self::Previous => Key::ArrowLeft, Self::Louder => Key::ArrowUp, Self::Quieter => Key::ArrowDown, Self::Like => Key::K, Self::Lyrics => Key::L, Self::Window => Key::M, Self::Lock => Key::O, Self::Card => Key::G };
         Keys { ctrl: true, alt: true, shift: false, key }
     }
 }
@@ -52,7 +52,7 @@ fn code(key: Key) -> Option<u32> {
 
 /// Which keys do what. `None`: nothing does it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Table(pub [Option<Keys>; 9]);
+pub struct Table(pub [Option<Keys>; 10]);
 impl Default for Table { fn default() -> Self { Self(Act::ALL.map(|a| Some(a.usual()))) } }
 impl Table {
     pub fn load(kept: &serde_json::Value) -> Self {

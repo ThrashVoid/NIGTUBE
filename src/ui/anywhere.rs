@@ -36,11 +36,37 @@ impl SkewPlay {
         self.overlay_told = told;
     }
 
+    /// Keeps the card over games up to date.
+    #[cfg(windows)]
+    pub(crate) fn tell_hud(&mut self) {
+        let Some(hud) = &self.hud else { return };
+        let song = self.snapshot.current.as_ref().map(|t| {
+            let [r, g, b, _] = crate::theme::accent_from(self.accent).to_array();
+            crate::hud::Song {
+                id: t.id.clone(), title: crate::lyrics::clean(t).0, artist: crate::presentation::artist(t), image: t.image.clone(), playing: self.snapshot.playing,
+                liked: self.liked.get(&t.id).copied().unwrap_or(false), duration: self.snapshot.duration, volume: crate::audio::volume_percent(self.snapshot.volume) as f32, accent: [r, g, b],
+            }
+        });
+        if song == self.hud_told { return; }
+        hud.tell(song.clone());
+        self.hud_told = song;
+    }
+
     /// A shortcut was pressed, in whichever app.
     #[cfg(windows)]
     pub(crate) fn anywhere(&mut self, ctx: &egui::Context, act: Act) {
         let volume = crate::audio::volume_percent(self.snapshot.volume) as f32;
+        if let Some(hud) = &self.hud {
+            use crate::hud::Call;
+            match act {
+                Act::Card => hud.call(Call::Turn),
+                Act::Louder | Act::Quieter if self.hud_glance => hud.call(Call::Loud),
+                Act::Play | Act::Next | Act::Previous | Act::Like if self.hud_glance => hud.call(Call::Glance),
+                _ => {}
+            }
+        }
         match act {
+            Act::Card => {}
             Act::Play => self.play_pause(),
             Act::Next => self.skip(1),
             Act::Previous => self.skip(-1),
@@ -110,6 +136,8 @@ impl SkewPlay {
     pub(crate) fn hotkey_settings(&mut self, ui: &mut egui::Ui) {
         if Row::new("Shortcuts in any app", "These work whichever app you are in, also while SkewPlay is closed to the clock.").switch(ui, &mut self.hotkeys_on) { self.picking = None; self.save_preferences(); self.tell_hotkeys(); }
         if !self.hotkeys_on { return; }
+        if Row::new("Show the song when a shortcut is used", "A small card comes up over a game or another app, with buttons to click. It goes by itself.")
+            .more("It shows over games set to borderless or windowed. A game in exclusive full screen hides it.").switch(ui, &mut self.hud_glance) { self.save_preferences(); }
         #[cfg(windows)]
         let taken = self.hotkeys.as_ref().map(|h| h.taken()).unwrap_or_default();
         #[cfg(not(windows))]

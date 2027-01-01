@@ -154,7 +154,7 @@ impl Overlay {
 }
 
 #[cfg(windows)]
-mod system {
+pub(crate) mod system {
     use super::*;
     use std::{cell::Cell, time::{Duration, Instant}};
     use windows::core::{w, Result};
@@ -172,7 +172,7 @@ mod system {
             _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
         }
     }
-    fn screen(near: HWND) -> RECT {
+    pub(crate) fn screen(near: HWND) -> RECT {
         unsafe {
             let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(near, MONITOR_DEFAULTTOPRIMARY), &mut info);
@@ -180,9 +180,9 @@ mod system {
         }
     }
     /// A picture Windows can lay over the others.
-    struct Sheet { dc: HDC, bitmap: HBITMAP, old: HGDIOBJ, bits: *mut u8, size: [usize; 2] }
+    pub(crate) struct Sheet { pub dc: HDC, bitmap: HBITMAP, old: HGDIOBJ, pub bits: *mut u8, pub size: [usize; 2] }
     impl Sheet {
-        fn new(size: [usize; 2]) -> Result<Self> {
+        pub fn new(size: [usize; 2]) -> Result<Self> {
             unsafe {
                 let dc = CreateCompatibleDC(None);
                 let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: size[0] as i32, biHeight: -(size[1] as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() }, ..Default::default() };
