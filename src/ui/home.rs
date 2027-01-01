@@ -28,6 +28,8 @@ pub(crate) enum CardAction {
     Remove,
     /// Shows its file in the folder it is in.
     Reveal,
+    /// Changes what its file says about it.
+    EditInfo,
     Download,
     Radio,
     Like,

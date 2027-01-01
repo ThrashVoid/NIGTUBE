@@ -288,7 +288,7 @@ impl SkewPlay {
                     let (r, response) = ui.allocate_exact_size(Vec2::splat(size::HIT_L), egui::Sense::click());
                     buttons::glass_surface(ui, r, &response, false, size::HIT_L * 0.5);
                     if over { icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(size::ICON)), Icon::Refresh, color::TEXT); } else { icons::Change::of(ui.ctx(), response.id, !playing.paused).paint(ui.painter(), r.center(), size::ICON, color::TEXT); }
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, words.clone()));
+                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, words));
                     if response.on_hover_cursor(egui::CursorIcon::PointingHand).tip(words).clicked() { pause(&mut playing); }
                     if icons::sized(ui, Icon::Previous, "Scene before", false, size::HIT_L, size::ICON).clicked() { go = Some(true); }
                     if icons::sized(ui, Icon::Next, "Next scene", false, size::HIT_L, size::ICON).clicked() { go = Some(false); }
@@ -392,7 +392,7 @@ impl SkewPlay {
             (all.artists.len() as u64, if all.artists.len() == 1 { "artist" } else { "artists" }, "Different artists"),
             (all.streak() as u64, if all.streak() == 1 { "day in a row" } else { "days in a row" }, "The longest run of days with music"),
         ]);
-        ui.add_space(space::XXL);
+        ui.add_space(space::SECTION);
 
         let (mut chosen, mut artist) = (None, None);
         let width = ui.available_width();
@@ -419,20 +419,20 @@ impl SkewPlay {
                 self.song_menu(&response, &song.track, &mut chosen);
             }
         }
-        ui.add_space(space::XXL);
+        ui.add_space(space::SECTION);
 
         super::home::shelf_title(ui, "Top artists");
         ui.add_space(space::M);
         let columns = if width > 680. { 5 } else { 3 };
         let top = all.artists.len().min(if columns == 3 { 6 } else { 5 });
-        let wide = (width - space::M * (columns - 1) as f32) / columns as f32;
+        let wide = (width - space::GUTTER * (columns - 1) as f32) / columns as f32;
         for (row, line) in all.artists[..top].chunks(columns).enumerate() {
             let (r, _) = ui.allocate_exact_size(Vec2::new(width, (wide * 1.34).round()), egui::Sense::hover());
             for (i, one) in line.iter().enumerate() {
-                let at = Rect::from_min_size(Pos2::new(r.left() + i as f32 * (wide + space::M), r.top()), Vec2::new(wide, r.height()));
+                let at = Rect::from_min_size(Pos2::new(r.left() + i as f32 * (wide + space::GUTTER), r.top()), Vec2::new(wide, r.height()));
                 if poster(ui, at, row * columns + i, one).clicked() { artist = Some(one.name.clone()); }
             }
-            ui.add_space(space::M - ui.spacing().item_spacing.y);
+            ui.add_space(space::GUTTER - ui.spacing().item_spacing.y);
         }
 
         // Those after them, for who wants to know.
@@ -461,16 +461,16 @@ impl SkewPlay {
             }
             if buttons::pill(ui, None, if self.stats.more { "Show fewer" } else { "Show more songs and artists" }, Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.stats.more = !self.stats.more; }
         }
-        ui.add_space(space::XXL);
+        ui.add_space(space::SECTION);
 
         super::home::shelf_title(ui, "When you listened");
         ui.add_space(space::M);
         let hero = self.stats.hero.as_ref().filter(|h| h.0 == period).map(|h| &h.1);
         let two = width > 760.;
-        let wide = if two { ((width - space::L) * 0.62).round() } else { width };
+        let wide = if two { ((width - space::GUTTER) * 0.62).round() } else { width };
         let (r, _) = ui.allocate_exact_size(Vec2::new(width, 290.), egui::Sense::hover());
-        chart(ui, Rect::from_min_size(r.min, Vec2::new(wide, r.height())), shown, now, self.live, hero.map_or(theme::accent(&ctx), Hero::light));
-        let r = if two { Rect::from_min_max(Pos2::new(r.left() + wide + space::L, r.top()), r.max) } else { ui.add_space(space::L); ui.allocate_exact_size(Vec2::new(width, 290.), egui::Sense::hover()).0 };
+        chart(ui, Rect::from_min_size(r.min, Vec2::new(wide, r.height())), shown, now, self.live);
+        let r = if two { Rect::from_min_max(Pos2::new(r.left() + wide + space::GUTTER, r.top()), r.max) } else { ui.add_space(space::L); ui.allocate_exact_size(Vec2::new(width, 290.), egui::Sense::hover()).0 };
         day(ui, r, &all.hours, hero);
 
         if let Some((action, track)) = chosen { self.row_action(action, track); }
@@ -493,12 +493,12 @@ impl SkewPlay {
         let (r, _) = ui.allocate_exact_size(Vec2::new(width, (width * 0.40).clamp(330., 430.)), egui::Sense::hover());
         let response = ui.interact(r, ui.id().with("hero"), egui::Sense::hover());
         // Behind the record until it is there.
-        ui.painter().rect_filled(r, radius::XXL, color::FIELD);
+        ui.painter().rect_filled(r, radius::XL, color::FIELD);
         let Some((_, hero, since)) = self.stats.hero.as_ref().filter(|h| h.0 == period) else { return };
         let t = if self.live { since.elapsed().as_secs_f32() } else { 99. };
         if t < Hero::COMES { ui.ctx().request_repaint(); }
         let over = response.hover_pos().filter(|_| t >= Hero::COMES).and_then(|p| hero.day(r, p));
-        let foot = r.top() + hero.paint(ui.painter(), r, radius::XXL, t, over);
+        let foot = r.top() + hero.paint(ui.painter(), r, radius::XL, t, over);
         let words = (t * 2.5 - 0.6).clamp(0., 1.);
         let (ink, x, w) = (Color32::WHITE, r.left() + 32., r.width() * 0.5);
         let p = ui.painter();
@@ -564,9 +564,7 @@ fn hours(hour: usize) -> String {
     format!("{} and {}", name(hour), name(hour + 1))
 }
 fn card(ui: &egui::Ui, r: Rect) {
-    let (fill, rim) = theme::card();
-    ui.painter().rect_filled(r, radius::XL, fill);
-    ui.painter().rect_stroke(r, radius::XL, egui::Stroke::new(1_f32, rim), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(r, radius::XL, Color32::from_white_alpha(15));
 }
 /// Paints the corners around a rounded rect in the colour that is behind it.
 fn corners(p: &egui::Painter, r: Rect, round: f32, colour: Color32) {
@@ -625,15 +623,15 @@ fn first(ui: &mut egui::Ui, r: Rect, side: f32, track: &crate::model::Track, val
     let at = Rect::from_min_size(Pos2::new(r.left() + side * 0.27, r.top()), Vec2::splat(side));
     let grown = ui.ctx().animate_bool_with_time(response.id.with("over"), response.hovered(), 0.16);
     let at = at.translate(Vec2::new(0., -3. * grown));
-    theme::art_shadow(p, at, radius::M, 34.);
-    p.rect_filled(at, radius::M, color::SKELETON);
-    SkewPlay::cover(track, at.size()).corner_radius(radius::M).paint_at(ui, at);
+    theme::art_shadow(p, at, radius::L, 34.);
+    p.rect_filled(at, radius::L, color::SKELETON);
+    SkewPlay::cover(track, at.size()).corner_radius(radius::L).paint_at(ui, at);
     let (title, by) = (lyrics::clean(track).0, presentation::artist(track));
     let p = ui.painter();
     let end = theme::paint_line(p, Pos2::new(at.right(), r.top() + side + 42.), Align2::RIGHT_TOP, value, font(Type::Label), color::TEXT_2, 110.);
     theme::paint_title(p, Pos2::new(r.left(), r.top() + side + 12.), Align2::LEFT_TOP, &title, 21., if now { theme::accent(ui.ctx()) } else { color::TEXT }, at.right() - r.left());
     theme::paint_line(p, Pos2::new(r.left(), r.top() + side + 42.), Align2::LEFT_TOP, &by, font(Type::Label), color::TEXT_2, end.left() - r.left() - space::M);
-    buttons::focus_ring(ui, &response, r, radius::M);
+    buttons::focus_ring(ui, &response, r, radius::L);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{title}, {by}, {value}")));
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -734,7 +732,7 @@ fn row(ui: &mut egui::Ui, id: (&str, usize), place: usize, cover: &crate::model:
 fn step(most: f64) -> f64 { [200., 100., 50., 20., 10., 5., 2., 1., 0.5, 0.25].into_iter().map(|h| h * 3600.).find(|s| most / s >= 2.).unwrap_or(300.) }
 
 /// How long was listened on each day of a month, or in each month of a year.
-fn chart(ui: &mut egui::Ui, r: Rect, shown: &Shown, now: (i32, u32, u32), live: bool, accent: Color32) {
+fn chart(ui: &mut egui::Ui, r: Rect, shown: &Shown, now: (i32, u32, u32), live: bool) {
     let (all, period) = (&shown.all, shown.period);
     let values: &[f64] = if period.month == 0 { &all.months } else { &all.days };
     card(ui, r);
@@ -746,7 +744,7 @@ fn chart(ui: &mut egui::Ui, r: Rect, shown: &Shown, now: (i32, u32, u32), live: 
     let top = (most / step).ceil() * step;
     for i in 0..=(top / step) as usize {
         let (value, y) = (i as f64 * step, plot.bottom() - plot.height() * (i as f64 * step / top) as f32);
-        p.hline(plot.x_range(), y, egui::Stroke::new(1_f32, color::STROKE));
+        p.hline(plot.x_range(), y, egui::Stroke::new(1_f32, Color32::from_white_alpha(18)));
         let label = if value == 0. { "0".into() } else if step >= 3600. { format!("{} h", stats::count((value / 3600.) as u64)) } else { format!("{:.0} min", value / 60.) };
         p.text(Pos2::new(plot.left() - 10., y), Align2::RIGHT_CENTER, label, font(Type::Caption), color::TEXT_3);
     }
@@ -767,7 +765,7 @@ fn chart(ui: &mut egui::Ui, r: Rect, shown: &Shown, now: (i32, u32, u32), live: 
         if high > 0.5 {
             let bar = Rect::from_min_max(Pos2::new(middle - (slot * 0.5 - 1.).min(12.), plot.bottom() - high.max(2.)), Pos2::new(middle + (slot * 0.5 - 1.).min(12.), plot.bottom()));
             let round = 4f32.min(bar.height()).min(bar.width() * 0.5) as u8;
-            p.rect_filled(bar, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, if response.hovered() { theme::mix(accent, Color32::WHITE, 0.45) } else { accent });
+            p.rect_filled(bar, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, if response.hovered() { Color32::WHITE } else { Color32::from_white_alpha(190) });
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}: {}", name(i), stats::time(*value))));
         if response.hovered() { response.tip(format!("{}: {}", name(i), stats::time(*value))); }

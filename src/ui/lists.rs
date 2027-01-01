@@ -48,6 +48,7 @@ impl SkewPlay {
         #[cfg(feature = "desktop")]
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
+            if buttons::pill(ui, Some(Icon::Queue), "Smart playlists", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_smart(); }
             self.releases_button(ui);
             if buttons::pill(ui, Some(Icon::Shuffle), "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::YouTube); }
         });
@@ -99,15 +100,17 @@ impl SkewPlay {
             CardAction::Remove => self.remove_from_list(track),
             #[cfg(feature = "desktop")]
             CardAction::Reveal => if let Some(path) = crate::files::path_of(&track.id) { native::reveal(path.to_string_lossy().into()); }
+            #[cfg(feature = "desktop")]
+            CardAction::EditInfo => self.edit_song(&track),
             #[cfg(not(feature = "desktop"))]
-            CardAction::Reveal => {}
+            CardAction::Reveal | CardAction::EditInfo => {}
         }
     }
 
     /// What a song's menu can offer.
     pub(crate) fn menu_for(&self, track: &Track) -> Menu {
         let online = crate::downloadable(track);
-        let remove = if self.nav.view.page == "history" { Some("Remove from history") } else if self.nav.view.page == "collection" && self.nav.view.own && !track.entry.is_empty() { Some("Remove from this playlist") } else { None };
+        let remove = if self.nav.view.page == "history" { Some("Remove from history") } else if self.nav.view.page == "smart-list" { Some("Leave out of this playlist") } else if self.nav.view.page == "collection" && self.nav.view.own && !track.entry.is_empty() { Some("Remove from this playlist") } else { None };
         #[cfg(feature = "desktop")] let spotify = track.is_spotify() && crate::spotify::auth::signed_in();
         #[cfg(not(feature = "desktop"))] let spotify = false;
         Menu { online, spotify, remove, suggested: self.nav.view.page == "home" || self.queue_open && self.queue.is_similar(track), file: track.id.starts_with("file:"), playing: false, saved: online && self.saved(&track.id), liked: if spotify || self.library && online { Some(self.liked.get(&track.id).copied().unwrap_or(false)) } else { None } }
@@ -603,7 +606,10 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, menu:
         if menu.spotify { item(ui, Icon::Music, "Open in Spotify", CardAction::OpenLink); }
         item(ui, Icon::Link, "Copy link", CardAction::CopyLink);
     }
-    if menu.file { item(ui, Icon::Folder, "Show in folder", CardAction::Reveal); }
+    if menu.file {
+        item(ui, Icon::Edit, "Edit song info…", CardAction::EditInfo);
+        item(ui, Icon::Folder, "Show in folder", CardAction::Reveal);
+    }
     if let Some(liked) = menu.liked {
         buttons::menu_separator(ui);
         item(ui, if liked { Icon::HeartFilled } else { Icon::Heart }, if liked { "Remove like" } else { "Like" }, CardAction::Like);

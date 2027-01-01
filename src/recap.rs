@@ -734,8 +734,6 @@ impl Hero {
         ]);
         y + tall * 0.5
     }
-    /// A colour of the cover for what stands out on the page.
-    pub fn light(&self) -> Color32 { rgb(self.inks[3], 1.) }
 }
 
 #[cfg(test)]
