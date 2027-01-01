@@ -90,6 +90,10 @@ mod studio;
 #[cfg(feature="desktop")]
 #[allow(dead_code)]
 mod video;
+#[cfg(feature="desktop")]
+mod presets;
+#[cfg(feature="desktop")]
+mod lights;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
@@ -232,6 +236,10 @@ pub(crate) struct PlaylistPicker {
     pub error: String,
 }
 struct SkewPlay {
+    #[cfg(feature = "desktop")]
+    headphones: presets::Headphones,
+    #[cfg(feature = "desktop")]
+    lights: lights::Lights,
     #[cfg(feature = "desktop")]
     services: ui::services::Services,
     /// What paired phones were last told.
@@ -578,11 +586,17 @@ impl SkewPlay {
         let restored = queue::Queue::default();
         #[cfg(feature = "desktop")]
         if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") {
-            lastfm::start();
             let tx = tx.clone();
             remote::start(move |ask| { let _ = tx.send(Message::Remote(ask)); });
         }
+        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") { lastfm::start(); }
+        #[cfg(feature = "desktop")]
+        let plain = launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check");
         Self {
+            #[cfg(feature = "desktop")]
+            headphones: presets::Headphones::load(!plain),
+            #[cfg(feature = "desktop")]
+            lights: lights::Lights::load(!plain),
             #[cfg(feature = "desktop")]
             services: ui::services::Services::load(&preferences),
             #[cfg(feature = "desktop")]
@@ -1636,6 +1650,8 @@ impl SkewPlay {
             self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
             self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
         }
+        #[cfg(feature = "desktop")]
+        self.follow_sound(ctx);
         // Nothing below shows, and the icon by the clock keeps the time (see `tray`).
         if self.hidden() { return; }
         self.update_backdrop(ctx);
@@ -2269,6 +2285,14 @@ impl eframe::App for SkewPlay {
             if fixture["own"].as_bool()==Some(true){self.nav.view.own=true;for (i,t) in self.nav.view.tracks.iter_mut().enumerate(){t.entry=i.to_string();}}
             if let Some(on)=fixture["keep"].as_bool(){self.nav.view.keep=Some(Keep{id:self.nav.view.focus.as_ref().map(|f|f.id.trim_start_matches("browse:").to_owned()).unwrap_or_default(),on});}
             if fixture["ask"].as_str()==Some("rename")&&self.ask.is_none(){self.ask=Some(ui::library::Ask::Rename{id:String::new(),name:self.nav.view.title.clone()});}
+            #[cfg(feature="desktop")]
+            if let Some(wish)=fixture["headphones"].as_str().filter(|_|!self.preview_requested){
+                self.headphones.follow(&self.snapshot.audio.active);
+                if let Some(q)=wish.strip_prefix("ask:"){if self.headphones.picker.is_none(){self.headphones.ask();if let Some(p)=&mut self.headphones.picker{p.question=q.into();}}}
+                else if self.headphones.choice().is_none(){self.headphones.choose(presets::find(wish,1).0.first().copied());}
+            }
+            #[cfg(feature="desktop")]
+            if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
@@ -2352,6 +2376,8 @@ impl eframe::App for SkewPlay {
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
+        #[cfg(feature = "desktop")]
+        self.headphone_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]
         self.sign_in_frame(ctx, frame);
         #[cfg(not(all(windows,feature="desktop")))]
@@ -2386,7 +2412,7 @@ impl eframe::App for SkewPlay {
         self.save_preferences();
         self.save_session(true);
         #[cfg(feature = "desktop")]
-        spotify::quit();
+        { spotify::quit(); self.lights.end(); }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(tray)=&self.tray{tray.remove();}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {

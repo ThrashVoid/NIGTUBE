@@ -14,6 +14,12 @@ Session data is stored in Windows Credential Manager, split into credential entr
 
 Google OAuth remains available for YouTube Data API search and playlists. Previously approved Google permissions can be reviewed at https://myaccount.google.com/permissions. SkewPlay does not request broader permission automatically.
 
+## Headphones and lights
+
+Settings and Audio & effects offer ready equalizer settings for over 4,600 headphone models, remembered for each sound output (src/presets.rs). They come from the open OPRA directory; assets/headphones/README.md says how the file is made and licensed, and scripts/headphones.py makes it anew from a newer copy.
+
+Lights can follow the album's colours (src/lights.rs): devices under Windows' Dynamic Lighting, which Windows allows only while SkewPlay's window is in front; anything OpenRGB controls, through its SDK server on this computer; WLED strips, by address; and the lamps of one Philips Hue room. The Hue bridge's key is kept in Windows Credential Manager. All of them get their own look back when SkewPlay closes.
+
 ## Storage and playback
 
 Completed downloads are saved as M4A to the Windows Downloads folder, or to any folder chosen in Settings (Change folder…, also on the Downloads page), (YouTube's own AAC audio, "Title - Artist [id].m4a"). A download uses the same stream lookup as playback, including the signed-in retry when YouTube asks to confirm you're not a bot, and fetches the audio in 4 MiB ranges, so it needs neither FFmpeg nor Node.js. App preferences, download history, staging files, and legacy playback cache are under LocalAppData/NIGTUBE-Rust. Online selections play through SkewPlay's own audio engine. Only when it cannot open a song does SkewPlay fall back to the official embedded player, and the WebView2 page behind that player is opened only then and closed again 30 seconds after it was last used, so it costs no memory the rest of the time. Cover art is decoded off the UI thread, shrunk to at most 800 px, kept only as a GPU texture, and released once it has been off screen for 40 seconds. If the audio server refuses a stream (HTTP 403), SkewPlay looks the song up again with a new visitor ID and retries, last of all with yt-dlp and the signed-in session. If the connection breaks part-way through a song, or its address runs out, the song is opened again and goes on at the same sample. Local downloads open directly in the native player. MP3 export is a separate download action.
