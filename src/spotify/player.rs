@@ -166,18 +166,20 @@ fn version(said: &str, at: u64) -> Result<(String, u64)> {
 
 /// Puts the quality and the volume levelling into the player's own settings, which it reads as
 /// it starts. Everything else in them stays.
-fn write_settings(data: &Path, quality: u8, even: bool) {
+fn write_settings(data: &Path, launch: &Launch) {
     let settings = data.join("settings");
     let _ = fs::create_dir_all(&settings);
     let users = fs::read_dir(settings.join("Users")).into_iter().flatten().flatten().map(|u| u.path().join("prefs")).filter(|p| p.is_file());
     for path in std::iter::once(settings.join("prefs")).chain(users) {
         let old = fs::read_to_string(&path).unwrap_or_default();
-        let new = with_settings(&old, quality, even);
+        let new = with_settings(&old, launch.quality, launch.even, launch.fade, launch.mixing);
         if new != old { let _ = crate::store::write(&path, new.as_bytes()); }
     }
 }
-fn with_settings(old: &str, quality: u8, even: bool) -> String {
-    let ours = [("audio.play_bitrate_enumeration", quality.to_string()), ("audio.play_bitrate_non_metered_enumeration", quality.to_string()), ("audio.normalize_v2", even.to_string())];
+fn with_settings(old: &str, quality: u8, even: bool, fade: f32, mixing: bool) -> String {
+    let ours = [("audio.play_bitrate_enumeration", quality.to_string()), ("audio.play_bitrate_non_metered_enumeration", quality.to_string()), ("audio.normalize_v2", even.to_string()),
+        // In thousandths of a second. "Automix" mixes on the beat where Spotify has prepared a playlist for it.
+        ("audio.crossfade_v2", (fade >= 1.).to_string()), ("audio.crossfade.time_v2", ((fade.max(1.) * 1000.).round() as u32).to_string()), ("audio.automix", mixing.to_string())];
     let kept = old.lines().filter(|l| !ours.iter().any(|(k, _)| l.strip_prefix(k).is_some_and(|rest| rest.starts_with('='))));
     kept.map(str::to_owned).chain(ours.iter().map(|(k, v)| format!("{k}={v}"))).map(|l| l + "\n").collect()
 }
@@ -188,7 +190,7 @@ pub enum Exit { Expired, Failed }
 
 /// The player while it runs. It ends with this, and with SkewPlay however that ends.
 pub struct Running { child: Child, socket: WebSocket<TcpStream>, _job: Option<Job> }
-pub struct Launch<'a> { pub name: &'a str, pub key: &'a str, pub volume: f32, pub quality: u8, pub even: bool }
+pub struct Launch<'a> { pub name: &'a str, pub key: &'a str, pub volume: f32, pub quality: u8, pub even: bool, /** Seconds songs fade into each other. */ pub fade: f32, pub mixing: bool }
 
 impl Running {
     /// Starts the player and connects to it. Its command line holds the key, and what it prints
@@ -197,7 +199,7 @@ impl Running {
         let data = data();
         let _ = fs::create_dir_all(&data);
         for old in ["ws.port", "ws.addr"] { let _ = fs::remove_file(data.join(old)); }
-        write_settings(&data, launch.quality, launch.even);
+        write_settings(&data, launch);
         let child = hidden(exe)
             .args(["--device-name", launch.name, "--api-key", launch.key, "--ws", "127.0.0.1:0", "--cache-size", "512", "--integrator-name", "SkewPlay"])
             .args(["--initial-volume", &((launch.volume * 100.).round() as u32).min(100).to_string()])
@@ -318,8 +320,10 @@ mod tests {
     }
     #[test]
     fn its_other_settings_are_kept() {
-        let new = with_settings("a.b=1\naudio.normalize_v2=true\naudio.normalize_v2_other=x\n", 5, false);
-        assert_eq!(new, "a.b=1\naudio.normalize_v2_other=x\naudio.play_bitrate_enumeration=5\naudio.play_bitrate_non_metered_enumeration=5\naudio.normalize_v2=false\n");
-        assert_eq!(with_settings(&new, 5, false), new);
+        let new = with_settings("a.b=1\naudio.normalize_v2=true\naudio.normalize_v2_other=x\n", 5, false, 0., false);
+        assert_eq!(new, "a.b=1\naudio.normalize_v2_other=x\naudio.play_bitrate_enumeration=5\naudio.play_bitrate_non_metered_enumeration=5\naudio.normalize_v2=false\naudio.crossfade_v2=false\naudio.crossfade.time_v2=1000\naudio.automix=false\n");
+        assert_eq!(with_settings(&new, 5, false, 0., false), new);
+        let mixed = with_settings(&new, 5, true, 6., true);
+        assert!(mixed.contains("audio.crossfade_v2=true\naudio.crossfade.time_v2=6000\naudio.automix=true\n") && mixed.lines().count() == new.lines().count(), "{mixed}");
     }
 }

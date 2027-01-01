@@ -68,6 +68,12 @@ mod feed;
 mod levels;
 #[cfg(feature = "desktop")]
 mod tempo;
+#[cfg(feature = "desktop")]
+mod beats;
+#[cfg(feature = "desktop")]
+mod study;
+#[cfg(feature = "desktop")]
+mod mix;
 mod signs;
 mod vibe;
 mod theme;
@@ -2189,6 +2195,7 @@ impl SkewPlay {
         #[cfg(feature = "desktop")]
         {
             if trace::flag("--online-check") || trace::flag("--bridge-check") { return; }
+            if self.snapshot.playing { native::coming(self.queue.upcoming().into_iter().next()); }
             let queue = self.queue.fingerprint();
             if queue != self.saved_queue {
                 self.saved_queue = queue;

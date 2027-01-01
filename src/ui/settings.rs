@@ -130,7 +130,14 @@ impl SkewPlay {
             self.snapshot.audio.crossfade = fade;
             #[cfg(feature = "desktop")] crate::native::crossfade(fade);
         }
-        note(ui, "How long one song fades into the next. At 0 they play one after the other.");
+        note(ui, if self.snapshot.audio.mixing { "Smooth mixing chooses how long songs fade into each other. Your own length is used again once it is off." } else { "How long one song fades into the next. At 0 they play one after the other." });
+        ui.add_space(space::M);
+        let mut mixing = self.snapshot.audio.mixing;
+        if buttons::switch(ui, &mut mixing, "Smooth mixing").changed() {
+            self.snapshot.audio.mixing = mixing;
+            #[cfg(feature = "desktop")] crate::native::mixing(mixing);
+        }
+        note(ui, "Goes over from song to song like a DJ: on the beat, with the tempos matched when they are close, and without the silence and slow fades in between. Songs of one album follow each other without a gap. Spotify's player fades its own songs, and mixes them on the beat in playlists Spotify has prepared for it.");
         ui.add_space(space::M);
         let mut delay = self.sound_delay();
         if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 360.) { self.set_sound_delay((delay / 10.).round() * 10.); }
@@ -138,7 +145,7 @@ impl SkewPlay {
         ui.add_space(space::M);
         let mut even = self.snapshot.audio.shape.even;
         if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
-        note(ui, "Turns loud songs down, and quiet ones up a little, so you needn't reach for the volume at every song. Off, each song plays as loud as it was released.");
+        note(ui, "Turns loud songs down, and quiet ones up, so you needn't reach for the volume at every song. Songs are measured before they play; Spotify's player levels its own to the same loudness. Off, each song plays as loud as it was released.");
 
         #[cfg(feature = "desktop")]
         {
