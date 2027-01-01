@@ -2,7 +2,7 @@
 //! the window and can be saved as a video.
 use crate::buttons::{self, Kind, Tip};
 use crate::icons::{self, Icon};
-use crate::recap::{self, Recap};
+use crate::recap::{self, Hero, Recap};
 use crate::stats::{self, Period, Summary};
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::{lyrics, presentation, studio::Studio, video, SkewPlay};
@@ -13,6 +13,8 @@ use std::{path::PathBuf, sync::{mpsc, Arc}, time::{Duration, Instant}};
 struct Shown { period: Period, all: Summary, before: f64, years: Vec<i32> }
 enum News {
     Shown(Box<Shown>),
+    /// The record of a period, made after its numbers: its cover may take a moment.
+    Hero(Period, Box<Hero>),
     /// A year's recap, unless there is too little to tell.
     Recap(i32, Option<Box<Recap>>),
     Saved(Result<PathBuf, String>),
@@ -21,7 +23,7 @@ enum News {
 struct Playing { recap: Arc<Recap>, art: recap::Art, time: f32, paused: bool }
 /// A video on its way. Its pictures are drawn between those of the window.
 struct Saving { studio: Studio, art: recap::Art, recap: Arc<Recap>, next: u32, held: Option<Vec<u8>>, to: Option<mpsc::SyncSender<Vec<u8>>>, music: bool }
-const PACE: u32 = 30;
+const PACE: u32 = 60;
 /// In pixels, as phones show videos.
 const FILM: [u32; 2] = [1080, 1920];
 
@@ -32,6 +34,8 @@ pub(crate) struct State {
     /// The period that was last asked for, and as of which version.
     asked: Option<(Period, u64)>,
     shown: Option<Shown>,
+    /// Whose it is, and since when it is there.
+    hero: Option<(Period, Hero, Instant)>,
     more: bool,
     opening: bool,
     playing: Option<Playing>,
@@ -44,10 +48,18 @@ pub(crate) struct State {
 impl Default for State {
     fn default() -> Self {
         let (year, month, _) = stats::today();
-        Self { period: Period { year, month }, follower: Default::default(), on: stats::on(), asked: None, shown: None, more: false, opening: false, playing: None, saving: None, music: true, saved: None, news: mpsc::channel() }
+        // Previews name theirs: --preview-period 2026 or 2026-12.
+        let mut args = std::env::args().skip_while(|a| a != "--preview-period").skip(1);
+        let asked = args.next().and_then(|a| { let (year, month) = a.split_once('-').unwrap_or((&a, "0")); Some(Period { year: year.parse().ok()?, month: month.parse().ok()? }) });
+        Self { period: asked.unwrap_or(Period { year, month }), follower: Default::default(), on: stats::on(), asked: None, shown: None, hero: None, more: false, opening: false, playing: None, saving: None, music: true, saved: None, news: mpsc::channel() }
     }
 }
-impl State { pub fn covers_window(&self) -> bool { self.playing.is_some() } }
+impl State {
+    pub fn covers_window(&self) -> bool { self.playing.is_some() }
+    /// A video is being made, between the window's own pictures. It goes on behind other windows.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn saves(&self) -> bool { self.saving.is_some() }
+}
 
 /// Previews make the recap's video instead of a picture of the window: --preview-film <file>.
 fn film_asked() -> Option<PathBuf> { let mut args = std::env::args().skip_while(|a| a != "--preview-film"); args.next()?; args.next().map(Into::into) }
@@ -81,8 +93,10 @@ impl SkewPlay {
             let listens = stats::read(period.year);
             let last = period.step(-1);
             let before = if last.year == period.year { stats::add_up(&listens, last) } else { stats::add_up(&stats::read(last.year), last) }.seconds;
-            let _ = to.send(News::Shown(Box::new(Shown { period, all: stats::add_up(&listens, period), before, years: stats::years() })));
+            let all = stats::add_up(&listens, period);
+            let _ = to.send(News::Shown(Box::new(Shown { period, all: all.clone(), before, years: stats::years() })));
             ctx.request_repaint();
+            if all.seconds >= 1. { let _ = to.send(News::Hero(period, Box::new(Hero::new(&all)))); ctx.request_repaint(); }
         });
     }
     fn open_recap(&mut self, ctx: &egui::Context, year: i32) {
@@ -100,6 +114,11 @@ impl SkewPlay {
                     // The songs are the page's, so that one goes on to the next.
                     if self.nav.view.page == "stats" { self.nav.view.set_tracks(shown.all.songs.iter().take(50).map(|s| s.track.clone()).collect()); }
                     self.stats.shown = Some(*shown);
+                },
+                News::Hero(period, hero) => if period == self.stats.period {
+                    // One that only heard a song more goes on as it is.
+                    let since = self.stats.hero.as_ref().filter(|h| h.0 == period).map_or(Instant::now(), |h| h.2);
+                    self.stats.hero = Some((period, *hero, since));
                 },
                 News::Recap(year, recap) => {
                     self.stats.opening = false;
@@ -119,6 +138,20 @@ impl SkewPlay {
         if film_asked().is_some() && self.preview_path.is_some() {
             // Instead of a picture of the window, and once.
             self.preview_requested = true;
+            // Or single pictures of it: --preview-film <folder>/ --preview-recap 1,2.5,…
+            if let (Some(playing), Some(folder), Some(gl)) = (&self.stats.playing, film_asked().filter(|p| p.is_dir()), frame.gl()) {
+                let args: Vec<String> = std::env::args().collect();
+                let times = args.iter().position(|a| a == "--preview-recap").and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+                let mut studio = Studio::new(gl, FILM.map(|s| s / 2), FILM[0] as f32 / 720., self.look).expect("a studio");
+                let art = recap::Art::new(&studio.ctx, &playing.recap);
+                for time in times.split(',').filter_map(|t| t.parse::<f32>().ok()) {
+                    studio.draw(time as f64, |p, r| recap::paint(p, r, &playing.recap, &art, time));
+                    let _ = image::save_buffer(folder.join(format!("{time:06.2}.png")), &studio.pixels(), FILM[0] / 2, FILM[1] / 2, image::ColorType::Rgba8);
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                self.stats.saved = Some(Ok(folder));
+                return;
+            }
             if self.stats.playing.is_some() && self.stats.saving.is_none() && self.stats.saved.is_none() { self.save_video(ctx, frame); }
         }
         self.recap_view(ctx, frame);
@@ -159,7 +192,7 @@ impl SkewPlay {
         std::thread::spawn(move || {
             let all = (recap::LENGTH * PACE as f32).round() as u32;
             let result = (|| {
-                let mut film = video::Film::create(&path, video::Shape { size: FILM, pace: PACE }, if music { recap::tune() } else { Vec::new() })?;
+                let mut film = video::Film::create(&path, video::Shape { size: FILM, pace: PACE }, if music { crate::tune::make(recap::LENGTH) } else { Vec::new() })?;
                 let mut count = 0;
                 for picture in pictures { film.picture(&picture)?; count += 1; }
                 // Given up half-way: the film goes away by itself.
@@ -171,10 +204,10 @@ impl SkewPlay {
         self.stats.saving = Some(Saving { art: recap::Art::new(&studio.ctx, &recap), studio, recap, next: 0, held: None, to: Some(to), music });
     }
     fn save_picture(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        let Some(recap) = self.stats.playing.as_ref().map(|p| p.recap.clone()) else { return };
+        let Some((recap, at)) = self.stats.playing.as_ref().map(|p| (p.recap.clone(), p.recap.best(p.time))) else { return };
         let drawn = frame.gl().ok_or_else(|| "The picture needs OpenGL".to_owned()).and_then(|gl| Studio::new(gl, FILM, FILM[0] as f32 / 360., self.look)).map(|mut studio| {
             let art = recap::Art::new(&studio.ctx, &recap);
-            studio.draw(1., |p, r| recap::paint(p, r, &recap, &art, recap::PICTURE));
+            studio.draw(1., |p, r| recap::paint(p, r, &recap, &art, at));
             studio.pixels()
         });
         let (news, ctx, year) = (self.stats.news.0.clone(), ctx.clone(), recap.year);
@@ -229,7 +262,7 @@ impl SkewPlay {
             corners(ui.painter(), stage, radius::XL, back);
             // Which scene is on, and how far it is.
             let (track, done) = (stage.shrink2(Vec2::new(14., 0.)), playing.time / recap::LENGTH);
-            let ink = playing.recap.ink(playing.time);
+            let ink = Color32::WHITE;
             for (from, long) in recap::parts() {
                 let r = Rect::from_min_size(Pos2::new(track.left() + from * track.width() + 1.5, stage.top() + 12.), Vec2::new(long * track.width() - 3., 3.));
                 ui.painter().rect_filled(r, 1.5, ink.gamma_multiply(0.3));
@@ -264,7 +297,7 @@ impl SkewPlay {
                 2 => { side.horizontal_wrapped(|ui| match saving {
                     None => {
                         if buttons::pill(ui, Some(Icon::Download), "Save video", Kind::Primary, tall).clicked() { video = true; }
-                        if buttons::pill(ui, None, "Save last page as picture", Kind::Secondary, tall).clicked() { picture = true; }
+                        if buttons::pill(ui, None, "Save this page as picture", Kind::Secondary, tall).clicked() { picture = true; }
                     }
                     Some((part, ending, _)) => {
                         ui.label(text(if ending { "Finishing the video…".to_owned() } else { format!("Making the video… {:.0}%", part * 100.) }, Type::BodyStrong));
@@ -298,9 +331,16 @@ impl SkewPlay {
         self.load_stats(&ctx);
         let now = stats::today();
         let period = self.stats.period;
+        let top = ui.cursor().min;
         super::page_header(ui, "Your stats", Some("Counted by SkewPlay, and kept on this computer only"), false);
         let mut to = None;
-        ui.horizontal(|ui| {
+        // Beside the title where there is room, else below it.
+        let wide = if period.month > 0 { 384. } else { 298. };
+        let beside = ui.available_width() > wide + 330.;
+        let place = if beside { Rect::from_min_size(Pos2::new(top.x + ui.available_width() - wide, top.y + 6.), Vec2::new(wide, size::HIT)) } else { Rect::from_min_size(ui.cursor().min, Vec2::new(ui.available_width(), size::HIT)) };
+        let mut row = ui.new_child(egui::UiBuilder::new().id_salt("stats-period").max_rect(place).layout(if beside { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) }));
+        // As wide as what is in it, so that it ends where the page does.
+        row.scope(|ui| { ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = space::S;
             if buttons::chip(ui, "Month", period.month > 0).clicked() && period.month == 0 { to = Some(Period { year: period.year, month: if period.year == now.0 { now.1 } else { 12 } }); }
             if buttons::chip(ui, "Year", period.month == 0).clicked() { to = Some(Period { month: 0, ..period }); }
@@ -314,9 +354,10 @@ impl SkewPlay {
             ui.painter().text(r.center(), Align2::CENTER_CENTER, period.name(), font(Type::BodyStrong), color::TEXT);
             let there = (later.year, later.month) <= (now.0, if period.month > 0 { now.1 } else { 0 });
             if ui.add_enabled_ui(there, |ui| icons::button(ui, Icon::Forward, "Later")).inner.clicked() { to = Some(later); }
-        });
+        }); });
+        if !beside { ui.add_space(size::HIT); }
         if let Some(to) = to { self.stats.period = to; self.stats.more = false; self.load_stats(&ctx); }
-        ui.add_space(space::L);
+        if !beside { ui.add_space(space::L); }
         // Until the new one is there, the one before stays.
         let Some(shown) = self.stats.shown.take() else { return };
         self.stats_body(ui, &shown, now);
@@ -329,105 +370,165 @@ impl SkewPlay {
         // In January the year that just ended is the one to look back on.
         let current = period == Period { year: now.0, month: now.1 };
         let year = if current && now.1 == 1 && shown.years.contains(&(period.year - 1)) { period.year - 1 } else { period.year };
-        if shown.years.contains(&year) { self.recap_card(ui, year, year == now.0); ui.add_space(space::L); }
+        let recap = shown.years.contains(&year).then_some(year);
+        if self.preview_path.is_some() && crate::trace::flag("--preview-recap") && self.stats.playing.is_none() { if let Some(year) = recap { self.open_recap(&ctx, year); } }
         if all.seconds < 1. {
             ui.add_space(space::XXL);
             let (title, words) = if !self.stats.on { ("Stats are turned off", "Turn on Keep listening stats in Settings, and SkewPlay counts what you play from then on.") } else { ("No music here yet", "Play something, and SkewPlay counts your songs, artists and hours from now on.") };
             super::shell::empty_note(ui, Icon::Music, title, words);
+            if let Some(year) = recap {
+                ui.add_space(space::L);
+                let wide = buttons::pill_width(ui, true, &self.recap_words(year), size::HIT_L);
+                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::HIT_L), egui::Sense::hover());
+                self.recap_button(ui, Rect::from_center_size(r.center(), Vec2::new(wide, size::HIT_L)), year);
+            }
             return;
         }
-        // The numbers.
-        let gap = space::M;
-        let tiles = [
-            (stats::time(all.seconds), "Listened".to_owned(), if shown.before >= 60. { format!("{} in {}", stats::time(shown.before), period.step(-1).name()) } else { format!("On {}", stats::counted(all.active() as u64, "day", "days")) }),
-            (stats::count(all.plays as u64), "Plays".to_owned(), "Half a song or more".to_owned()),
-            (stats::count(all.songs.len() as u64), "Songs".to_owned(), all.peak_hour().map_or(String::new(), |h| format!("Most between {}", hours(h)))),
-            (stats::count(all.artists.len() as u64), "Artists".to_owned(), if all.streak() > 1 { format!("{} days in a row with music", all.streak()) } else { String::new() }),
-        ];
-        let columns = if ui.available_width() > 720. { 4 } else { 2 };
-        let wide = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
-        for row in tiles.chunks(columns) {
-            let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 108.), egui::Sense::hover());
-            for (i, (value, label, more)) in row.iter().enumerate() {
-                let r = Rect::from_min_size(r.min + Vec2::new(i as f32 * (wide + gap), 0.), Vec2::new(wide, r.height()));
-                card(ui, r);
-                let p = ui.painter();
-                let (x, w) = (r.left() + 18., wide - 36.);
-                theme::paint_line(p, Pos2::new(x, r.top() + 16.), Align2::LEFT_TOP, label, font(Type::Label), color::TEXT_2, w);
-                theme::paint_line(p, Pos2::new(x, r.top() + 34.), Align2::LEFT_TOP, value, font(Type::Display), color::TEXT, w);
-                theme::paint_line(p, Pos2::new(x, r.bottom() - 15.), Align2::LEFT_BOTTOM, more, font(Type::Caption), color::TEXT_3, w);
-            }
-            ui.add_space(gap - ui.spacing().item_spacing.y);
-        }
-        ui.add_space(space::S);
-        chart(ui, shown, now, self.live);
+        self.hero(ui, shown, recap);
         ui.add_space(space::XL);
+        figures(ui, &[
+            (all.plays as u64, if all.plays == 1 { "play" } else { "plays" }, "Songs you heard at least half of"),
+            (all.songs.len() as u64, if all.songs.len() == 1 { "song" } else { "songs" }, "Different songs"),
+            (all.artists.len() as u64, if all.artists.len() == 1 { "artist" } else { "artists" }, "Different artists"),
+            (all.streak() as u64, if all.streak() == 1 { "day in a row" } else { "days in a row" }, "The longest run of days with music"),
+        ]);
+        ui.add_space(space::SECTION);
 
-        // Songs and artists, side by side where there is room.
-        let most = if self.stats.more { 50 } else { 10 };
-        let two = ui.available_width() > 760.;
-        let gap = space::XL;
-        let wide = if two { (ui.available_width() - gap) * 0.5 } else { ui.available_width() };
-        let mut chosen = None;
-        let mut artist = None;
-        let songs = |ui: &mut egui::Ui, chosen: &mut Option<_>| {
-            ui.set_width(wide);
-            super::home::shelf_title(ui, "Top songs");
-            ui.add_space(space::S);
-            for (i, song) in all.songs.iter().take(most).enumerate() {
-                let plays = if song.plays > 0 { stats::counted(song.plays as u64, "play", "plays") } else { stats::time(song.seconds) };
-                let now = self.snapshot.current.as_ref().is_some_and(|t| t.id == song.track.id);
-                let response = row(ui, ("song", i), i, &song.track, &lyrics::clean(&song.track).0, &presentation::artist(&song.track), &plays, now).tip(stats::time(song.seconds));
-                if response.clicked() { *chosen = Some((super::home::CardAction::Open, song.track.clone())); }
-                let mut action = None;
-                egui::Popup::context_menu(&response).show(|ui| super::lists::row_menu(ui, &mut action, self.menu_for(&song.track)));
-                if let Some(action) = action { *chosen = Some((action, song.track.clone())); }
+        let (mut chosen, mut artist) = (None, None);
+        let width = ui.available_width();
+        super::home::shelf_title(ui, "Top songs");
+        ui.add_space(space::M);
+        // The first one large, those after it beside it or below.
+        let two = width > 680.;
+        let others = all.songs.iter().enumerate().take(5).skip(1);
+        let high = if two { (width * 0.30).clamp(220., 330.) } else { (width * 0.5).clamp(180., 260.) };
+        let (r, _) = ui.allocate_exact_size(Vec2::new(width, high + 76.), egui::Sense::hover());
+        let left = if two { Rect::from_min_size(r.min, Vec2::new(high * 1.36, r.height())) } else { r };
+        if let Some(song) = all.songs.first() { let response = first(ui, left, high, &song.track, &heard(song), self.playing_now(&song.track)); self.song_menu(&response, &song.track, &mut chosen); }
+        if two {
+            let tall = (r.height() / 4.).min(96.);
+            for (i, song) in others {
+                let at = Rect::from_min_size(Pos2::new(left.right() + space::XL, r.top() + (r.height() - 4. * tall) * 0.5 + (i - 1) as f32 * tall), Vec2::new(r.right() - left.right() - space::XL, tall)).shrink2(Vec2::new(0., 3.));
+                let response = ranked(ui, at, i, &song.track, &heard(song), self.playing_now(&song.track));
+                self.song_menu(&response, &song.track, &mut chosen);
             }
-        };
-        let artists = |ui: &mut egui::Ui, chosen: &mut Option<_>| {
-            ui.set_width(wide);
-            super::home::shelf_title(ui, "Top artists");
-            ui.add_space(space::S);
-            for (i, one) in all.artists.iter().take(most).enumerate() {
-                let cover = crate::model::Track { image: one.image.clone(), ..Default::default() };
-                let words = stats::counted(one.plays as u64, "play", "plays");
-                if row(ui, ("artist", i), i, &cover, &one.name, &words, &stats::time(one.seconds), false).clicked() { *chosen = Some(one.name.clone()); }
+        } else {
+            for (i, song) in others {
+                let (at, _) = ui.allocate_exact_size(Vec2::new(width, 84.), egui::Sense::hover());
+                let response = ranked(ui, at.shrink2(Vec2::new(0., 3.)), i, &song.track, &heard(song), self.playing_now(&song.track));
+                self.song_menu(&response, &song.track, &mut chosen);
             }
-        };
-        if two { ui.horizontal_top(|ui| { ui.spacing_mut().item_spacing.x = gap; ui.vertical(|ui| songs(ui, &mut chosen)); ui.vertical(|ui| artists(ui, &mut artist)); }); }
-        else { songs(ui, &mut chosen); ui.add_space(space::XL); artists(ui, &mut artist); }
-        if all.songs.len().max(all.artists.len()) > 10 {
-            ui.add_space(space::M);
-            if buttons::pill(ui, None, if self.stats.more { "Show fewer" } else { "Show more" }, Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.stats.more = !self.stats.more; }
         }
+        ui.add_space(space::SECTION);
+
+        super::home::shelf_title(ui, "Top artists");
+        ui.add_space(space::M);
+        let columns = if width > 680. { 5 } else { 3 };
+        let top = all.artists.len().min(if columns == 3 { 6 } else { 5 });
+        let wide = (width - space::GUTTER * (columns - 1) as f32) / columns as f32;
+        for (row, line) in all.artists[..top].chunks(columns).enumerate() {
+            let (r, _) = ui.allocate_exact_size(Vec2::new(width, (wide * 1.34).round()), egui::Sense::hover());
+            for (i, one) in line.iter().enumerate() {
+                let at = Rect::from_min_size(Pos2::new(r.left() + i as f32 * (wide + space::GUTTER), r.top()), Vec2::new(wide, r.height()));
+                if poster(ui, at, row * columns + i, one).clicked() { artist = Some(one.name.clone()); }
+            }
+            ui.add_space(space::GUTTER - ui.spacing().item_spacing.y);
+        }
+
+        // Those after them, for who wants to know.
+        if all.songs.len() > 5 || all.artists.len() > top {
+            ui.add_space(space::M);
+            if self.stats.more {
+                let two = width > 760.;
+                let wide = if two { (width - space::XL) * 0.5 } else { width };
+                let songs = |ui: &mut egui::Ui, chosen: &mut Option<_>| {
+                    ui.set_width(wide);
+                    for (i, song) in all.songs.iter().enumerate().take(50).skip(5) {
+                        let response = row(ui, ("song", i), i, &song.track, &lyrics::clean(&song.track).0, &presentation::artist(&song.track), &heard(song), self.playing_now(&song.track)).tip(stats::time(song.seconds));
+                        self.song_menu(&response, &song.track, chosen);
+                    }
+                };
+                let artists = |ui: &mut egui::Ui, chosen: &mut Option<_>| {
+                    ui.set_width(wide);
+                    for (i, one) in all.artists.iter().enumerate().take(50).skip(top) {
+                        let cover = crate::model::Track { image: one.image.clone(), ..Default::default() };
+                        if row(ui, ("artist", i), i, &cover, &one.name, &stats::counted(one.plays as u64, "play", "plays"), &stats::time(one.seconds), false).clicked() { *chosen = Some(one.name.clone()); }
+                    }
+                };
+                if two { ui.horizontal_top(|ui| { ui.spacing_mut().item_spacing.x = space::XL; ui.vertical(|ui| songs(ui, &mut chosen)); ui.vertical(|ui| artists(ui, &mut artist)); }); }
+                else { songs(ui, &mut chosen); ui.add_space(space::XL); artists(ui, &mut artist); }
+                ui.add_space(space::M);
+            }
+            if buttons::pill(ui, None, if self.stats.more { "Show fewer" } else { "Show more songs and artists" }, Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.stats.more = !self.stats.more; }
+        }
+        ui.add_space(space::SECTION);
+
+        super::home::shelf_title(ui, "When you listened");
+        ui.add_space(space::M);
+        let hero = self.stats.hero.as_ref().filter(|h| h.0 == period).map(|h| &h.1);
+        let two = width > 760.;
+        let wide = if two { ((width - space::GUTTER) * 0.62).round() } else { width };
+        let (r, _) = ui.allocate_exact_size(Vec2::new(width, 290.), egui::Sense::hover());
+        chart(ui, Rect::from_min_size(r.min, Vec2::new(wide, r.height())), shown, now, self.live);
+        let r = if two { Rect::from_min_max(Pos2::new(r.left() + wide + space::GUTTER, r.top()), r.max) } else { ui.add_space(space::L); ui.allocate_exact_size(Vec2::new(width, 290.), egui::Sense::hover()).0 };
+        day(ui, r, &all.hours, hero);
+
         if let Some((action, track)) = chosen { self.row_action(action, track); }
         // An artist's music is a search away, on whichever service it is.
         if let Some(name) = artist { self.query = name; self.search(); ctx.request_repaint(); }
     }
+    fn playing_now(&self, track: &crate::model::Track) -> bool { self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id) }
+    /// What a click on a song does, and its menu.
+    fn song_menu(&self, response: &egui::Response, track: &crate::model::Track, chosen: &mut Option<(super::home::CardAction, crate::model::Track)>) {
+        if response.clicked() { *chosen = Some((super::home::CardAction::Open, track.clone())); }
+        let mut action = None;
+        egui::Popup::context_menu(response).show(|ui| super::lists::row_menu(ui, &mut action, self.menu_for(track)));
+        if let Some(action) = action { *chosen = Some((action, track.clone())); }
+    }
 
-    /// The way to a year's recap.
-    fn recap_card(&mut self, ui: &mut egui::Ui, year: i32, so_far: bool) {
-        let ctx = ui.ctx().clone();
-        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 96.), egui::Sense::hover());
-        let accent = theme::accent(&ctx);
-        let p = ui.painter().with_clip_rect(ui.clip_rect().intersect(r));
-        p.rect_filled(r, radius::XL, theme::mix(color::FIELD, accent, 0.26));
-        // A part of the record that the recap draws.
-        let middle = Pos2::new(r.left() + 62., r.center().y);
-        for i in 0..72 {
-            let angle = i as f32 / 72. * std::f32::consts::TAU;
-            let way = Vec2::new(angle.sin(), -angle.cos());
-            let long = 4. + 13. * (0.5 + 0.5 * (i as f32 * 2.4).sin() * (i as f32 * 0.7).cos());
-            p.line_segment([middle + way * 17., middle + way * (17. + long)], egui::Stroke::new(1.5_f32, accent));
+    /// The period's record with its days around it, and how long was listened.
+    fn hero(&mut self, ui: &mut egui::Ui, shown: &Shown, recap: Option<i32>) {
+        let (all, period) = (&shown.all, shown.period);
+        let width = ui.available_width();
+        let (r, _) = ui.allocate_exact_size(Vec2::new(width, (width * 0.40).clamp(330., 430.)), egui::Sense::hover());
+        let response = ui.interact(r, ui.id().with("hero"), egui::Sense::hover());
+        // Behind the record until it is there.
+        ui.painter().rect_filled(r, radius::XL, color::FIELD);
+        let Some((_, hero, since)) = self.stats.hero.as_ref().filter(|h| h.0 == period) else { return };
+        let t = if self.live { since.elapsed().as_secs_f32() } else { 99. };
+        if t < Hero::COMES { ui.ctx().request_repaint(); }
+        let over = response.hover_pos().filter(|_| t >= Hero::COMES).and_then(|p| hero.day(r, p));
+        let foot = r.top() + hero.paint(ui.painter(), r, radius::XL, t, over);
+        let words = (t * 2.5 - 0.6).clamp(0., 1.);
+        let (ink, x, w) = (Color32::WHITE, r.left() + 32., r.width() * 0.5);
+        let p = ui.painter();
+        let line = theme::paint_line(p, Pos2::new(x, foot + 14.), Align2::LEFT_TOP, hero.unit, egui::FontId::new(24., theme::lyric()), ink.gamma_multiply(words), w);
+        let more = all.seconds - shown.before;
+        // What isn't over yet can't be held against what is.
+        let (year, month, _) = stats::today();
+        let running = period.year == year && (period.month == 0 || period.month == month);
+        let under = if running || shown.before < 60. { format!("On {}{}", stats::counted(all.active() as u64, "day", "days"), if running { " so far" } else { "" }) } else if more.abs() < 60. { format!("As much as in {}", period.step(-1).name()) } else { format!("{} {} than in {}", stats::time(more.abs()), if more > 0. { "more" } else { "less" }, period.step(-1).name()) };
+        theme::paint_line(p, Pos2::new(x, line.bottom() + 4.), Align2::LEFT_TOP, &under, font(Type::Body), ink.gamma_multiply(words * 0.78), w);
+        // The day under the pointer, in the corner above the record, so that nothing covers the beams.
+        let day = over.map(|d| (d, all.days[d]));
+        if let Some((d, seconds)) = day {
+            let (_, month, date) = stats::date(period.days().0 + d as i64);
+            let at = Pos2::new(r.right() - 28., r.top() + 22.);
+            let name = p.text(at, Align2::RIGHT_TOP, format!("{date} {}", stats::MONTHS[month as usize - 1]), egui::FontId::new(20., theme::lyric()), ink);
+            p.text(Pos2::new(at.x, name.bottom() + 2.), Align2::RIGHT_TOP, if seconds < 1. { "No music".to_owned() } else { stats::time(seconds) }, font(Type::Body), ink.gamma_multiply(0.8));
         }
-        let x = r.left() + 118.;
-        let label = if self.stats.opening { "Opening…" } else { "Play recap" };
-        let button = buttons::pill_width(ui, true, label, size::HIT_L);
-        let w = r.right() - 24. - button - 16. - x;
-        theme::paint_line(&p, Pos2::new(x, r.center().y - 1.), Align2::LEFT_BOTTOM, &format!("Your {year} recap"), font(Type::Title), color::TEXT, w);
-        theme::paint_line(&p, Pos2::new(x, r.center().y + 4.), Align2::LEFT_TOP, if so_far { "The year so far, to watch or to share as a video" } else { "Your whole year, to watch or to share as a video" }, font(Type::Label), color::TEXT_2, w);
-        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("recap-open").max_rect(Rect::from_min_size(Pos2::new(r.right() - 24. - button, r.center().y - size::HIT_L * 0.5), Vec2::new(button, size::HIT_L))));
-        if buttons::pill(&mut child, Some(Icon::Play), label, Kind::Primary, Vec2::new(button, size::HIT_L)).clicked() || self.preview_path.is_some() && crate::trace::flag("--preview-recap") && self.stats.playing.is_none() { self.open_recap(&ctx, year); }
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{} of music, {under}", stats::time(all.seconds))));
+        if let Some(year) = recap {
+            let wide = buttons::pill_width(ui, true, &self.recap_words(year), size::HIT_L);
+            self.recap_button(ui, Rect::from_min_size(Pos2::new(r.left() + 28., r.bottom() - 28. - size::HIT_L), Vec2::new(wide, size::HIT_L)), year);
+        }
+    }
+    fn recap_words(&self, year: i32) -> String { if self.stats.opening { "Opening…".into() } else { format!("Play your {year} recap") } }
+    /// The way to a year's recap.
+    fn recap_button(&mut self, ui: &mut egui::Ui, r: Rect, year: i32) {
+        let ctx = ui.ctx().clone();
+        let mut child = ui.new_child(egui::UiBuilder::new().id_salt("recap-open").max_rect(r));
+        if buttons::pill(&mut child, Some(Icon::Play), &self.recap_words(year), Kind::Primary, r.size()).clicked() { self.open_recap(&ctx, year); }
     }
 
     /// The switch in Settings.
@@ -461,9 +562,7 @@ fn hours(hour: usize) -> String {
     format!("{} and {}", name(hour), name(hour + 1))
 }
 fn card(ui: &egui::Ui, r: Rect) {
-    let (fill, rim) = theme::card();
-    ui.painter().rect_filled(r, radius::XL, fill);
-    ui.painter().rect_stroke(r, radius::XL, egui::Stroke::new(1_f32, rim), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(r, radius::XL, Color32::from_white_alpha(15));
 }
 /// Paints the corners around a rounded rect in the colour that is behind it.
 fn corners(p: &egui::Painter, r: Rect, round: f32, colour: Color32) {
@@ -479,6 +578,129 @@ fn corners(p: &egui::Painter, r: Rect, round: f32, colour: Color32) {
         let edge: Vec<Pos2> = mesh.vertices[1..].iter().map(|v| v.pos).collect();
         p.add(egui::Shape::mesh(mesh));
         p.add(egui::Shape::line(edge, egui::Stroke::new(1.5_f32, colour)));
+    }
+}
+
+fn poster_font(size: f32) -> egui::FontId { egui::FontId::new(size, egui::FontFamily::Name("poster".into())) }
+/// Poster capitals in one line, as large as `tall` where they fit `wide`. Writing that the poster's
+/// letters don't have comes in the usual bold ones.
+fn capitals(p: &egui::Painter, at: Pos2, align: Align2, words: &str, tall: f32, wide: f32, ink: Color32) -> Rect {
+    if crate::script::needs(words) { return theme::paint_line(p, at, align, words, egui::FontId::new(tall * 0.8, theme::lyric()), ink, wide); }
+    let words = words.to_uppercase();
+    let long = p.layout_no_wrap(words.clone(), poster_font(tall), ink).size().x;
+    theme::paint_line(p, at, align, &words, poster_font((tall * (wide / long.max(1.)).min(1.)).max(tall * 0.55).floor()), ink, wide)
+}
+/// How often a song was played, or for how long where no play was whole.
+fn heard(song: &stats::Song) -> String { if song.plays > 0 { stats::counted(song.plays as u64, "play", "plays") } else { stats::time(song.seconds) } }
+
+/// Large numbers beside each other, each over what it counts.
+fn figures(ui: &mut egui::Ui, all: &[(u64, &str, &str)]) {
+    let columns = if ui.available_width() > 560. { 4 } else { 2 };
+    let wide = ui.available_width() / columns as f32;
+    for row in all.chunks(columns) {
+        let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 92.), egui::Sense::hover());
+        for (i, (value, label, what)) in row.iter().enumerate() {
+            let r = Rect::from_min_size(r.min + Vec2::new(i as f32 * wide, 0.), Vec2::new(wide, r.height()));
+            let words = stats::count(*value);
+            // Figures stand on one line, whatever room the font leaves around them.
+            capitals(ui.painter(), Pos2::new(r.left(), r.top() + 64.), Align2::LEFT_BOTTOM, &words, 54., wide - space::L, color::TEXT);
+            theme::paint_line(ui.painter(), Pos2::new(r.left(), r.top() + 66.), Align2::LEFT_TOP, label, font(Type::Label), color::TEXT_2, wide - space::L);
+            let response = ui.interact(r, ui.id().with(("figure", *label)), egui::Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{words} {label}")));
+            response.tip(*what);
+        }
+    }
+}
+
+/// The song heard most: its cover in front of its place, and its name below.
+fn first(ui: &mut egui::Ui, r: Rect, side: f32, track: &crate::model::Track, value: &str, now: bool) -> egui::Response {
+    let response = ui.interact(r, ui.id().with(("song", 0)), egui::Sense::click());
+    let p = ui.painter();
+    // The cover hides a part of the figure, as in the recap.
+    p.text(Pos2::new(r.left() - 2., r.top() + side * 0.5), Align2::LEFT_CENTER, "1", poster_font((side * 1.02).round()), color::TEXT);
+    let at = Rect::from_min_size(Pos2::new(r.left() + side * 0.27, r.top()), Vec2::splat(side));
+    let grown = ui.ctx().animate_bool_with_time(response.id.with("over"), response.hovered(), 0.16);
+    let at = at.translate(Vec2::new(0., -3. * grown));
+    theme::art_shadow(p, at, radius::L, 34.);
+    p.rect_filled(at, radius::L, color::SKELETON);
+    SkewPlay::cover(track, at.size()).corner_radius(radius::L).paint_at(ui, at);
+    let (title, by) = (lyrics::clean(track).0, presentation::artist(track));
+    let p = ui.painter();
+    let end = theme::paint_line(p, Pos2::new(at.right(), r.top() + side + 42.), Align2::RIGHT_TOP, value, font(Type::Label), color::TEXT_2, 110.);
+    theme::paint_title(p, Pos2::new(r.left(), r.top() + side + 12.), Align2::LEFT_TOP, &title, 21., if now { theme::accent(ui.ctx()) } else { color::TEXT }, at.right() - r.left());
+    theme::paint_line(p, Pos2::new(r.left(), r.top() + side + 42.), Align2::LEFT_TOP, &by, font(Type::Label), color::TEXT_2, end.left() - r.left() - space::M);
+    buttons::focus_ring(ui, &response, r, radius::L);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{title}, {by}, {value}")));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+/// The songs after it: the place as a poster figure, half behind the cover.
+fn ranked(ui: &mut egui::Ui, r: Rect, place: usize, track: &crate::model::Track, value: &str, now: bool) -> egui::Response {
+    let response = ui.interact(r, ui.id().with(("song", place)), egui::Sense::click());
+    buttons::surface(ui, r, &response, now, radius::L);
+    let side = r.height() - 14.;
+    let p = ui.painter();
+    p.text(Pos2::new(r.left() + 12., r.center().y), Align2::LEFT_CENTER, (place + 1).to_string(), poster_font((side * 0.96).round()), color::TEXT);
+    let at = Rect::from_min_size(Pos2::new(r.left() + 12. + side * 0.38, r.center().y - side * 0.5), Vec2::splat(side));
+    p.rect_filled(at, radius::S, color::SKELETON);
+    SkewPlay::cover(track, at.size()).corner_radius(radius::S).paint_at(ui, at);
+    let (title, by) = (lyrics::clean(track).0, presentation::artist(track));
+    let p = ui.painter();
+    let end = theme::paint_line(p, Pos2::new(r.right() - 16., r.center().y), Align2::RIGHT_CENTER, value, font(Type::Label), color::TEXT_2, 110.);
+    let x = at.right() + space::L;
+    let w = end.left() - space::M - x;
+    theme::paint_line(p, Pos2::new(x, r.center().y), Align2::LEFT_BOTTOM, &title, font(Type::Headline), if now { theme::accent(ui.ctx()) } else { color::TEXT }, w);
+    theme::paint_line(p, Pos2::new(x, r.center().y + 3.), Align2::LEFT_TOP, &by, font(Type::Label), color::TEXT_2, w);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("{title}, {by}, {value}")));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+/// An artist as a poster: the cover of their song heard most, and their name over its foot.
+fn poster(ui: &mut egui::Ui, r: Rect, place: usize, one: &stats::Artist) -> egui::Response {
+    let response = ui.interact(r, ui.id().with(("artist", place)), egui::Sense::click());
+    ui.painter().rect_filled(r, radius::L, color::SKELETON);
+    // The middle of the square cover, a little closer under the pointer.
+    let near = 1. - 0.05 * ui.ctx().animate_bool_with_time(response.id.with("over"), response.hovered(), 0.2);
+    let part = Vec2::new(r.width() / r.height(), 1.) * near;
+    let cover = crate::model::Track { image: one.image.clone(), ..Default::default() };
+    SkewPlay::cover(&cover, Vec2::splat(r.height())).uv(Rect::from_center_size(Pos2::new(0.5, 0.5), part)).corner_radius(radius::L).paint_at(ui, r);
+    let p = ui.painter();
+    theme::foot_shade(p, r, radius::L, 0.72);
+    let (x, w, ink) = (r.left() + 14., r.width() - 28., Color32::WHITE);
+    let time = theme::paint_line(p, Pos2::new(x, r.bottom() - 13.), Align2::LEFT_BOTTOM, &stats::time(one.seconds), font(Type::Label), ink.gamma_multiply(0.8), w);
+    // As in the recap the name stands in lines; they are all as large as the longest lets them be.
+    let lines = if crate::script::needs(&one.name) { vec![one.name.clone()] } else { recap::lines(&one.name) };
+    let longest = lines.iter().map(|l| p.layout_no_wrap(l.to_uppercase(), poster_font(30.), ink).size().x).fold(1., f32::max);
+    let tall = (30. * w / longest).clamp(17., (r.width() * 0.22).min(40.)).floor();
+    let mut y = time.top() - 3.;
+    for line in lines.iter().rev() { capitals(p, Pos2::new(x, y), Align2::LEFT_BOTTOM, line, tall, w, ink); y -= (tall * 1.16).round(); }
+    buttons::focus_ring(ui, &response, r, radius::L);
+    let words = format!("{}, {}, {}", one.name, stats::counted(one.plays as u64, "play", "plays"), stats::time(one.seconds));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, words.clone()));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).tip(stats::counted(one.plays as u64, "play", "plays"))
+}
+/// The hours of the day, under the sky of the one with the most music.
+fn day(ui: &mut egui::Ui, r: Rect, all: &[f64; 24], hero: Option<&Hero>) {
+    ui.painter().rect_filled(r, radius::XL, color::FIELD);
+    let Some(hero) = hero else { return };
+    hero.sky(ui.painter(), r, radius::XL);
+    let ink = Color32::WHITE;
+    ui.painter().text(r.min + Vec2::new(22., 20.), Align2::LEFT_TOP, "Your hour", font(Type::BodyStrong), ink);
+    let plot = Rect::from_min_max(Pos2::new(r.left() + 22., r.bottom() - 110.), Pos2::new(r.right() - 22., r.bottom() - 38.));
+    let most = all.iter().copied().fold(1., f64::max);
+    let peak = all.iter().position(|v| *v == most);
+    let slot = plot.width() / 24.;
+    for (i, value) in all.iter().enumerate() {
+        let middle = plot.left() + (i as f32 + 0.5) * slot;
+        let column = Rect::from_center_size(Pos2::new(middle, plot.center().y), Vec2::new(slot, plot.height() + 24.));
+        let response = ui.interact(column, ui.id().with(("hour", i)), egui::Sense::hover());
+        let high = ((value / most) as f32 * plot.height()).max(2.);
+        let half = (slot * 0.5 - 1.).min(7.);
+        let bar = Rect::from_min_max(Pos2::new(middle - half, plot.bottom() - high), Pos2::new(middle + half, plot.bottom()));
+        let round = 4f32.min(high).min(half) as u8;
+        ui.painter().rect_filled(bar, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, ink.gamma_multiply(if peak == Some(i) || response.hovered() { 1. } else { 0.5 }));
+        if i % 6 == 0 { ui.painter().text(Pos2::new(middle, plot.bottom() + 9.), Align2::CENTER_TOP, ["12 am", "6 am", "12 pm", "6 pm"][i / 6], font(Type::Caption), ink.gamma_multiply(0.85)); }
+        let words = format!("Between {}: {}", hours(i), stats::time(*value));
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, words.clone()));
+        if response.hovered() { response.tip(words); }
     }
 }
 
@@ -508,25 +730,23 @@ fn row(ui: &mut egui::Ui, id: (&str, usize), place: usize, cover: &crate::model:
 fn step(most: f64) -> f64 { [200., 100., 50., 20., 10., 5., 2., 1., 0.5, 0.25].into_iter().map(|h| h * 3600.).find(|s| most / s >= 2.).unwrap_or(300.) }
 
 /// How long was listened on each day of a month, or in each month of a year.
-fn chart(ui: &mut egui::Ui, shown: &Shown, now: (i32, u32, u32), live: bool) {
+fn chart(ui: &mut egui::Ui, r: Rect, shown: &Shown, now: (i32, u32, u32), live: bool) {
     let (all, period) = (&shown.all, shown.period);
     let values: &[f64] = if period.month == 0 { &all.months } else { &all.days };
-    let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 232.), egui::Sense::hover());
     card(ui, r);
     let p = ui.painter();
-    p.text(r.min + Vec2::new(18., 16.), Align2::LEFT_TOP, if period.month == 0 { "Listening by month" } else { "Listening by day" }, font(Type::BodyStrong), color::TEXT);
+    p.text(r.min + Vec2::new(18., 16.), Align2::LEFT_TOP, if period.month == 0 { "By month" } else { "By day" }, font(Type::BodyStrong), color::TEXT);
     let plot = Rect::from_min_max(r.min + Vec2::new(64., 52.), r.max - Vec2::new(20., 36.));
     let most = values.iter().copied().fold(0., f64::max).max(600.);
     let step = step(most);
     let top = (most / step).ceil() * step;
     for i in 0..=(top / step) as usize {
         let (value, y) = (i as f64 * step, plot.bottom() - plot.height() * (i as f64 * step / top) as f32);
-        p.hline(plot.x_range(), y, egui::Stroke::new(1_f32, color::STROKE));
+        p.hline(plot.x_range(), y, egui::Stroke::new(1_f32, Color32::from_white_alpha(18)));
         let label = if value == 0. { "0".into() } else if step >= 3600. { format!("{} h", stats::count((value / 3600.) as u64)) } else { format!("{:.0} min", value / 60.) };
         p.text(Pos2::new(plot.left() - 10., y), Align2::RIGHT_CENTER, label, font(Type::Caption), color::TEXT_3);
     }
     let slot = plot.width() / values.len() as f32;
-    let accent = theme::accent(ui.ctx());
     let name = |i: usize| if period.month == 0 { stats::MONTHS[i].to_owned() } else { format!("{} {}", i + 1, stats::MONTHS[period.month as usize - 1]) };
     for (i, value) in values.iter().enumerate() {
         let middle = plot.left() + (i as f32 + 0.5) * slot;
@@ -543,7 +763,7 @@ fn chart(ui: &mut egui::Ui, shown: &Shown, now: (i32, u32, u32), live: bool) {
         if high > 0.5 {
             let bar = Rect::from_min_max(Pos2::new(middle - (slot * 0.5 - 1.).min(12.), plot.bottom() - high.max(2.)), Pos2::new(middle + (slot * 0.5 - 1.).min(12.), plot.bottom()));
             let round = 4f32.min(bar.height()).min(bar.width() * 0.5) as u8;
-            p.rect_filled(bar, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, if response.hovered() { theme::mix(accent, Color32::WHITE, 0.45) } else { accent });
+            p.rect_filled(bar, egui::CornerRadius { nw: round, ne: round, sw: 0, se: 0 }, if response.hovered() { Color32::WHITE } else { Color32::from_white_alpha(190) });
         }
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{}: {}", name(i), stats::time(*value))));
         if response.hovered() { response.tip(format!("{}: {}", name(i), stats::time(*value))); }

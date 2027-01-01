@@ -118,11 +118,15 @@ mod find;
 #[cfg(feature="desktop")]
 mod recap;
 #[cfg(feature="desktop")]
+mod tune;
+#[cfg(feature="desktop")]
 mod transfer;
 #[cfg(feature="desktop")]
 mod releases;
 #[cfg(feature="desktop")]
 mod spectrum;
+#[cfg(feature="desktop")]
+mod stage;
 #[cfg(feature="desktop")]
 mod studio;
 #[cfg(feature="desktop")]
@@ -2472,7 +2476,7 @@ impl eframe::App for SkewPlay {
         }
         // A window that nobody can see needn't keep the graphics card busy.
         #[cfg(all(windows, feature = "desktop"))]
-        if let Some(hwnd) = self.hwnd.filter(|_| !self.alone() && !minimized(ctx)) { window::rest_unseen(hwnd); }
+        if let Some(hwnd) = self.hwnd.filter(|_| !self.alone() && !self.stats.saves() && !minimized(ctx)) { window::rest_unseen(hwnd); }
         // Back from the taskbar by another way than its own button, winit would go on taking the
         // window for minimized, and full screen would keep the title bar.
         let small = minimized(ctx);
