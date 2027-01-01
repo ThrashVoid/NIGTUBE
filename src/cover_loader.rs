@@ -206,10 +206,23 @@ fn square(image: image::DynamicImage) -> image::DynamicImage {
     image.crop_imm((w - side) / 2, (h - side) / 2, side, side)
 }
 
+/// A cover's file, wherever it is.
+#[cfg(feature = "desktop")]
+pub fn bytes(uri: &str) -> Option<Vec<u8>> { fetch(uri).ok().map(|(bytes, _)| bytes.to_vec()) }
+/// A picture from a file of any kind, standing the way the camera was held.
+#[cfg(feature = "desktop")]
+fn upright(bytes: &[u8]) -> Option<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let way = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+    image.apply_orientation(way);
+    Some(image)
+}
 /// A cover's file as a square JPEG of at most `edge` pixels, to put inside a saved song.
 #[cfg(feature = "desktop")]
 pub fn jpeg(bytes: &[u8], edge: u32) -> Option<Vec<u8>> {
-    let image = square(image::load_from_memory(bytes).ok()?);
+    let image = square(upright(bytes)?);
     let image = if image.width() > edge { image.resize(edge, edge, image::imageops::FilterType::Triangle) } else { image };
     let mut out = std::io::Cursor::new(Vec::new());
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88).encode_image(&image.to_rgb8()).ok()?;

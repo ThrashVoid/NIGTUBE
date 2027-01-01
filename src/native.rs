@@ -125,16 +125,18 @@ pub fn custom_download_folder() -> bool {
 /// The system folder picker, starting in `start`. Blocks until the person chooses or cancels, so
 /// call it off the UI thread.
 #[cfg(windows)]
-fn pick_folder(title: &str, start: &Path) -> Option<PathBuf> {
+fn pick(title: &str, start: &Path, pictures: bool) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use windows::core::HSTRING;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
-    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
     unsafe {
         let started = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let result = (|| {
             let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
-            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+            dialog.SetOptions(if pictures { options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST } else { options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM }).ok()?;
+            if pictures { let _ = dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::w!("Pictures"), pszSpec: windows::core::w!("*.jpg;*.jpeg;*.png;*.webp") }]); }
             let _ = dialog.SetTitle(&HSTRING::from(title));
             if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(start.as_os_str()), None) { let _ = dialog.SetFolder(&item); }
             dialog.Show(None).ok()?;
@@ -149,7 +151,10 @@ fn pick_folder(title: &str, start: &Path) -> Option<PathBuf> {
     }
 }
 #[cfg(not(windows))]
-fn pick_folder(_title: &str, _start: &Path) -> Option<PathBuf> { None }
+fn pick(_title: &str, _start: &Path, _pictures: bool) -> Option<PathBuf> { None }
+fn pick_folder(title: &str, start: &Path) -> Option<PathBuf> { pick(title, start, false) }
+/// A picture for a song's cover, looked for beside the song first.
+pub fn pick_picture(start: &Path) -> Option<PathBuf> { pick("Choose a cover", start, true) }
 pub fn pick_download_folder() -> Option<PathBuf> { pick_folder("Choose where SkewPlay saves downloads", &downloads_dir()) }
 pub fn pick_music_folder() -> Option<PathBuf> { pick_folder("Choose a folder with music", &music_dir().unwrap_or_default()) }
 /// The computer's own Music folder.
@@ -802,6 +807,12 @@ fn cover_url(image: &str) -> Option<String> {
         Some((base, size)) if image.contains(".googleusercontent.com/") && size.starts_with(['w', 's']) => Some(format!("{base}=w600-h600-l90-rj")),
         _ => Some(image.into()),
     }
+}
+/// A song of the person's own got other names or another cover.
+pub fn renamed(track: &Track) {
+    let mut d = app().data.hold();
+    let d = &mut *d;
+    for song in [&mut d.current, &mut d.pending].into_iter().flatten() { if song.id == track.id { *song = track.clone(); } }
 }
 /// Takes a download off the list and its file, if any, off the computer: on Windows it goes to
 /// the Recycle Bin. A song still being saved is stopped instead, with `cancel`.
@@ -1830,7 +1841,8 @@ fn prepare_audio(media: &Media) -> Result<PreparedAudio> {
 }
 /// `renew` finds another address for a song when its own doesn't work any more.
 fn prepare_with(media: &Media, renew: impl Fn(&ResolvedStream) -> Result<ResolvedStream> + Send + 'static) -> Result<PreparedAudio> {
-    let (decoder, duration) = open_song(media)?;
+    let (mut decoder, duration) = open_song(media)?;
+    if let Media::Stream(stream) = media { decoder = crate::feel::listened(decoder, &stream.video); }
     let reopen = match media {
         // Songs get cut off: the network goes away for a moment, or the address runs out during
         // a long pause. Then the same address is tried first, and after that a new one.
@@ -1849,6 +1861,8 @@ fn prepare_with(media: &Media, renew: impl Fn(&ResolvedStream) -> Result<Resolve
     };
     Ok(PreparedAudio { feed: crate::feed::Feed::new(decoder, reopen), duration })
 }
+/// A file's sound, and its length in seconds, 0 if unknown.
+pub fn sound_of(path: &Path) -> Result<(Box<dyn crate::feed::Decode>, f64)> { open_song(&Media::File(path.into())) }
 /// Opens a song and decodes its first moment. Also returns its length in seconds, 0 if unknown.
 fn open_song(media: &Media) -> Result<(Box<dyn crate::feed::Decode>, f64)> {
     use rodio::Source;

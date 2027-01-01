@@ -145,6 +145,12 @@ All three are off until you turn them on in Settings. Discord and Last.fm each n
 
 While SkewPlay runs, it looks about once a day for new albums and singles of the artists you follow on either service, and lists them under Library, New releases. YouTube Music's artist pages only give the year, so the first look at an artist there just remembers what is already out. What was found is kept in `releases.json` in the data folder. The code is in `src/transfer.rs` and `src/releases.rs`.
 
+## Smart playlists and song info
+
+Smart playlists (Library) fill themselves by mood, speed, how often a song is played and where it comes from. Eight are ready-made, and each can be changed or deleted. SkewPlay hears the speed and mood itself (`src/feel.rs`): files on this PC and downloads are listened to quietly in the background, streamed songs while they play, and the result is kept in `song-feel.json`. Spotify plays its songs outside SkewPlay, so those have neither. The rules are in `src/smart.rs`, the lists in `smart-playlists.json`, the pages in `src/ui/smart.rs`.
+
+"Edit song info…" in the menu of a song on this PC changes the title, artist, album, year, track, genre and cover inside the file (`src/ui/songedit.rs`, `src/songinfo.rs`). "Look it up" fills them in from YouTube Music, and nothing is written before Save. Saving works on a copy, which only takes the song's place once it is complete, so a save that fails leaves the song as it was.
+
 ## Listening, downloads and upkeep
 
 Search, Home, artists, albums, playlists and radio work without an account; likes and changing playlists need the YouTube Music sign-in. The queue, the song and the place in it are kept in `queue.json` and `last-played.json` in the app's data folder and come back paused at the next start. When the queue runs out, similar songs follow (Settings > Playback, or the switch in the queue). Crossfade is set there too. The player's More menu holds the sleep timer and the mini player (Ctrl+M). Settings lists every keyboard shortcut (`src/ui/keys.rs`).

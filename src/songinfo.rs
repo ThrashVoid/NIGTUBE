@@ -52,8 +52,21 @@ fn change(tag: &mut Tag, old: &Info, new: &Info, cover: &Cover) {
 /// A copy's name is hidden, so that it never shows up among the songs.
 fn beside(path: &Path) -> Option<PathBuf> { Some(path.with_file_name(format!(".skewplay-{}-{}", std::process::id(), path.file_name()?.to_str()?))) }
 
+/// Takes away copies that were left beside a song when the computer went off in the middle of a
+/// change. The songs they were made from are whole.
+fn tidy(path: &Path) {
+    let ours = format!(".skewplay-{}-", std::process::id());
+    for file in path.parent().and_then(|f| std::fs::read_dir(f).ok()).into_iter().flatten().flatten() {
+        let name = file.file_name().to_string_lossy().into_owned();
+        let old = || file.metadata().ok().and_then(|m| m.created().or_else(|_| m.modified()).ok()).and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(3600));
+        let made = name.strip_prefix(".skewplay-").and_then(|n| n.split_once('-')).is_some_and(|(pid, _)| !pid.is_empty() && pid.bytes().all(|b| b.is_ascii_digit()));
+        if made && !name.starts_with(&ours) && old() { let _ = std::fs::remove_file(file.path()); }
+    }
+}
+
 pub fn write(path: &Path, old: &Info, new: &Info, cover: &Cover) -> Result<(), String> {
     let copy = beside(path).ok_or("This file's name can't be used.")?;
+    tidy(path);
     let done = (|| {
         let about = std::fs::metadata(path).map_err(|_| "This song isn't where it was any more.".to_owned())?;
         if about.permissions().readonly() { return Err("Windows has this file marked as read-only.".to_owned()); }
@@ -73,7 +86,8 @@ pub fn write(path: &Path, old: &Info, new: &Info, cover: &Cover) -> Result<(), S
         { let mut out = &out; let _ = out.flush(); }
         out.sync_all().map_err(|e| e.to_string())?;
         drop(out);
-        std::fs::rename(&copy, path).map_err(|_| "Another app is using this song. Close it and try again.".to_owned())
+        // A virus scanner can hold the new file for a moment.
+        crate::store::replace(&copy, path).map_err(|_| "Another app is using this song. Close it and try again.".to_owned())
     })();
     if done.is_err() { let _ = std::fs::remove_file(&copy); }
     done
@@ -138,6 +152,38 @@ mod tests {
         assert!(write(&dir.join("broken.mp3"), &Info::default(), &Info { title: "x".into(), ..Default::default() }, &Cover::Same).is_err());
         assert_eq!(std::fs::read(dir.join("broken.mp3")).unwrap(), b"not music");
         assert!(std::fs::read_dir(&dir).unwrap().flatten().all(|f| !f.file_name().to_string_lossy().starts_with('.')));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// Whatever stops a change, the song is the same to the last byte and no copy stays.
+    #[test]
+    fn a_change_that_fails_leaves_the_song_untouched() {
+        let dir = std::env::temp_dir().join(format!("skewplay-info-fails-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tone = include_bytes!("../tests/fixtures/startup-tone.m4a");
+        let (song, new) = (dir.join("song.m4a"), Info { title: "New".into(), ..Default::default() });
+        let alone = || std::fs::read_dir(&dir).unwrap().flatten().all(|f| !f.file_name().to_string_lossy().starts_with(".skewplay"));
+        // Marked as read-only.
+        std::fs::write(&song, tone).unwrap();
+        let mut may = std::fs::metadata(&song).unwrap().permissions();
+        may.set_readonly(true);
+        std::fs::set_permissions(&song, may.clone()).unwrap();
+        assert!(write(&song, &Info::default(), &new, &Cover::Same).is_err());
+        assert!(std::fs::read(&song).unwrap() == tone && alone());
+        #[allow(clippy::permissions_set_readonly_false)]
+        may.set_readonly(false);
+        std::fs::set_permissions(&song, may).unwrap();
+        // Cut off in the middle, as by a download that broke.
+        std::fs::write(&song, &tone[..tone.len() / 2]).unwrap();
+        let _ = write(&song, &Info::default(), &new, &Cover::Same);
+        assert!(alone());
+        // No longer there.
+        std::fs::remove_file(&song).unwrap();
+        assert!(write(&song, &Info::default(), &new, &Cover::Same).is_err() && !song.exists() && alone());
+        // A copy whose sound differs is never taken.
+        let (a, b) = (dir.join("a.m4a"), dir.join("b.m4a"));
+        std::fs::write(&a, tone).unwrap();
+        std::fs::write(&b, include_bytes!("../tests/fixtures/pieces.m4a")).unwrap();
+        assert!(same_sound(&a, &a).is_ok() && same_sound(&a, &b).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
