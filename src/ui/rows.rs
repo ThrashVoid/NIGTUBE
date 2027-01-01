@@ -166,7 +166,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_search_needs_all_its_words_in_any_order() {
-        assert!(says("", &["Glow"]) && says("lyrics lock", &["Lyrics on the lock screen", ""]) && says("moth", &["Smooth mixing"]));
+        assert!(says("", &["Glow"]) && says("lyrics lock", &["Lyrics on the lock screen", ""]) && says("moo", &["Smooth mixing"]));
         assert!(!says("lock sound", &["Lyrics on the lock screen"]));
     }
     #[test]

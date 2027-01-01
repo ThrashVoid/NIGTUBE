@@ -67,7 +67,7 @@ pub fn dock_plan(room: f32, nav: usize, player: bool) -> Dock {
 /// effects and the settings, as Mosaic's pill has.
 pub const PLACES: [(&str, &str); 5] = [("home", "Home"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics")];
 /// Those in Mosaic's pill; its search field stands for the search page.
-pub const PILL_PLACES: [(&str, &str); 7] = [("home", "Home"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
+pub const PILL_PLACES: [(&str, &str); 7] = [("home", "Home"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio and effects"), ("settings", "Settings")];
 
 /// The layout. `player` runs from 0 (nothing to play) to 1 as the player joins the dock.
 pub fn shell_layout(screen: Rect, look: Look, rail: bool, player: f32) -> Shell {
@@ -250,7 +250,7 @@ impl SkewPlay {
                 self.together_button(&mut centred(ui, "head-together", Pos2::new(end - space::XS, middle), size::HIT));
             }
             end -= space::XS;
-            for (id, icon, label) in [("settings", Icon::Gear, "Settings (Ctrl ,)"), ("audio", Icon::Audio, "Audio & effects")] {
+            for (id, icon, label) in [("settings", Icon::Gear, "Settings (Ctrl ,)"), ("audio", Icon::Audio, "Audio and effects")] {
                 end -= size::HIT + space::XS;
                 if icons::toggle(&mut centred(ui, ("head-place", id), Pos2::new(end, middle), size::HIT), icon, label, self.at_place(id)).clicked() { self.go_to(ctx, id); }
             }
