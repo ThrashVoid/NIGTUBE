@@ -742,6 +742,19 @@ impl Hero {
 mod tests {
     use super::*;
     #[test]
+    fn a_day_answers_to_the_pointer_on_its_beam() {
+        let mut all = Summary { days: vec![600.; 31], seconds: 18_600., ..Default::default() };
+        all.days[20] = 3600.;
+        let hero = Hero::new(&all);
+        let r = Rect::from_min_size(Pos2::new(40., 200.), Vec2::new(1000., 400.));
+        let (at, radius, turn) = Hero::record([1000., 400.]);
+        for d in 0..31 {
+            let [x, y] = stage::Page { size: [1000., 400.], round: 0. }.seen(turn.around(at, radius * 1.045, (d as f32 + 0.5) / 31. + Hero::spin(99.) / TAU));
+            assert_eq!(hero.day(r, r.min + Vec2::new(x, y - 2.)), Some(d));
+        }
+        assert_eq!(hero.day(r, r.min + Vec2::new(60., 60.)), None);
+    }
+    #[test]
     fn scenes_follow_each_other() {
         assert_eq!(SCENES.iter().sum::<u32>() as f32 * BAR, LENGTH);
         assert_eq!((scene(0.).0, scene(begins(1)).0, scene(LENGTH + 5.).0), (0, 1, 6));
