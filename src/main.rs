@@ -91,6 +91,8 @@ mod lastfm;
 #[cfg(feature="desktop")]
 mod remote;
 #[cfg(feature="desktop")]
+mod together;
+#[cfg(feature="desktop")]
 mod spotify;
 #[cfg(feature="desktop")]
 mod stats;
