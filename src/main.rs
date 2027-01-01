@@ -95,6 +95,16 @@ mod spotify;
 #[cfg(feature="desktop")]
 mod stats;
 #[cfg(feature="desktop")]
+mod matching;
+#[cfg(feature="desktop")]
+mod taste;
+#[cfg(feature="desktop")]
+mod similar;
+#[cfg(feature="desktop")]
+mod foryou;
+#[cfg(feature="desktop")]
+mod find;
+#[cfg(feature="desktop")]
 mod recap;
 #[cfg(feature="desktop")]
 mod transfer;
@@ -202,10 +212,10 @@ enum Message {
     Art(String, Option<cover_loader::Art>),
     /// The large cover of a song, for behind its lyrics.
     Picture(String, Option<Arc<living::Picture>>),
-    /// The smudged cover of a song, for the backdrop while it plays.
-    Suggestions(u64,Result<Vec<String>,String>),
-    /// Songs like the one with this id.
-    Radio(String, Result<Vec<Track>, String>),
+    /// What the service offers for the words being typed.
+    Suggestions(u64, Result<suggestions::Answer, String>),
+    /// The taste, picks, radio and search results.
+    Ours(ui::foryou::News),
     /// Whether the account likes a song.
     Liked(String, bool),
     /// The account's playlists, to add songs to.
@@ -247,7 +257,7 @@ impl Tx {
 }
 /// What a notification's button opens.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NoticeAction { Queue, Downloads, Releases, Transfer }
+pub(crate) enum NoticeAction { Queue, Downloads, Releases, Transfer, Suggest }
 /// When playback stops by itself.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Sleep { At(std::time::Instant), EndOfSong }
@@ -318,8 +328,8 @@ struct SkewPlay {
     ask: Option<ui::library::Ask>,
     /// Goes on with similar songs when the queue runs out.
     autoplay: bool,
-    /// The song whose similar songs were last asked for.
-    radio_for: String,
+    /// The person's taste, and what is suggested by it.
+    ours: ui::foryou::State,
     queue: queue::Queue,
     queue_open: bool,
     queue_drag: Option<usize>,
@@ -709,7 +719,7 @@ impl SkewPlay {
             picker: None,
             ask: None,
             autoplay: preferences["autoplay"].as_bool().unwrap_or(true),
-            radio_for: String::new(),
+            ours: ui::foryou::State::new(preferences["radioMood"].as_str().unwrap_or("")),
             queue: restored,
             queue_open: launch_args.iter().any(|a|a=="--preview-queue"),
             queue_drag: None,
@@ -779,7 +789,7 @@ impl SkewPlay {
             #[cfg(not(all(windows,feature="desktop")))]
             with_windows: false,
             quitting: false,
-            suggestions: suggestions::Suggestions::default(),
+            suggestions: suggestions::Suggestions::with_recent(ui::find::searches()),
             #[cfg(all(windows,feature="desktop"))]
             online,
             #[cfg(all(windows,feature="desktop"))]
@@ -904,7 +914,7 @@ impl SkewPlay {
     }
     fn refresh_home(&mut self) {
         self.home_epoch += 1;
-        self.home.clear();
+        self.set_service_home(Vec::new());
         self.home_profile.clear();
         self.home_error.clear();
         self.home_notice.clear();
@@ -978,33 +988,9 @@ impl SkewPlay {
     pub(crate) fn go_back(&mut self) { if self.nav.back() { self.page_changed(); } }
     pub(crate) fn go_forward(&mut self) { if self.nav.forward() { self.page_changed(); } }
     /// Keeps the search field and artwork colours in step with the page shown.
-    fn page_changed(&mut self) {
+    pub(crate) fn page_changed(&mut self) {
         if self.nav.view.page == "search" { self.query = self.nav.view.query.clone(); }
         if let Some(track) = self.featured() { self.select_art(&track); }
-    }
-    fn search(&mut self) {
-        self.query = self.query.trim().to_owned();
-        if self.query.is_empty() { return; }
-        self.suggestions.remember(&self.query);
-        // The kind stays as it was picked while the words change.
-        let kind = if self.nav.view.page == "search" { self.nav.view.kind } else { Kind::Songs };
-        // A search from the empty search page takes its place; any other adds a Back step.
-        let empty = self.nav.view.page == "search" && self.nav.view.tracks.is_empty();
-        self.search_for(kind, empty);
-    }
-    /// Looks for `kind` with the words in the search field.
-    pub(crate) fn search_for(&mut self, kind: Kind, replace: bool) {
-        #[cfg(feature = "desktop")] let spotify = self.beside_spotify() && spotify::auth::signed_in();
-        #[cfg(not(feature = "desktop"))] let spotify = false;
-        self.search_in(kind, replace, spotify);
-    }
-    pub(crate) fn search_in(&mut self, kind: Kind, replace: bool, spotify: bool) {
-        let q = self.query.clone();
-        let view = nav::View { query: q.clone(), kind, spotify, ..nav::View::page("search") };
-        self.load_view(view, replace, move || {
-            #[cfg(feature = "desktop")] { if spotify { spotify::web::search(&q, kind) } else { music::search(&q, kind) } }
-            #[cfg(not(feature = "desktop"))] { let _ = q; Err(String::new()) }
-        });
     }
     /// The next part of the search shown, once its end is near.
     pub(crate) fn search_more(&mut self) {
@@ -1123,6 +1109,8 @@ impl SkewPlay {
     }
     fn listed(&self, picked: &Track) -> Vec<Track> {
         match self.nav.view.page.as_str() {
+            // The row that the song is in; on the wall there are no rows.
+            "home" if !self.has_wall() && self.home.iter().any(|s| s.tracks.iter().any(|t| t.id == picked.id)) => self.home.iter().find(|s| s.tracks.iter().any(|t| t.id == picked.id)).map(|s| s.tracks.iter().filter(|t| !t.is_collection()).cloned().collect()).unwrap_or_default(),
             "home" => self.home.iter().flat_map(|s| s.tracks.iter()).filter(|t| !t.is_collection()).cloned().collect(),
             "downloads" => self.snapshot.jobs.iter().filter(|j| j.playable()).map(|j| j.track.clone()).collect(),
             _ => {
@@ -1164,7 +1152,8 @@ impl SkewPlay {
     }
     pub(crate) fn refuse(&mut self, track: &Track) { self.show_notice(&format!("“{}” is marked explicit, and Settings leaves those out", lyrics::clean(track).0), None); }
     /// Starts a song the queue already points at.
-    fn start(&mut self, track: Track) {
+    pub(crate) fn start(&mut self, track: Track) {
+        self.ours.owed = None;
         if !self.allowed(&track) { return self.refuse(&track); }
         if self.snapshot.current.is_none() { self.select_art(&track); }
         #[cfg(feature = "desktop")]
@@ -1202,33 +1191,6 @@ impl SkewPlay {
             self.queue.follow(&track);
         }
         if self.queue.current().is_some_and(Track::is_spotify) { self.plan_spotify(); }
-    }
-    /// Plays a song and goes on with others like it.
-    pub(crate) fn start_radio(&mut self, track: Track) {
-        let playing = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id) && !self.snapshot.finished;
-        self.queue.seed(vec![track.clone()], &track);
-        self.auto_started = false;
-        self.failures = 0;
-        self.fetch_radio(&track);
-        if playing {
-            #[cfg(feature = "desktop")] native::set_playing(true);
-        } else { self.start(track.clone()); }
-        self.show_notice(&format!("Radio from “{}”", lyrics::clean(&track).0), Some(NoticeAction::Queue));
-    }
-    fn fetch_radio(&mut self, track: &Track) {
-        if self.alone() { return; }
-        self.radio_for = track.id.clone();
-        #[cfg(feature = "desktop")]
-        {
-            let (tx, id) = (self.tx.clone(), track.id.clone());
-            std::thread::spawn(move || { let songs = music::radio(&id); let _ = tx.send(Message::Radio(id, songs)); });
-        }
-    }
-    /// Asks for similar songs once the queue's last song is playing, so they are there when it ends.
-    fn autoplay_ahead(&mut self) {
-        if !self.autoplay || self.queue.repeat != queue::Repeat::Off || self.snapshot.current.is_none() { return; }
-        let Some(track) = self.queue.current().filter(|t| t.id != self.radio_for && downloadable(t)).cloned() else { return };
-        if self.queue.upcoming().is_empty() { self.fetch_radio(&track); }
     }
     pub(crate) fn toggle_like(&mut self, track: Track) {
         let on = !self.liked.get(&track.id).copied().unwrap_or(false);
@@ -1442,7 +1404,8 @@ impl SkewPlay {
         if self.snapshot.preparing || self.snapshot.waiting { self.loading_since.get_or_insert_with(std::time::Instant::now); } else { self.loading_since = None; }
         while let Ok(message) = self.rx.try_recv() {
             match message {
-                Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
+                Message::Suggestions(generation, result) => self.suggestions.receive(generation, result),
+                Message::Ours(news) => self.ours(news),
                 #[cfg(feature = "desktop")]
                 Message::Remote(ask) => self.remote_asks(ask),
                 #[cfg(all(windows,feature="desktop"))]
@@ -1470,7 +1433,7 @@ impl SkewPlay {
                             Ok(feed) => {
                                 self.home_guest = feed.guest;
                                 self.home_profile=feed.profile;
-                                self.home = feed.shelves;
+                                self.set_service_home(feed.shelves);
                                 if done {
                                     self.home_notice.clear();
                                     // Warm once, from the final feed only, and only a few
@@ -1489,7 +1452,7 @@ impl SkewPlay {
                             }
                             Err(e) => match e.failure {
                                 // Only a signed-out/rejected session removes what is shown.
-                                music::Failure::SignedOut => { self.home.clear(); self.home_profile.clear(); self.home_notice.clear(); self.home_error = e.message; }
+                                music::Failure::SignedOut => { self.set_service_home(Vec::new()); self.home_profile.clear(); self.home_notice.clear(); self.home_error = e.message; }
                                 music::Failure::Transient => self.home_notice = e.message,
                                 music::Failure::Superseded => {}
                             },
@@ -1528,18 +1491,6 @@ impl SkewPlay {
                             view.more = None;
                             if shown { self.error = format!("The rest of this list could not be loaded. {e}"); }
                         }
-                    }
-                }
-                Message::Radio(id, result) => {
-                    // Only while that song is still the one playing at the end of the queue.
-                    let Ok(songs) = result else { continue };
-                    if self.queue.current().is_none_or(|t| t.id != id) { continue; }
-                    let clean = self.clean;
-                    self.queue.extend(songs.into_iter().filter(|t| !(clean && t.explicit)).take(40));
-                    if self.snapshot.finished {
-                        if let Some(track) = self.queue.advance(false, true) { self.auto_started = true; self.start(track); }
-                    } else {
-                        #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
                     }
                 }
                 Message::Liked(id, on) => { self.liked.insert(id, on); }
@@ -1661,6 +1612,7 @@ impl SkewPlay {
                 if self.snapshot.finished { self.sleep = None; }
             }
             else if let Some(track)=self.queue.advance(false,true){self.auto_started=true;self.start(track);}
+            else { self.ours.owed = Some(std::time::Instant::now()); }
         }
         #[cfg(feature = "desktop")]
         self.keep_time(ctx);
@@ -1737,6 +1689,7 @@ impl SkewPlay {
             }
         }
         self.autoplay_ahead();
+        self.follow_taste();
         if self.art_key.is_empty() {
             if let Some(track) = self.featured() {
                 self.select_art(&track);
@@ -1944,10 +1897,6 @@ impl SkewPlay {
         // They stay above the page, whichever was clicked last.
         for name in ["pill-back", "head", "full-tools", "dock"] { ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new(name))); }
     }
-    fn suggestion_terms(&self)->Vec<String>{
-        let tracks=self.recent.iter().map(|r|&r.track).chain(self.home.iter().flat_map(|s|s.tracks.iter())).chain(self.nav.view.tracks.iter()).chain(self.snapshot.jobs.iter().map(|j|&j.track));
-        tracks.filter(|t|!t.id.starts_with("browse:")).flat_map(|t|{let(title,_)=lyrics::clean(t);[title,presentation::artist(t)]}).collect()
-    }
     /// The playback position now.
     pub(crate) fn position(&self) -> f64 {
         if self.preview_fixture.is_some() { self.snapshot.position } else { self.snapshot.now() }
@@ -2121,7 +2070,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if !self.alone(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"radioMood":self.ours.mood.name(),"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2144,7 +2093,7 @@ impl SkewPlay {
         #[cfg(feature = "desktop")] { self.preview_path.is_some() || self.saver.is_some() }
         #[cfg(not(feature = "desktop"))] { self.preview_path.is_some() }
     }
-    fn hidden(&self) -> bool {
+    pub(crate) fn hidden(&self) -> bool {
         #[cfg(all(windows, feature = "desktop"))] { self.tray.as_ref().is_some_and(|t| t.hidden()) }
         #[cfg(not(all(windows, feature = "desktop")))] { false }
     }
@@ -2448,7 +2397,7 @@ impl eframe::App for SkewPlay {
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
-            if let Some(query)=fixture["suggestion_query"].as_str(){if self.query!=query{self.query=query.into();let local=serde_json::from_value(fixture["suggestion_items"].clone()).unwrap_or_default();self.suggestions.edit(query,local,std::time::Instant::now());self.suggestions.step(false);}}
+            self.preview_ours(&fixture);
         }
         self.update_state(ctx);
         #[cfg(all(windows, feature = "desktop"))]
