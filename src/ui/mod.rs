@@ -5,6 +5,10 @@ pub mod spotify;
 #[cfg(feature = "desktop")]
 pub mod files;
 #[cfg(feature = "desktop")]
+pub mod find;
+#[cfg(feature = "desktop")]
+pub mod foryou;
+#[cfg(feature = "desktop")]
 pub mod stats;
 #[cfg(feature = "desktop")]
 pub mod releases;
@@ -171,7 +175,7 @@ pub(crate) fn page_header(ui: &mut egui::Ui, title: &str, caption: Option<&str>,
     });
     if let Some(caption) = caption {
         ui.add_space(space::XXS);
-        ui.label(text(caption, Type::Label));
+        if crate::script::needs(caption) { crate::script::label(ui, caption, &crate::theme::font(Type::Label), crate::theme::default_color(Type::Label), egui::Sense::hover()); } else { ui.label(text(caption, Type::Label)); }
     }
     ui.add_space(space::XL);
 }

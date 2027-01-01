@@ -269,7 +269,7 @@ fn look_up(to: &dyn Service, song: &Track) -> Result2<Option<(Track, bool)>> {
 
 /// A song's title and artist. Videos carry both in their title ("Queen - Bohemian Rhapsody"), but
 /// "Stressed Out - Tiësto Remix" is a title with its edition.
-fn named(song: &Track) -> (String, String) {
+pub(crate) fn named(song: &Track) -> (String, String) {
     let edition = song.title.split_once(" - ").is_some_and(|(_, tail)| {
         let tail = format!(" {} ", plain(tail.split(['(', '[']).next().unwrap_or_default()));
         VERSIONS.iter().chain(&SAME).any(|w| tail.contains(&format!(" {w} ")))
@@ -313,9 +313,9 @@ const VERSIONS: [&str; 19] = ["live", "remix", "mix", "acoustic", "instrumental"
 const SAME: [&str; 14] = ["original mix", "remaster", "remastered", "album version", "single version", "official", "explicit", "clean", "mono", "stereo", "bonus track", "deluxe", "lyrics", "lyric video"];
 /// A title's parts: with and without what stands in brackets, and which recording it is.
 #[derive(Debug, PartialEq)]
-struct Name { full: String, short: String, versions: BTreeSet<&'static str> }
+pub(crate) struct Name { pub full: String, pub short: String, pub versions: BTreeSet<&'static str> }
 impl Name {
-    fn of(title: &str) -> Self {
+    pub fn of(title: &str) -> Self {
         // "Song (Live) - Remastered 2011" is "Song", "Live" and "Remastered 2011".
         let (mut base, mut extras, mut depth) = (String::new(), Vec::new(), 0);
         let (head, tails) = { let mut parts = title.split(" - "); (parts.next().unwrap_or_default().to_owned(), parts.map(str::to_owned).collect::<Vec<_>>()) };
@@ -345,13 +345,13 @@ impl Name {
     }
 }
 /// Everyone named as an artist.
-fn people(artist: &str) -> Vec<String> {
+pub(crate) fn people(artist: &str) -> Vec<String> {
     let mut words = artist.to_lowercase();
     for split in [" feat. ", " feat ", " ft. ", " ft ", " featuring ", " x ", " and ", " with ", "&", ";", "/", "•", "·"] { words = words.replace(split, ","); }
     words.split(',').map(plain).filter(|p| !p.is_empty()).collect()
 }
 /// How much two texts are alike, from 0 to 1, by the pairs of letters they share.
-fn alike(a: &str, b: &str) -> f32 {
+pub(crate) fn alike(a: &str, b: &str) -> f32 {
     if a == b { return if a.is_empty() { 0. } else { 1. }; }
     let pairs = |t: &str| { let c: Vec<char> = t.chars().filter(|c| !c.is_whitespace()).collect(); c.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>() };
     let (a, mut b) = (pairs(a), pairs(b));
@@ -362,7 +362,7 @@ fn alike(a: &str, b: &str) -> f32 {
 }
 
 /// The best of what a search found, and whether it is surely the same song.
-fn pick(song: &Track, found: Vec<Track>) -> Option<(Track, bool)> {
+pub(crate) fn pick(song: &Track, found: Vec<Track>) -> Option<(Track, bool)> {
     let (title, artist) = named(song);
     let (name, by) = (Name::of(&title), people(&artist));
     let length = presentation::seconds(song);

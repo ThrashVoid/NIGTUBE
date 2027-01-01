@@ -402,7 +402,7 @@ impl SkewPlay {
         }
         if let Some((action, track)) = chosen { self.row_action(action, track); }
         // An artist's music is a search away, on whichever service it is.
-        if let Some(name) = artist { self.query = name; self.search_for(crate::model::Kind::Songs, false); ctx.request_repaint(); }
+        if let Some(name) = artist { self.query = name; self.search(); ctx.request_repaint(); }
     }
 
     /// The way to a year's recap.
