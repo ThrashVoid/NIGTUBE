@@ -5,6 +5,7 @@ mod buttons;
 #[cfg(not(target_arch = "wasm32"))]
 mod cover_loader;
 mod glass;
+mod gpu;
 mod living;
 #[cfg(feature = "desktop")]
 mod alarm;
@@ -2340,7 +2341,7 @@ impl SkewPlay {
         let frame = self.living.frame([screen.width(), screen.height()], self.accent, self.secondary, self.living_cover, 1.);
         ctx.layer_painter(egui::LayerId::background()).add(egui::PaintCallback {
             rect: screen,
-            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, painter| shader.hold().paint(painter.gl(), &frame))),
+            callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |info, painter| shader.hold().paint(painter.gl(), &frame, info.screen_size_px.map(|v| v as i32)))),
         });
         if self.live && self.living.moves(playing) { ctx.request_repaint(); }
     }

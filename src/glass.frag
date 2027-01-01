@@ -1,6 +1,9 @@
 precision highp float;
 in vec2 uv;
-out vec4 color;
+layout(location = 0) out vec4 color;
+#if PART == 3
+layout(location = 1) out vec4 color_b;
+#endif
 uniform vec2 u_size;
 uniform vec2 u_pointer;
 uniform float u_time;
@@ -17,14 +20,23 @@ uniform sampler2D u_art_now;
 uniform sampler2D u_art_before;
 uniform float u_art_mix;
 uniform float u_art;
-// What this pass draws: 0 the whole window; 1 one pane of glass (the first of u_panes) over what
-// has been drawn already, which is in u_behind; 2 the backdrop once more, only along the window's
-// top and bottom, where what scrolls there melts into it.
-uniform int u_mode;
+// What this pass draws (PART, given before this text): 0 the whole window; 1 one pane of glass
+// (the first of u_panes) over what has been drawn already, which is blurred in u_behind; 2 the
+// backdrop once more, only along the window's top and bottom, where what scrolls there melts into
+// it; 3 the field, small; 4 what is behind a pane, blurred, small.
+// The field, drawn small once per step and read from there: it holds no detail, and its light is
+// costly to work out for every pixel, several times over under a pane. The second one is ready to
+// be seen, the first is not darkened yet.
+uniform sampler2D u_field;
+uniform sampler2D u_ready;
+uniform float u_field_on;
+uniform int u_count;
 uniform float u_alpha;
 // Darkens the backdrop, 0 to 1.
 uniform float u_dim;
 uniform sampler2D u_behind;
+// How much of the small picture of it is in use.
+uniform vec2 u_behind_part;
 // Where the picture of what is behind starts, and its size, in pixels of the screen.
 uniform vec4 u_behind_at;
 uniform float u_scale;
@@ -38,6 +50,7 @@ const float FIELD_CAP = 0.030;
 const float PANE_CAP = 0.031;
 
 float sdRound(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
+vec3 field(vec2 q);
 float luma(vec3 c) { return dot(pow(max(c, 0.0), vec3(2.2)), vec3(0.2126, 0.7152, 0.0722)); }
 vec3 cap(vec3 c, float most) { float l = luma(c); return l > most ? c * pow(most / l, 1.0 / 2.2) : c; }
 
@@ -58,9 +71,12 @@ vec3 cover(vec2 q) {
   return art * 0.40 + vec3(0.012, 0.012, 0.016);
 }
 
-// The field behind everything: near-black ink with broad, slowly drifting artwork light.
+// The field behind everything.
+vec3 scene(vec2 q) { return u_field_on > 0.5 ? texture(u_field, vec2(q.x, 1.0 - q.y)).rgb : field(q); }
+
+// Near-black ink with broad, slowly drifting artwork light.
 // The brightest bloom rises from the window's foot, behind the dock.
-vec3 scene(vec2 q) {
+vec3 field(vec2 q) {
   float t = u_time * 0.08;
   float aspect = u_size.x / u_size.y;
   vec2 a = q * vec2(aspect, 1.0);
@@ -75,9 +91,9 @@ vec3 scene(vec2 q) {
   float warm = exp(-length((q - vec2(0.22, 0.42) - drift) * vec2(1.2, 1.0)) * 2.2);
   float cool = exp(-length((q - vec2(0.85, 0.72) + drift) * vec2(1.0, 1.2)) * 2.5);
   vec3 ambient = ink + u_accent * warm * 0.55 + u_secondary * cool * 0.42;
-  vec3 field = mix(calm, ambient, u_immersive);
-  if (u_art < 0.001) return field;
-  return mix(field, cover(q), u_art);
+  vec3 light = mix(calm, ambient, u_immersive);
+  if (u_art < 0.001) return light;
+  return mix(light, cover(q), u_art);
 }
 
 // Frosted sample: the field averaged over a small disc (cheap blur), offset by refraction.
@@ -104,21 +120,32 @@ vec3 liquid(vec2 q, vec2 offset) {
   return sum / 8.0;
 }
 
-// What was drawn behind this pixel, blurred: its smaller copies, averaged over a disc.
-vec3 behind(vec2 offset, float reach, float level) {
-  vec2 at = gl_FragCoord.xy + vec2(offset.x, -offset.y) * u_scale - u_behind_at.xy;
+#if PART == 4
+// What was drawn there, blurred: its smaller copies, averaged over a disc.
+void main() {
+  float lq = clamp(u_liquid, 0.0, 1.0);
+  float reach = mix(26.0, 8.0, lq), level = mix(3.0, 1.6, lq) + log2(max(u_scale, 1.0));
+  vec2 at = gl_FragCoord.xy / u_behind_part * u_behind_at.zw;
   vec3 sum = vec3(0.0);
   for (int i = 0; i < 20; i++) {
     float a = float(i) * 2.399963;
     float r = sqrt((float(i) + 0.5) / 20.0) * reach * u_scale;
     sum += textureLod(u_behind, clamp((at + vec2(cos(a), sin(a)) * r) / u_behind_at.zw, 0.0, 1.0), level).rgb;
   }
-  return sum / 20.0;
+  color = vec4(sum / 20.0, 1.0);
+}
+#endif
+
+#if PART == 1
+vec3 behind(vec2 offset) {
+  vec2 at = (gl_FragCoord.xy + vec2(offset.x, -offset.y) * u_scale - u_behind_at.xy) / u_behind_at.zw * u_behind_part;
+  return texture(u_behind, clamp(at, vec2(0.5), u_behind_part - 0.5) / vec2(textureSize(u_behind, 0))).rgb;
 }
 
 // One pane that floats over the page: its blurred view of what passes under it, lifted a little,
 // with a lit rim and a soft shadow.
-void pane_over(vec2 p) {
+void main() {
+  vec2 p = vec2(uv.x, 1.0 - uv.y) * u_size;
   vec4 pane = u_panes[0];
   vec2 h = pane.zw * 0.5;
   vec2 c = pane.xy + h;
@@ -133,7 +160,7 @@ void pane_over(vec2 p) {
     vec2 n = normalize(vec2(sdRound(p - c + vec2(0.75, 0.0), h, radius) - d, sdRound(p - c + vec2(0.0, 0.75), h, radius) - d) + vec2(0.00001));
     float rim = mix(16.0, 26.0, lq);
     float bulge = 1.0 - sqrt(max(0.0, 1.0 - pow(1.0 - clamp(-d / rim, 0.0, 1.0), 2.0)));
-    vec3 seen = behind(-n * bulge * mix(14.0, 34.0, lq), mix(26.0, 8.0, lq), mix(3.0, 1.6, lq) + log2(max(u_scale, 1.0)));
+    vec3 seen = behind(-n * bulge * mix(14.0, 34.0, lq));
     float grey = dot(seen, vec3(0.299, 0.587, 0.114));
     seen = max(mix(vec3(grey), seen, 1.35), 0.0);
     float top = 1.0 - clamp((p.y - pane.y) / pane.w, 0.0, 1.0);
@@ -150,21 +177,42 @@ void pane_over(vec2 p) {
   color = vec4(glass * inside, a) * u_alpha;
 }
 
+#endif
+
+// The field as the window shows it.
+vec3 ready(vec2 q, vec3 light) {
+  vec3 bg = cap(light, FIELD_CAP);
+  // Soft vignette, darker toward the bottom.
+  bg *= 0.86 + 0.14 * (1.0 - q.y);
+  return mix(bg, bg * 0.42 + vec3(0.012, 0.012, 0.014), u_dim);
+}
+vec3 shown(vec2 q) { return u_field_on > 0.5 ? texture(u_ready, uv).rgb : ready(q, field(q)); }
+
+#if PART == 3
+void main() {
+  vec2 q = vec2(uv.x, 1.0 - uv.y);
+  vec3 light = field(q);
+  color = vec4(light, 1.0);
+  color_b = vec4(ready(q, light), 1.0);
+}
+#endif
+
+#if PART == 2
+void main() {
+  vec2 q = vec2(uv.x, 1.0 - uv.y);
+  float y = q.y * u_size.y;
+  float veil = max(1.0 - smoothstep(u_melt.x, u_melt.y, y), smoothstep(u_melt.z, u_melt.w, y)) * u_alpha;
+  color = vec4(shown(q), 1.0) * veil;
+}
+#endif
+
+#if PART == 0
 void main() {
   vec2 q = vec2(uv.x, 1.0 - uv.y);
   vec2 p = q * u_size;
-  if (u_mode == 1) { pane_over(p); return; }
-  vec3 bg = cap(scene(q), FIELD_CAP);
-  // Soft vignette, darker toward the bottom.
-  bg *= 0.86 + 0.14 * (1.0 - q.y);
-  bg = mix(bg, bg * 0.42 + vec3(0.012, 0.012, 0.014), u_dim);
-  if (u_mode == 2) {
-    float veil = max(1.0 - smoothstep(u_melt.x, u_melt.y, p.y), smoothstep(u_melt.z, u_melt.w, p.y)) * u_alpha;
-    color = vec4(bg, 1.0) * veil;
-    return;
-  }
+  vec3 bg = shown(q);
   float lq = clamp(u_liquid, 0.0, 1.0);
-  for (int i = 0; i < 8; i++) {
+  for (int i = 0; i < u_count; i++) {
     vec4 pane = u_panes[i];
     if (pane.z < 1.0) continue;
     float radius = u_radii[i];
@@ -215,3 +263,4 @@ void main() {
   float grain = fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
   color = vec4(bg + grain * 0.004, 1.0);
 }
+#endif

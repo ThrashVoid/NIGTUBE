@@ -1318,7 +1318,7 @@ impl SkewPlay {
             }
             draw(&here, 1.);
             finish();
-            let response = ui.interact(stage, egui::Id::new(("moving-lyrics", &self.lyrics_key)), egui::Sense::hover());
+            let response = ui.interact(stage, ui.id().with(("moving-lyrics", &self.lyrics_key)), egui::Sense::hover());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, active.map_or("", |i| lines[i].text.as_str())));
         } else if let Some(i) = active.filter(|&i| !empty(i)) {
             let line = make(i, stage);
@@ -1342,7 +1342,7 @@ impl SkewPlay {
             // Long after its last word a line fades, so an old one doesn't stand through a solo.
             show(line, style_on(i), &past, shutter, &|line| if animate { line.alpha = 1. - 0.75 * smooth((line.since - line.length - 3.5) / 1.5); });
             finish_in(own_paints(self, i));
-            let response = ui.interact(stage, egui::Id::new(("moving-lyrics", &self.lyrics_key)), egui::Sense::hover());
+            let response = ui.interact(stage, ui.id().with(("moving-lyrics", &self.lyrics_key)), egui::Sense::hover());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &lines[i].text));
         } else {
             // Before the words start, and in breaks: three dots that breathe.

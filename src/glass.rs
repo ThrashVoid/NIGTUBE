@@ -4,6 +4,7 @@
 //! toolbar, content, rail, the full-screen bars and the Up next card.
 //! Text and controls are drawn by egui on top, so they stay crisp. The shader caps how
 //! bright the field and panes can get, which keeps text contrast at WCAG AA (see `glass.frag`).
+use crate::gpu::{Program, Small};
 use eframe::glow::{self, HasContext};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -41,12 +42,25 @@ impl Smudge {
 pub const PANES: usize = 8;
 
 pub struct Glass {
-    program: glow::Program,
-    vao: glow::VertexArray,
+    /// One program for each part (see `glass.frag`), made when it is first needed.
+    parts: [Option<Program>; 5],
     /// Uploaded cover smudges, by track id. Only the two in use are kept.
     art: HashMap<String, glow::Texture>,
-    /// What was drawn behind the pane that is being drawn, copied off the screen.
-    behind: Option<glow::Texture>,
+    /// What was drawn behind the pane that is being drawn, copied off the screen, its size, and
+    /// the small picture it is blurred into.
+    behind: Option<(glow::Texture, [i32; 2])>,
+    blurred: Option<Small>,
+    /// The field behind everything, drawn small, and what it was drawn from.
+    field: Option<Small>,
+    drawn: Option<(Vec<f32>, [Option<glow::Texture>; 2])>,
+    /// Whether this graphics card can draw into small pictures.
+    small: bool,
+}
+
+const FIELD: usize = 3;
+const BLUR: usize = 4;
+fn part(gl: &glow::Context, n: usize) -> Result<Program, String> {
+    Program::new(gl, &format!("#define PART {n}\n{}", include_str!("glass.frag")))
 }
 
 /// What one pass draws.
@@ -90,31 +104,12 @@ pub struct Frame {
 
 impl Glass {
     pub fn new(gl: &glow::Context) -> Result<Self, String> {
-        unsafe {
-            let version = if cfg!(target_arch = "wasm32") { "#version 300 es\n" } else { "#version 330 core\n" };
-            let program = gl.create_program()?;
-            let vertex = gl.create_shader(glow::VERTEX_SHADER)?;
-            let fragment = gl.create_shader(glow::FRAGMENT_SHADER)?;
-            gl.shader_source(vertex, &format!("{version}out vec2 uv;void main(){{vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p;gl_Position=vec4(p*2.0-1.0,0,1);}}"));
-            gl.shader_source(fragment, &format!("{version}{}", include_str!("glass.frag")));
-            for shader in [vertex, fragment] {
-                gl.compile_shader(shader);
-                if !gl.get_shader_compile_status(shader) {
-                    return Err(gl.get_shader_info_log(shader));
-                }
-                gl.attach_shader(program, shader)
-            }
-            gl.link_program(program);
-            if !gl.get_program_link_status(program) {
-                return Err(gl.get_program_info_log(program));
-            }
-            for shader in [vertex, fragment] {
-                gl.detach_shader(program, shader);
-                gl.delete_shader(shader)
-            }
-            let vao = gl.create_vertex_array()?;
-            Ok(Self { program, vao, art: HashMap::new(), behind: None })
-        }
+        let mut parts = [None, None, None, None, None];
+        for n in 0..3 { parts[n] = Some(part(gl, n)?); }
+        // Without these two it still works, only slower; a pane then is see-through, not blurred.
+        for n in 3..5 { parts[n] = part(gl, n).map_err(|e| crate::trace::log("glass", e)).ok(); }
+        let small = parts[FIELD].is_some();
+        Ok(Self { parts, art: HashMap::new(), behind: None, blurred: None, field: None, drawn: None, small })
     }
 
     /// Uploads a smudge the first time it is needed, and frees ones no longer shown.
@@ -154,17 +149,24 @@ impl Glass {
         let low = screen[1] - (((y + h + ROOM) * scale) as i32).min(screen[1]);
         let high = screen[1] - (((y - ROOM) * scale) as i32).max(0);
         if right <= left || high <= low { return None; }
+        let size = [right - left, high - low];
         unsafe {
-            if self.behind.is_none() {
-                let t = gl.create_texture().ok()?;
-                gl.bind_texture(glow::TEXTURE_2D, Some(t));
-                for (key, value) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
-                    gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+            let t = match self.behind {
+                Some((t, _)) => t,
+                None => {
+                    let t = gl.create_texture().ok()?;
+                    gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                    for (key, value) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
+                        gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+                    }
+                    t
                 }
-                self.behind = Some(t);
-            }
-            gl.bind_texture(glow::TEXTURE_2D, self.behind);
-            gl.copy_tex_image_2d(glow::TEXTURE_2D, 0, glow::RGB8, left, low, right - left, high - low, 0);
+            };
+            gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            // The room for it is kept while the pane keeps its size.
+            if self.behind.is_some_and(|(_, s)| s == size) { gl.copy_tex_sub_image_2d(glow::TEXTURE_2D, 0, 0, 0, left, low, size[0], size[1]); }
+            else { gl.copy_tex_image_2d(glow::TEXTURE_2D, 0, glow::RGB8, left, low, size[0], size[1], 0); }
+            self.behind = Some((t, size));
             gl.generate_mipmap(glow::TEXTURE_2D);
         }
         Some([left as f32, low as f32, (right - left) as f32, (high - low) as f32])
@@ -186,43 +188,82 @@ impl Glass {
         unsafe { gl.active_texture(glow::TEXTURE2) }
         let behind = if f.pass == Pass::Over { self.look_behind(gl, f, scale, screen) } else { None };
         if f.pass == Pass::Over && behind.is_none() { return; }
-        unsafe {
-            gl.use_program(Some(self.program));
-            gl.bind_vertex_array(Some(self.vao));
-            let at = |name: &str| gl.get_uniform_location(self.program, name);
-            gl.uniform_2_f32(at("u_size").as_ref(), f.size[0], f.size[1]);
-            gl.uniform_2_f32(at("u_pointer").as_ref(), f.pointer[0], f.pointer[1]);
-            gl.uniform_1_f32(at("u_time").as_ref(), f.time);
-            gl.uniform_1_f32(at("u_immersive").as_ref(), f.immersive);
-            gl.uniform_1_f32(at("u_liquid").as_ref(), f.liquid);
-            gl.uniform_3_f32(at("u_accent").as_ref(), f.accent[0], f.accent[1], f.accent[2]);
-            gl.uniform_3_f32(at("u_secondary").as_ref(), f.secondary[0], f.secondary[1], f.secondary[2]);
+        let amount = if now.is_some() { f.art_amount } else { 0. };
+        let count = f.panes.iter().rposition(|p| p[2] >= 1.).map_or(0, |n| n + 1);
+        let set = |p: &Program| unsafe {
+            p.start(gl);
+            gl.uniform_2_f32(p.at("u_size"), f.size[0], f.size[1]);
+            gl.uniform_2_f32(p.at("u_pointer"), f.pointer[0], f.pointer[1]);
+            for (name, v) in [("u_time", f.time), ("u_immersive", f.immersive), ("u_liquid", f.liquid), ("u_alpha", f.alpha), ("u_dim", f.dim), ("u_scale", scale), ("u_art", amount), ("u_art_mix", f.art_mix), ("u_field_on", 0.)] { p.number(gl, name, v); }
+            gl.uniform_3_f32(p.at("u_accent"), f.accent[0], f.accent[1], f.accent[2]);
+            gl.uniform_3_f32(p.at("u_secondary"), f.secondary[0], f.secondary[1], f.secondary[2]);
             let flat: Vec<f32> = f.panes.iter().flatten().copied().collect();
-            gl.uniform_4_f32_slice(at("u_panes[0]").as_ref(), &flat);
-            gl.uniform_1_f32_slice(at("u_radii[0]").as_ref(), &f.radii);
-            gl.uniform_1_i32(at("u_mode").as_ref(), match f.pass { Pass::Window => 0, Pass::Over => 1, Pass::Melt(_) => 2 });
-            gl.uniform_1_f32(at("u_alpha").as_ref(), f.alpha);
-            gl.uniform_1_f32(at("u_dim").as_ref(), f.dim);
-            gl.uniform_1_f32(at("u_scale").as_ref(), scale);
-            gl.uniform_1_i32(at("u_behind").as_ref(), 2);
-            if let Some([x, y, w, h]) = behind { gl.uniform_4_f32(at("u_behind_at").as_ref(), x, y, w, h); }
-            if let Pass::Melt([a, b, c, d]) = f.pass { gl.uniform_4_f32(at("u_melt").as_ref(), a, b, c, d); }
-            let amount = if now.is_some() { f.art_amount } else { 0. };
-            gl.uniform_1_f32(at("u_art").as_ref(), amount);
-            gl.uniform_1_f32(at("u_art_mix").as_ref(), f.art_mix);
-            for (unit, (name, texture)) in [("u_art_now", now), ("u_art_before", before)].into_iter().enumerate() {
-                gl.active_texture(glow::TEXTURE0 + unit as u32);
-                gl.bind_texture(glow::TEXTURE_2D, texture);
-                gl.uniform_1_i32(at(name).as_ref(), unit as i32);
-            }
-            gl.draw_arrays(glow::TRIANGLES, 0, 3);
-            for unit in [2, 1, 0] {
-                gl.active_texture(glow::TEXTURE0 + unit);
-                gl.bind_texture(glow::TEXTURE_2D, None);
-            }
-            gl.bind_vertex_array(None);
-            gl.use_program(None);
+            gl.uniform_4_f32_slice(p.at("u_panes"), &flat);
+            gl.uniform_1_f32_slice(p.at("u_radii"), &f.radii);
+            gl.uniform_1_i32(p.at("u_count"), count as i32);
+            if let Some([x, y, w, h]) = behind { gl.uniform_4_f32(p.at("u_behind_at"), x, y, w, h); }
+            if let Pass::Melt([a, b, c, d]) = f.pass { gl.uniform_4_f32(p.at("u_melt"), a, b, c, d); }
+            p.picture(gl, "u_art_now", 0, now);
+            p.picture(gl, "u_art_before", 1, before);
+            for (name, unit) in [("u_behind", 2), ("u_field", 3), ("u_ready", 4)] { gl.uniform_1_i32(p.at(name), unit); }
+        };
+        unsafe { gl.active_texture(glow::TEXTURE3) }
+        if f.pass != Pass::Over && self.small { self.draw_field(gl, f, amount, [now, before], screen, &set); }
+        let under = behind.and_then(|b| self.blur(gl, [b[2] as i32, b[3] as i32], if f.liquid > 0.5 { 2 } else { 4 }, scale, &set));
+        let n = match f.pass { Pass::Window => 0, Pass::Over => 1, Pass::Melt(_) => 2 };
+        let Some(p) = &self.parts[n] else { return };
+        set(p);
+        if let Some(small) = self.field.as_ref().filter(|_| f.pass != Pass::Over) {
+            p.picture(gl, "u_field", 3, Some(small.pictures[0]));
+            p.picture(gl, "u_ready", 4, Some(small.pictures[1]));
+            p.number(gl, "u_field_on", 1.);
         }
+        if let Some([_, _, w, h]) = behind {
+            let (picture, size) = match under { Some((t, size)) => (Some(t), size.map(|v| v as f32)), None => (self.behind.map(|b| b.0), [w, h]) };
+            p.picture(gl, "u_behind", 2, picture);
+            unsafe { gl.uniform_2_f32(p.at("u_behind_part"), size[0], size[1]); }
+        }
+        p.draw(gl);
+        p.end(gl);
+        crate::gpu::release(gl, 5);
+    }
+
+    /// Draws the field behind everything, if it changed since the last time.
+    fn draw_field(&mut self, gl: &glow::Context, f: &Frame, amount: f32, art: [Option<glow::Texture>; 2], screen: [i32; 2], set: &impl Fn(&Program)) {
+        let size = crate::gpu::shrunk(screen, 8);
+        if self.field.as_ref().is_none_or(|s| !s.fits(size)) {
+            if let Some(old) = self.field.take() { old.destroy(gl); }
+            (self.field, self.drawn) = (Small::new(gl, 2, size), None);
+            self.small = self.field.is_some();
+        }
+        let (Some(small), Some(p)) = (&self.field, &self.parts[FIELD]) else { return };
+        let mut from = vec![f.size[0], f.size[1], f.time, f.immersive, amount, f.art_mix, f.dim];
+        from.extend(f.accent);
+        from.extend(f.secondary);
+        let from = (from, art);
+        if self.drawn.as_ref() == Some(&from) { return; }
+        set(p);
+        small.draw(gl, || p.draw(gl));
+        self.drawn = Some(from);
+    }
+
+    /// Blurs what is behind a pane, into a picture `by` times smaller. Gives it and how much of it is used.
+    fn blur(&mut self, gl: &glow::Context, size: [i32; 2], by: i32, scale: f32, set: &impl Fn(&Program)) -> Option<(glow::Texture, [i32; 2])> {
+        let p = self.parts[BLUR].as_ref()?;
+        let size = crate::gpu::shrunk(size, by * (scale.round() as i32).max(1));
+        // Panes of several sizes share it: it only grows.
+        if self.blurred.as_ref().is_none_or(|s| s.size()[0] < size[0] || s.size()[1] < size[1]) {
+            let had = self.blurred.as_ref().map_or([0, 0], |s| s.size());
+            if let Some(old) = self.blurred.take() { old.destroy(gl); }
+            self.blurred = Small::new(gl, 1, [0, 1].map(|n| (size[n].max(had[n]) + 31) / 32 * 32));
+            if self.blurred.is_none() { self.parts[BLUR] = None; return None; }
+        }
+        let small = self.blurred.as_ref()?;
+        set(p);
+        p.picture(gl, "u_behind", 2, self.behind.map(|b| b.0));
+        unsafe { gl.uniform_2_f32(p.at("u_behind_part"), size[0] as f32, size[1] as f32); }
+        small.draw_part(gl, size, || p.draw(gl));
+        Some((small.pictures[0], size))
     }
 
     pub fn destroy(&mut self, gl: &glow::Context) {
@@ -230,9 +271,9 @@ impl Glass {
             for (_, t) in self.art.drain() {
                 gl.delete_texture(t)
             }
-            if let Some(t) = self.behind.take() { gl.delete_texture(t) }
-            gl.delete_program(self.program);
-            gl.delete_vertex_array(self.vao)
+            if let Some((t, _)) = self.behind.take() { gl.delete_texture(t) }
         }
+        for small in [self.field.take(), self.blurred.take()].into_iter().flatten() { small.destroy(gl); }
+        for p in self.parts.iter().flatten() { p.destroy(gl); }
     }
 }
