@@ -43,7 +43,7 @@ fn wait(what: &str, seconds: u64, is: impl Fn() -> bool) {
     while !is() { assert!(Instant::now() < end, "{what} didn't happen"); std::thread::sleep(Duration::from_millis(10)); }
 }
 fn song(id: &str) -> Track { Track { id: id.into(), title: id.into(), ..Default::default() } }
-fn playing(room: &Room, id: &str, position: f64) -> Now { Now { song: Some(song(id)), playing: true, moving: true, position, at: room.time(), speed: 1., length: 200., then: String::new() } }
+fn playing(room: &Room, id: &str, position: f64) -> Now { Now { song: Some(song(id)), playing: true, moving: true, position, at: room.time(), speed: 1., length: 200. } }
 fn host() -> Friend { let mut h = Friend::new(None, "Maya"); h.until("the room", 15, |n| *n == News::In { host: true }); h }
 fn join(code: &str, name: &str) -> Friend { let mut f = Friend::new(Some(code), name); f.until("getting in", 15, |n| *n == News::In { host: false }); f }
 
@@ -63,25 +63,25 @@ fn friends_hear_the_same_place_and_ask_for_changes() {
     for f in [&a, &b] { assert!((place(f) - place(&h)).abs() < 0.03, "{} and {}", place(f), place(&h)); assert_eq!(f.room.queue().1, [song("BBBBBBBBBBB")]); }
     assert!(place(&h) > 42.);
     a.room.ask(Ask::Seek(10.));
-    h.until("the wish", 5, |n| *n == News::Asked("Ana".into(), Ask::Seek(10.)));
+    h.until("the wish", 5, |n| matches!(n, News::Asked(who, Ask::Seek(to)) if who.name == "Ana" && who.id == a.room.me() && *to == 10.));
+    h.room.did(&a.room.me(), "went to 0:10");
+    b.until("what Ana did", 5, |n| *n == News::Did("Ana went to 0:10".into()));
     h.room.plays(playing(&h.room, "AAAAAAAAAAA", 10.));
     b.until("the jump", 5, |n| *n == News::Changed);
     wait("the jump", 5, || (place(&b) - place(&h)).abs() < 0.03 && place(&b) < 12.);
     a.room.how(How::Without);
     wait("how Ana does", 5, || b.room.people()[1].how == How::Without);
-    b.room.rename("Benny");
-    wait("the new name", 5, || a.names()[2] == "Benny");
     // Without leave to change things, a wish goes nowhere.
     h.room.set_rules(Rules { shared: false, closed: true });
     wait("the rules", 5, || !a.room.may() && h.room.may());
-    a.room.ask(Ask::Next);
+    a.room.ask(Ask::Next(String::new()));
     std::thread::sleep(Duration::from_millis(300));
     assert!(!h.news.try_iter().any(|n| matches!(n, News::Asked(..))));
     let mut c = Friend::new(Some(&h.code()), "Cem");
     assert!(matches!(c.until("the closed door", 15, |n| matches!(n, News::Over(_))), News::Over(why) if why.contains("closed")));
     h.room.remove(&b.room.me());
     assert!(matches!(b.until("the end", 5, |n| matches!(n, News::Over(_))), News::Over(why) if why.contains("removed")));
-    a.until("Ben going", 5, |n| *n == News::Went("Benny".into()));
+    a.until("Ben going", 5, |n| *n == News::Went("Ben".into()));
     a.room.leave(false);
     assert_eq!(a.until("leaving", 5, |n| matches!(n, News::Over(_))), News::Over(String::new()));
     h.until("Ana going", 5, |n| *n == News::Went("Ana".into()));
@@ -137,3 +137,38 @@ fn a_code_nobody_uses_says_so() {
 }
 /// Since when the tests run, for the times they print.
 fn started() -> Instant { static AT: OnceLock<Instant> = OnceLock::new(); *AT.get_or_init(Instant::now) }
+/// For trying two copies of the app by hand without the internet: start this, then each app with
+/// `SKEWPLAY_RELAY=http://127.0.0.1:47999`.
+#[test]
+#[ignore = "runs until it is stopped"]
+fn a_relay_to_try_apps_with() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        use iroh_relay::server::{RelayConfig, Server, ServerConfig};
+        let mut config: ServerConfig = Default::default();
+        config.relay = Some(RelayConfig::new(([127, 0, 0, 1], 47999)));
+        let _server = Server::spawn(config).await.unwrap();
+        std::future::pending::<()>().await
+    });
+}
+/// The way real friends meet, which needs the internet.
+#[test]
+#[ignore = "uses the public relays"]
+fn friends_meet_over_the_public_relays() {
+    let wait = |room: &Room, what: &str, is: &dyn Fn(&Room) -> bool| { let t = Instant::now(); while !is(room) { assert!(t.elapsed() < Duration::from_secs(30), "{what} didn't happen"); std::thread::sleep(Duration::from_millis(20)); } };
+    for (letter, address) in code::places() {
+        let started = Instant::now();
+        let host = Room::enter(None, "Maya", Rules::default(), |_| {});
+        wait(&host, "the room", &|r| r.inside());
+        let code = host.shown_code().unwrap();
+        let friend = Room::enter(Code::find(&code), "Ana", Rules::default(), |_| {});
+        wait(&friend, "getting in", &|r| r.inside() && r.trip().is_some());
+        host.plays(Now { song: Some(song("AAAAAAAAAAA")), playing: true, moving: true, position: 42., at: host.time(), speed: 1., length: 200. });
+        wait(&friend, "the song", &|r| r.now().song.is_some());
+        std::thread::sleep(Duration::from_secs(2));
+        let apart = friend.now().place(friend.time()) - host.now().place(host.time());
+        println!("{letter} {address}: met in {:?} at {}…, {:.0} ms there and back, {:.1} ms apart", started.elapsed(), &code[..1], friend.trip().unwrap() * 1000., apart * 1000.);
+        assert!(apart.abs() < 0.05);
+        friend.close();
+        host.close();
+    }
+}

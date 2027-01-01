@@ -33,7 +33,11 @@ struct State {
     /// A song shown but not loaded yet (the last one of the previous session), and where in it
     /// to start.
     resume: Mutex<Option<(String, f64)>>,
+    /// A song that is to come in where friends hear it by the time it is ready, and its id.
+    join: Mutex<Option<(String, Join)>>,
 }
+/// Tells where a song is to come in now, and whether it is to sound already.
+pub type Join = Box<dyn Fn() -> (f64, bool) + Send>;
 #[derive(Clone)]
 struct ResolvedStream {
     url: String,
@@ -86,6 +90,10 @@ enum Audio {
     Effects(crate::audio::Effects),
     Crossfade(f32),
     Shape(crate::audio::Shape),
+    /// Another speed than the person's own, and how much faster or slower still to catch up.
+    Follow(Option<(f32, f32)>),
+    /// A song on show, paused at a place in it. Nothing is loaded.
+    Show(Track, f64, f64),
     Refresh,
 }
 pub(crate) fn data_dir() -> PathBuf {
@@ -485,6 +493,7 @@ pub fn init() {
         last_local: Mutex::new(None),
         volume_edit:Mutex::new(std::time::Instant::now()-Duration::from_secs(1)),
         resume: Mutex::new(None),
+        join: Mutex::new(None),
     });
     APP.set(state.clone()).ok();
     let download_state = state.clone();
@@ -905,7 +914,8 @@ fn play_embedded(state: &Arc<State>, track: Track) {
 #[cfg_attr(not(windows), allow(unused_variables))]
 fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     if crate::spotify::is(&track.id) {
-        let from = app().resume.hold().as_ref().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| *at);
+        let joined = app().join.hold().take().filter(|(id, _)| *id == track.id).map(|(_, at)| at().0);
+        let from = joined.unwrap_or_else(|| app().resume.hold().as_ref().filter(|(id, _)| *id == track.id).map_or(0., |(_, at)| *at));
         crate::spotify::play(track, from);
         return;
     }
@@ -932,6 +942,7 @@ fn play_route(track: Track, file: Option<String>, prefer_embed:bool) {
     }
     let state = app().clone();
     { let mut resume = state.resume.hold(); if resume.as_ref().is_some_and(|(id, _)| *id != track.id) { *resume = None; } }
+    { let mut join = state.join.hold(); if join.as_ref().is_some_and(|(id, _)| *id != track.id) { *join = None; } }
     {let d=state.data.hold();if d.preparing&&d.pending.as_ref().is_some_and(|t|t.id==track.id){return;}}
     let generation = state.play_generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     {
@@ -1389,6 +1400,26 @@ pub fn restore(track: Track, position: f64, duration: f64) {
     d.position = position;
     d.duration = duration;
     d.current = Some(track);
+}
+/// Plays a song that comes in wherever `at` says once it is ready.
+pub fn play_at(track: Track, at: Join) {
+    *app().resume.hold() = None;
+    *app().join.hold() = Some((track.id.clone(), at));
+    play(track, None);
+}
+/// Takes what plays off the player and shows another song, paused, as `restore` does.
+pub fn show(track: Option<Track>, position: f64, duration: f64) {
+    crate::spotify::leave();
+    #[cfg(windows)] if crate::embedded::active() { crate::embedded::leave(); }
+    *app().join.hold() = None;
+    let _ = app().audio.send(Audio::Stop);
+    if let Some(track) = track { let _ = app().audio.send(Audio::Show(track, position, duration)); }
+}
+/// The speed of the friends one listens with, and how much faster or slower still, to catch up
+/// with them or wait for them. Not kept: `None` goes back to the person's own.
+pub fn follow(speed: Option<(f32, f32)>) {
+    #[cfg(windows)] crate::embedded::speed(speed.map_or_else(|| audio_preferences().shape.speed, |s| s.0));
+    let _ = app().audio.send(Audio::Follow(speed));
 }
 /// The restored song, if it still waits to be loaded.
 fn waiting() -> Option<Track> {
@@ -1851,6 +1882,7 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
     let mut wanted = false;
     let mut checked = std::time::Instant::now() - Duration::from_secs(2);
     let mut dirty: Option<std::time::Instant> = None;
+    let mut follow: Option<(f32, f32)> = None;
     let mut shown = 0;
     // Whether this song has already asked for the next one, ahead of its end.
     let mut asked = false;
@@ -1879,6 +1911,10 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 let mut next = Song::new(&track.id, prepared);
                 // The restored song goes on where it was left.
                 if let Some((_, at)) = state.resume.hold().take().filter(|(id, at)| *id == track.id && *at > 0.) { next.jump(at); }
+                // With friends it comes in where they hear it.
+                let join = state.join.hold().take().filter(|(id, _)| *id == track.id).map(|(_, at)| at());
+                if let Some((at, _)) = join { if at > 0. { next.jump(at); } }
+                let sounds = join.is_none_or(|j| j.1);
                 let before = song.take();
                 if let Some(song) = &before { song.remember_loudness(); }
                 {
@@ -1892,12 +1928,12 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 if let Some(r) = &mut route {
                     // The song before asked for this one ahead of its end: fade between them.
                     let left = before.filter(|_| asked && wanted && !r.sink.empty()).map(|s| ((s.duration - s.position()) / config.shape.speed as f64) as f32);
-                    let old = r.play(&mut next, true, if left.is_some() { 0. } else { loud(config.volume) }, &chain);
+                    let old = r.play(&mut next, sounds, if left.is_some() { 0. } else { loud(config.volume) }, &chain);
                     fade = left.map(|left| Fade { sink: old, started: std::time::Instant::now(), seconds: config.crossfade.min(left).max(0.2) });
                     crate::trace::play_audible(&next.id, if local { "local file" } else { "native stream" });
                     state.data.hold().preparing = false;
                 } else { force = true; }
-                (song, wanted, asked) = (Some(next), true, false);
+                (song, wanted, asked) = (Some(next), sounds, false);
             }
             Ok(Audio::Stop) => {
                 state.play_generation.fetch_add(1, Ordering::SeqCst);
@@ -1952,11 +1988,20 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Shape(shape)) => {
-                config.shape = shape;
-                chain.control.set(shape);
-                state.data.hold().audio.shape = shape;
+                // While following friends the speed is theirs, and the person's own is kept.
+                config.shape = crate::audio::Shape { speed: if follow.is_some() { config.shape.speed } else { shape.speed }, ..shape };
+                let (speed, trim) = follow.unwrap_or((config.shape.speed, 1.));
+                chain.control.set(crate::audio::Shape { speed: speed * trim, ..config.shape });
+                state.data.hold().audio.shape = crate::audio::Shape { speed, ..config.shape };
                 dirty = Some(std::time::Instant::now());
             }
+            Ok(Audio::Follow(new)) => {
+                follow = new;
+                let (speed, trim) = follow.unwrap_or((config.shape.speed, 1.));
+                chain.control.set(crate::audio::Shape { speed: speed * trim, ..config.shape });
+                state.data.hold().audio.shape.speed = speed;
+            }
+            Ok(Audio::Show(track, position, duration)) => restore(track, position, duration),
             Ok(Audio::Refresh) => force = true,
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(_) => (),

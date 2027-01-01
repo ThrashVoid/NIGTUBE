@@ -84,6 +84,7 @@ impl SkewPlay {
             if songs > 0 && buttons::menu_item(ui, Some(Icon::Queue), "Add all to queue").clicked() {
                 ui.close();
                 let mut list = self.nav.view.songs().to_vec();
+                #[cfg(feature = "desktop")] if self.asks(crate::together::Ask::Add(list.clone(), false)) { return; }
                 if let Some(first) = self.queue.tracks.first().or(list.first()).map(Track::is_spotify) { list.retain(|t| t.is_spotify() == first); }
                 if list.is_empty() { self.show_notice("Spotify's songs and other music can't share a queue. Press Play to start a new one.", None); return; }
                 self.queue.extend(list);

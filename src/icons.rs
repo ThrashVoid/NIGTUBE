@@ -8,7 +8,7 @@ pub enum Icon {
     Home, Search, Download, Lyrics, Audio, Expand, Close, Back, Forward, Refresh, Shuffle, Repeat, RepeatOne,
     Play, Previous, Next, Volume, VolumeLow, Muted, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut,
     Heart, HeartFilled, Radio, Plus, Trash, Timer, Mini,
-    Person, Disc, Link, Edit, Gear, Spotify,
+    Person, Together, Disc, Link, Edit, Gear, Spotify,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -214,6 +214,13 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Person => {
             p.circle_stroke(at(0.5, 0.32), r.width() * 0.17, stroke);
             arc(0.5, 0.92, 0.34, std::f32::consts::PI * 1.06, std::f32::consts::PI * 1.94);
+        }
+        Icon::Together => {
+            // Two people side by side, one a little behind the other.
+            p.circle_stroke(at(0.36, 0.34), r.width() * 0.15, stroke);
+            arc(0.36, 0.88, 0.28, std::f32::consts::PI * 1.04, std::f32::consts::PI * 1.96);
+            arc(0.68, 0.36, 0.13, -std::f32::consts::PI * 0.62, std::f32::consts::PI * 0.62);
+            arc(0.68, 0.88, 0.25, std::f32::consts::PI * 1.56, std::f32::consts::PI * 1.96);
         }
         Icon::Disc => {
             p.circle_stroke(at(0.5, 0.5), r.width() * 0.37, stroke);

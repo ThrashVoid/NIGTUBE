@@ -139,7 +139,6 @@ impl Party {
                 done = &mut work => return Some(done),
                 what = self.inbox.recv() => match what {
                     None | Some(Do::Leave { .. }) => return None,
-                    Some(Do::Name(name)) => self.name = name,
                     Some(Do::Now(now)) => { let mut s = self.seen.hold(); if s.host { s.now = talk::now(now); } }
                     Some(Do::Queue(songs)) => { let mut s = self.seen.hold(); if s.host { s.queue = talk::queue(songs); } }
                     Some(_) => {}
@@ -227,6 +226,10 @@ impl Party {
                         Hear::Rules(rules) => { self.seen.hold().rules = rules; self.news(News::Changed); }
                         Hear::Next(id) => break End::Handed(id == self.seen.hold().me),
                         Hear::Over(why) => break End::Done(why.chars().take(200).collect()),
+                        Hear::Did(id, what) => {
+                            let who = { let s = self.seen.hold(); s.people.iter().find(|p| p.id == id && id != s.me).map(|p| p.name.clone()) };
+                            if let Some(who) = who { self.news(News::Did(format!("{who} {}", talk::deed(&what)))); }
+                        }
                         Hear::Welcome { .. } => {}
                     }
                     None
@@ -237,7 +240,6 @@ impl Party {
                     Some(Do::How(how)) => Some(Tell::How(how)),
                     #[cfg(test)]
                     Some(Do::Freeze(time)) => { std::thread::sleep(time); None }
-                    Some(Do::Name(name)) => { self.name = name.clone(); Some(Tell::Name(name)) }
                     Some(_) => None,
                 },
             };
@@ -330,9 +332,8 @@ impl Party {
                         if g.allowance < 0. { continue; }
                         match tell {
                             Tell::Ping(sent) => { let now = self.seen.hold().clock.own(); if let Some(line) = &g.line { let _ = line.try_send(Arc::new(talk::pack(&Hear::Pong(sent, now)))); } }
-                            Tell::Ask(ask) => if self.seen.hold().rules.shared { let name = g.name.clone(); self.news(News::Asked(name, talk::ask(ask))); },
+                            Tell::Ask(ask) => if self.seen.hold().rules.shared { let who = Person { id: id.clone(), name: g.name.clone(), host: false, how: g.how }; self.news(News::Asked(who, talk::ask(ask))); },
                             Tell::How(how) => { listed = g.how != how; g.how = how; }
-                            Tell::Name(name) => { g.name = talk::name(&name); listed = true; }
                             Tell::Bye => { if let Some(c) = guests.remove(&id).and_then(|g| g.connection) { c.close(0u32.into(), b""); } listed = true; }
                             Tell::Hello { .. } => {}
                         }
@@ -351,7 +352,7 @@ impl Party {
                     Some(Do::Now(now)) => { let now = talk::now(now); self.seen.hold().now = now.clone(); say(guests, &Hear::Now(now)); }
                     Some(Do::Queue(songs)) => { let songs = talk::queue(songs); { let mut s = self.seen.hold(); s.queue = songs.clone(); s.queue_version += 1; } say(guests, &Hear::Queue(songs)); }
                     Some(Do::Rules(rules)) => { self.seen.hold().rules = rules; say(guests, &Hear::Rules(rules)); }
-                    Some(Do::Name(name)) => { self.name = name; listed = true; }
+                    Some(Do::Did(id, what)) => say(guests, &Hear::Did(id, what)),
                     Some(Do::Remove(id)) => if let Some(g) = guests.remove(&id) {
                         if let Some(line) = &g.line { let _ = line.try_send(Arc::new(talk::pack(&Hear::Over("The host removed you from this room.".into())))); }
                         banned.insert(id);

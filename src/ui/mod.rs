@@ -21,6 +21,8 @@ pub mod practice;
 #[cfg(feature = "desktop")]
 pub mod resting;
 #[cfg(feature = "desktop")]
+pub mod together;
+#[cfg(feature = "desktop")]
 pub mod tapsync;
 pub mod float_lyrics;
 pub mod full;

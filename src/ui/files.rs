@@ -83,6 +83,7 @@ impl SkewPlay {
             else { super::shell::empty_note(ui, Icon::Search, "No songs found", "Try other words."); }
         }
         if let Some(shuffle) = start {
+            if self.asks_list(0, shuffle) { return; }
             if shuffle && !self.queue.shuffle { self.queue.toggle_shuffle(); }
             let nth = if shuffle { (ui.input(|i| i.time) * 1000.) as usize % count.max(1) } else { 0 };
             if let Some(track) = self.nav.view.songs().get(nth).cloned() { self.play_selection(track); }

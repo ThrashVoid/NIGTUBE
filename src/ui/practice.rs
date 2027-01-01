@@ -38,7 +38,7 @@ impl SkewPlay {
         let id = self.snapshot.current.as_ref().map(|t| t.id.clone()).unwrap_or_default();
         if self.looped.id != id { self.looped = Loop { id, ..Default::default() }; }
         let now = self.position();
-        if self.snapshot.playing {
+        if self.snapshot.playing && !self.following() {
             if let Some(to) = self.looped.back(self.looped_at, now) { self.seek(to); self.looped_at = to; } else { self.looped_at = now; }
             if let Some(end) = self.looped.to.filter(|_| self.looped.from.is_some()) { ctx.request_repaint_after(Duration::from_secs_f64(((end - now) / self.snapshot.speed().max(0.1) as f64).clamp(0.01, 1.))); }
         } else { self.looped_at = now; }

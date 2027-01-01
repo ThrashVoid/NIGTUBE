@@ -70,7 +70,7 @@ impl SkewPlay {
         match command {
             Command::Play(on) => match self.snapshot.current.clone() {
                 Some(t) if on && !self.allowed(&t) => return Err(refused(&t)),
-                Some(_) => native::set_playing(on),
+                Some(_) => self.set_playing(on),
                 None if on && self.queue.current().is_some() => { let at = self.queue.cursor.unwrap_or(0); self.play_queued(at); }
                 None if on => match self.featured() { Some(t) => self.play_selection(t), None => return Err("Nothing to play yet. Search for a song.".into()) },
                 None => {}
@@ -81,6 +81,7 @@ impl SkewPlay {
             Command::Line(time) => self.seek_to_words(time),
             Command::Volume(percent) => self.set_volume_percent(percent),
             Command::Shuffle(on) => if self.queue.shuffle != on { self.toggle_shuffle() },
+            Command::Repeat(_) if self.hosts_own("order") => {}
             Command::Repeat(repeat) => { self.queue.repeat = repeat; native::warm(self.queue.upcoming()); }
             Command::Like(on) => {
                 let Some(t) = self.snapshot.current.clone().filter(|t| self.can_like(t)) else { return Err("Sign in on the PC to like songs.".into()) };
@@ -93,6 +94,7 @@ impl SkewPlay {
             },
             Command::Song(track, mut among) => {
                 if !self.allowed(&track) { return Err(refused(&track)); }
+                if self.asks_song(&track) { return Ok(()); }
                 among.retain(|t| self.allowed(t) && t.is_spotify() == track.is_spotify());
                 self.queue.play_from(among, &track);
                 self.auto_started = false;

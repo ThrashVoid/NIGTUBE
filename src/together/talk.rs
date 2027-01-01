@@ -22,8 +22,6 @@ pub struct Now {
     pub at: f64,
     pub speed: f64,
     pub length: f64,
-    /// The song that comes when this one ends.
-    pub then: String,
 }
 impl Now {
     /// Where the song is at `time` by the room's clock.
@@ -37,11 +35,17 @@ impl Now {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Ask {
     Play(bool),
-    Next,
+    /// On from the song with this id, so that two who press at once skip one song, not two.
+    Next(String),
     Previous,
     Seek(f64),
+    /// A song now, and then the queue as it was.
     Song(Track),
-    Add(Track, bool),
+    /// A whole list instead of the queue, from its first song.
+    List(Vec<Track>),
+    /// A song and others like it instead of the queue.
+    Radio(Track),
+    Add(Vec<Track>, bool),
     /// The song of the queue with this id: to play it, to drop it, to put it before another one.
     Queued(String),
     Remove(String),
@@ -64,7 +68,7 @@ impl Default for Rules { fn default() -> Self { Self { shared: true, closed: fal
 
 /// From a friend to the host.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub enum Tell { Hello { version: u32, pass: [u8; 32], name: String }, Ping(f64), Ask(Ask), How(How), Name(String), Bye }
+pub enum Tell { Hello { version: u32, pass: [u8; 32], name: String }, Ping(f64), Ask(Ask), How(How), Bye }
 /// From the host to a friend.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Hear {
@@ -74,6 +78,8 @@ pub enum Hear {
     Queue(Vec<Track>),
     People(Vec<Person>),
     Rules(Rules),
+    /// What the person with this id did with the music: "skipped a song".
+    Did(String, String),
     /// The host goes, and the music goes on with this person.
     Next(String),
     /// It is over for this friend, and why.
@@ -103,17 +109,20 @@ pub fn song(t: &Track) -> Track {
 }
 fn number(n: f64) -> f64 { if n.is_finite() { n.clamp(0., 1e7) } else { 0. } }
 pub fn now(n: Now) -> Now {
-    Now { song: n.song.as_ref().map(song), position: number(n.position), at: if n.at.is_finite() { n.at } else { 0. }, speed: if n.speed.is_finite() { n.speed.clamp(0.5, 2.) } else { 1. }, length: number(n.length), then: cut(&n.then, 80), ..n }
+    Now { song: n.song.as_ref().map(song), position: number(n.position), at: if n.at.is_finite() { n.at } else { 0. }, speed: if n.speed.is_finite() { n.speed.clamp(0.5, 2.) } else { 1. }, length: number(n.length), ..n }
 }
 pub fn queue(songs: Vec<Track>) -> Vec<Track> { songs.iter().take(QUEUE).map(song).collect() }
 pub fn ask(a: Ask) -> Ask {
     match a {
         Ask::Seek(to) => Ask::Seek(number(to)),
         Ask::Song(t) => Ask::Song(song(&t)),
-        Ask::Add(t, next) => Ask::Add(song(&t), next),
+        Ask::Radio(t) => Ask::Radio(song(&t)),
+        Ask::List(t) => Ask::List(queue(t)),
+        Ask::Add(t, next) => Ask::Add(queue(t), next),
         other => other,
     }
 }
+pub fn deed(text: &str) -> String { cut(text, 160) }
 pub fn people(all: Vec<Person>) -> Vec<Person> { all.into_iter().take(64).map(|p| Person { id: cut(&p.id, 64), name: name(&p.name), ..p }).collect() }
 
 pub fn pack(message: &impl Serialize) -> Vec<u8> {

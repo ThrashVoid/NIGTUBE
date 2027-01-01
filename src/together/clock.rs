@@ -16,6 +16,7 @@ impl Clock {
     fn best(&self) -> Option<Sample> { self.samples.iter().copied().min_by(|a, b| a.trip.total_cmp(&b.trip)) }
     fn apart(&self) -> f64 { self.best().map_or(0., |s| s.apart) }
     /// Seconds a message takes there and back.
+    #[cfg(test)]
     pub fn trip(&self) -> Option<f64> { self.best().map(|s| s.trip) }
     /// A question sent at `sent` by the own clock was answered at `there` by the room's.
     pub fn heard(&mut self, sent: f64, there: f64) { let back = self.own(); self.add(sent, there, back); }
