@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0b10">
+<meta name="color-scheme" content="dark">
+<title>SkewPlay</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="playing">
+<div id="light" aria-hidden="true"><img alt=""><img alt=""></div>
+
+<form id="pair" hidden>
+  <img src="/icon.png" alt="" width="72" height="72">
+  <h1>Pair this phone</h1>
+  <p>On your PC, open SkewPlay's Settings and find Phone remote. Type the code it shows.</p>
+  <input id="code" aria-label="Code" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="000 000">
+  <p id="pair-error" role="alert"></p>
+  <button class="solid">Pair</button>
+</form>
+
+<main id="app" hidden>
+  <section id="playing" aria-label="Now playing">
+    <div id="cover" class="cover"></div>
+    <div id="about">
+      <div class="names">
+        <h1 id="title">Nothing playing</h1>
+        <p id="artist">Search for a song to start</p>
+      </div>
+      <button id="like" class="icon" aria-pressed="false" aria-label="Like" hidden></button>
+    </div>
+    <div id="time">
+      <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="Place in the song">
+      <span id="at">0:00</span><span id="length">0:00</span>
+    </div>
+    <div id="keys">
+      <button id="shuffle" class="icon" aria-pressed="false" aria-label="Shuffle"></button>
+      <button id="previous" class="icon big" aria-label="Previous song"></button>
+      <button class="play" aria-label="Play"><i></i><i></i></button>
+      <button id="next" class="icon big" aria-label="Next song"></button>
+      <button id="repeat" class="icon" aria-pressed="false" aria-label="Repeat"></button>
+    </div>
+    <div id="loudness">
+      <span class="sign" data-icon="quiet"></span>
+      <input id="volume" type="range" min="0" max="100" step="1" value="50" aria-label="Volume">
+      <span class="sign" data-icon="loud"></span>
+    </div>
+  </section>
+
+  <section id="lyrics" aria-label="Lyrics"><div id="words"></div></section>
+  <section id="queue" aria-label="Up next"><h2>Up next</h2><ul id="songs"></ul></section>
+  <section id="search" aria-label="Search">
+    <form id="find"><input id="query" type="search" enterkeyhint="search" autocomplete="off" aria-label="Search songs" placeholder="Search songs"></form>
+    <ul id="found"></ul>
+  </section>
+
+  <div id="dock">
+    <div id="mini">
+      <button id="back" aria-label="Show what's playing"><span class="cover"></span><span class="names"><b id="mini-title"></b><span id="mini-artist"></span></span></button>
+      <button class="play small" aria-label="Play"><i></i><i></i></button>
+      <button id="mini-next" class="icon" aria-label="Next song"></button>
+    </div>
+    <nav>
+      <span id="mark" aria-hidden="true"></span>
+      <button data-to="playing" aria-current="page">Playing</button>
+      <button data-to="lyrics">Lyrics</button>
+      <button data-to="queue">Up next</button>
+      <button data-to="search">Search</button>
+    </nav>
+  </div>
+</main>
+<p id="say" role="status"></p>
+<script src="/app.js"></script>
+</body>
+</html>

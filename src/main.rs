@@ -72,6 +72,8 @@ mod discord;
 #[cfg(feature="desktop")]
 mod lastfm;
 #[cfg(feature="desktop")]
+mod remote;
+#[cfg(feature="desktop")]
 mod spotify;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
@@ -178,6 +180,9 @@ enum Message {
     /// A folder with the person's own music, chosen in the system picker.
     #[cfg(feature = "desktop")]
     MusicFolder(Option<std::path::PathBuf>),
+    /// A paired phone asks for something.
+    #[cfg(feature = "desktop")]
+    Remote(remote::Ask),
     /// The update installer is running: close so it can replace SkewPlay.
     UpdateInstalling,
 }
@@ -209,6 +214,9 @@ pub(crate) struct PlaylistPicker {
 struct SkewPlay {
     #[cfg(feature = "desktop")]
     services: ui::services::Services,
+    /// What paired phones were last told.
+    #[cfg(feature = "desktop")]
+    remote: ui::remote::Told,
     /// What Spotify's player was last told of the queue.
     #[cfg(feature = "desktop")]
     spotify_plan: u64,
@@ -516,10 +524,16 @@ impl SkewPlay {
         #[cfg(not(feature = "desktop"))]
         let restored = queue::Queue::default();
         #[cfg(feature = "desktop")]
-        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") { lastfm::start(); }
+        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") {
+            lastfm::start();
+            let tx = tx.clone();
+            remote::start(move |ask| { let _ = tx.send(Message::Remote(ask)); });
+        }
         Self {
             #[cfg(feature = "desktop")]
             services: ui::services::Services::load(&preferences),
+            #[cfg(feature = "desktop")]
+            remote: Default::default(),
             #[cfg(feature = "desktop")]
             spotify_plan: 0,
             sleep: None,
@@ -1224,6 +1238,8 @@ impl SkewPlay {
         while let Ok(message) = self.rx.try_recv() {
             match message {
                 Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
+                #[cfg(feature = "desktop")]
+                Message::Remote(ask) => self.remote_asks(ask),
                 #[cfg(all(windows,feature="desktop"))]
                 // Opened while it was still starting out of sight: then it stays.
                 Message::Tray(tray::Event::Opened) => self.hide_first = false,
@@ -1501,6 +1517,8 @@ impl SkewPlay {
         self.translate_lyrics();
         #[cfg(feature = "desktop")]
         self.tell_services();
+        #[cfg(feature = "desktop")]
+        self.tell_phones();
         let blend = if self.live {
             1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
         } else {

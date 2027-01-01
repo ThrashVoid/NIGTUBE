@@ -17,6 +17,8 @@ pub mod lists;
 pub mod mini;
 pub mod overlays;
 #[cfg(feature = "desktop")]
+pub mod remote;
+#[cfg(feature = "desktop")]
 pub mod services;
 pub mod settings;
 pub mod shell;

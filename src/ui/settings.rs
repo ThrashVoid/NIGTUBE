@@ -175,6 +175,9 @@ impl SkewPlay {
 
         #[cfg(feature = "desktop")]
         {
+            section(ui, "Phone remote");
+            self.remote_section(ui);
+
             section(ui, "Discord and Last.fm");
             self.services_section(ui);
         }
