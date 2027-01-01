@@ -92,6 +92,8 @@ impl SkewPlay {
             #[cfg(feature = "desktop")]
             if buttons::pill(ui, Some(Icon::Folder), "Music on this PC", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_files(); }
             if !self.recent.is_empty() && buttons::pill(ui, Some(Icon::Refresh), "Listening history", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_history(); }
+            #[cfg(feature = "desktop")]
+            if buttons::pill(ui, Some(Icon::Audio), "Your stats", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_stats(); }
         });
         if let Some(k) = pick.filter(|k| *k != kind) { self.open_library(k); return; }
         if self.nav.view.page != "library" { return; }

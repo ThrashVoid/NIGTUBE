@@ -14,6 +14,8 @@ pub(crate) enum Ask {
     Rename { id: String, name: String },
     Delete { id: String, name: String },
     ClearHistory,
+    #[cfg(feature = "desktop")]
+    ClearStats,
 }
 
 /// A change to one of the account's playlists, once YouTube Music has made it.
@@ -158,6 +160,8 @@ impl SkewPlay {
                 Ask::Rename { .. } => ("Rename playlist", String::new(), "Rename"),
                 Ask::Delete { name, .. } => ("Delete playlist?", format!("“{name}” will be deleted from your YouTube account, on every device. The songs themselves stay on YouTube Music."), "Delete"),
                 Ask::ClearHistory => ("Clear listening history?", "SkewPlay forgets the songs you played on this computer. The history in your YouTube account is not changed.".into(), "Clear"),
+                #[cfg(feature = "desktop")]
+                Ask::ClearStats => ("Clear listening stats?", "SkewPlay forgets every song, artist and hour it counted, of all years. Recaps of those years can't be made any more.".into(), "Clear"),
             };
             super::overlays::dialog_title(ui, title, "", &mut open);
             let mut ready = true;
@@ -187,6 +191,8 @@ impl SkewPlay {
                 #[cfg(feature = "desktop")] crate::native::save_history(&self.recent);
                 self.show_notice("Listening history cleared", None);
             }
+            #[cfg(feature = "desktop")]
+            Ask::ClearStats => self.clear_stats(),
             #[cfg(feature = "desktop")]
             Ask::Rename { id, name } => { let name = name.trim().to_owned(); self.edit(move || crate::music::rename_playlist(&id, &name).map(|()| Edited::Renamed(name))); }
             #[cfg(feature = "desktop")]
