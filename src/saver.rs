@@ -97,7 +97,10 @@ mod system {
     use std::time::{Duration, Instant};
     use serde_json::{json, Value};
     use windows::core::{w, HSTRING, PCWSTR};
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows::Win32::Graphics::Gdi::InvalidateRect;
+    use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED};
     use windows::Win32::System::Registry::{RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ};
     use windows::Win32::System::Shutdown::LockWorkStation;
@@ -179,7 +182,7 @@ mod system {
     /// Puts this program's window into `parent` and keeps it as large. Gives whether it can be seen,
     /// or nothing when the other window is gone.
     pub fn fill(own: isize, parent: isize) -> Option<bool> {
-        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Foundation::RECT;
         use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
         let (own, parent) = (HWND(own as *mut _), HWND(parent as *mut _));
         unsafe {
@@ -190,6 +193,8 @@ mod system {
                 SetParent(own, Some(parent)).ok()?;
                 // What is clicked is the desktop.
                 let _ = EnableWindow(own, false);
+                let _ = SetWindowSubclass(own, Some(resting), 1, 0);
+                OWN.store(own.0 as isize, Relaxed);
             }
             let (mut room, mut now) = (RECT::default(), RECT::default());
             GetClientRect(parent, &mut room).ok()?;
@@ -198,13 +203,40 @@ mod system {
             Some(IsWindowVisible(own).as_bool())
         }
     }
+    /// This copy's window once it is in the other one, and the message that has it rest.
+    static OWN: AtomicIsize = AtomicIsize::new(0);
+    static RESTS: AtomicBool = AtomicBool::new(false);
+    const REST: u32 = WM_APP + 71;
     /// Ends this copy with the window it is in. Windows destroys this one's along with it, so
-    /// nothing in here would be asked again.
+    /// nothing in here would be asked again. And has it rest while it can't be seen.
     pub fn end_with(parent: isize) {
-        let _ = std::thread::Builder::new().name("parent".into()).spawn(move || {
-            while unsafe { IsWindow(Some(windows::Win32::Foundation::HWND(parent as *mut _))) }.as_bool() { std::thread::sleep(Duration::from_millis(500)); }
+        let _ = std::thread::Builder::new().name("parent".into()).spawn(move || unsafe {
+            while IsWindow(Some(HWND(parent as *mut _))).as_bool() {
+                std::thread::sleep(Duration::from_millis(250));
+                let own = HWND(OWN.load(Relaxed) as *mut _);
+                if !own.is_invalid() && !IsWindowVisible(own).as_bool() && !RESTS.swap(true, Relaxed) && PostMessageW(Some(own), REST, WPARAM(0), LPARAM(0)).is_err() { RESTS.store(false, Relaxed); }
+            }
             std::process::exit(0);
         });
+    }
+    /// Waits for messages here until the window can be seen again, as `tray` does for the player's
+    /// own: winit's loop would spin, as a hidden window never gets the paint it asks for.
+    unsafe extern "system" fn resting(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _: usize, _: usize) -> LRESULT {
+        if msg != REST { return DefSubclassProc(hwnd, msg, wp, lp); }
+        // Only to look again now and then.
+        SetTimer(Some(hwnd), REST as usize, 200, None);
+        let mut message = MSG::default();
+        while IsWindow(Some(hwnd)).as_bool() && !IsWindowVisible(hwnd).as_bool() {
+            match GetMessageW(&mut message, None, 0, 0).0 {
+                0 => { PostQuitMessage(message.wParam.0 as i32); break; }
+                -1 => break,
+                _ => { let _ = TranslateMessage(&message); DispatchMessageW(&message); }
+            }
+        }
+        let _ = KillTimer(Some(hwnd), REST as usize);
+        let _ = InvalidateRect(Some(hwnd), None, false);
+        RESTS.store(false, Relaxed);
+        LRESULT(0)
     }
     /// Keeps the screen on while there is something to read.
     pub fn awake(on: bool) { unsafe { SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED } else { ES_CONTINUOUS }); } }
