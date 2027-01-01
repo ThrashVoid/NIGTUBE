@@ -26,6 +26,8 @@ uniform float u_soft;
 // cover, the smoke and the glow. 0 draws the window, with those pictures if u_rough_on.
 uniform int u_rough;
 uniform float u_rough_on;
+// What to multiply the two pictures' light by.
+uniform vec2 u_exposed;
 uniform sampler2D u_a;
 uniform sampler2D u_b;
 uniform sampler2D u_c;
@@ -55,6 +57,8 @@ vec2 placed(vec2 c) {
   vec2 r = vec2(c.x * cos(lean) - c.y * sin(lean), c.x * sin(lean) + c.y * cos(lean));
   return 0.5 + r / zoom + open * vec2(0.05 * sin(t * 0.21) + 0.02 * sin(t * 0.47), 0.15 * sin(t * 0.29 + 0.8) + 0.02 * cos(t * 0.53));
 }
+// Exposed like a photograph: a bright cover as a whole is taken down, a dark one is left.
+float exposed(float turn) { return turn >= 0.999 ? u_exposed.x : mix(u_exposed.y, u_exposed.x, turn); }
 // How far this is from the window's edges, where along them, and how strong the light is there.
 vec2 near_edges(vec2 q) { vec2 h = u_size * 0.5; return h - abs(q * u_size - h); }
 float along_edge(vec2 c) { return atan(c.y, c.x * u_size.y / u_size.x) / 6.2831853; }
@@ -68,7 +72,7 @@ float strong(float run) { return 0.09 + 0.62 * run + 0.55 * u_beat * (0.45 + 0.5
 vec3 tinted(float along, float white) { return mix(mix(u_first, u_second, 0.5 + 0.5 * sin(6.2831853 * along + u_time * 0.21)), vec3(1.0), white); }
 
 // The soft parts. a: how the cover is bent, how much it runs into curtains, smoke.
-// b: the cover blurred into curtains, and its exposure. c: the glow of the edge, and how far the
+// b: the cover blurred into curtains, and how dark it is there. c: the glow of the edge, and how far the
 // next cover has come in.
 void rough(vec2 q, vec2 c, out vec4 a, out vec4 b, out vec4 g) {
   float t = u_time, open = u_open;
@@ -93,9 +97,13 @@ void rough(vec2 q, vec2 c, out vec4 a, out vec4 b, out vec4 g) {
     b.rgb /= 15.0;
     // Smoke that the light falls through drifts over it.
     a.w = smoothstep(0.50, 0.95, cloud(vec2(c.x * 0.9, c.y * 1.9) + flow * 2.4 + vec2(-t * 0.09, t * 0.05)));
-    // Exposed like a photograph: a bright cover as a whole is taken down, a dark one is left.
-    vec3 mean = pow(look(vec2(0.5), 12.0, g.a), vec3(2.2));
-    b.a = mix(1.0, clamp(0.095 / max(dot(mean, vec3(0.2126, 0.7152, 0.0722)), 0.001), 0.08, 1.15), open);
+    // Darker towards the edges, at the foot where small text is, and behind the words.
+    vec2 v = abs(q - 0.5) * 2.0;
+    float dark = 1.0 - 0.62 * smoothstep(0.55, 1.05, length(v * vec2(0.86, 0.78)));
+    dark *= 1.0 - 0.72 * smoothstep(0.80, 1.0, q.y);
+    dark *= 1.0 - 0.45 * smoothstep(0.14, 0.0, q.y);
+    dark *= 1.0 - 0.22 * exp(-dot(c * vec2(0.9, 1.9), c * vec2(0.9, 1.9)) * 4.0);
+    b.a = mix(1.0, dark, open);
   }
   if (u_edge > 0.001) {
     vec2 near = near_edges(q);
@@ -135,16 +143,10 @@ void main() {
       art = max(mix(vec3(grey), art, 1.15), 0.0);
       vec3 lin = pow(art, vec3(mix(2.2, 2.45, open)));
       lin += pow(mix(u_first, vec3(1.0), 0.25), vec3(2.2)) * a.w * 0.16 * open;
-      lin *= (1.0 + 0.28 * u_beat * open) * b.a;
+      lin *= (1.0 + 0.28 * u_beat * open) * exposed(g.a);
       float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
       lin /= 1.0 + max(l - 0.22, 0.0) / 0.40 * open;
-      // Darker towards the edges, at the foot where small text is, and behind the words.
-      vec2 v = abs(q - 0.5) * 2.0;
-      float dark = 1.0 - 0.62 * smoothstep(0.55, 1.05, length(v * vec2(0.86, 0.78)));
-      dark *= 1.0 - 0.72 * smoothstep(0.80, 1.0, q.y);
-      dark *= 1.0 - 0.45 * smoothstep(0.14, 0.0, q.y);
-      dark *= 1.0 - 0.22 * exp(-dot(c * vec2(0.9, 1.9), c * vec2(0.9, 1.9)) * 4.0);
-      out_color = pow(max(lin * mix(1.0, dark, open), 0.0), vec3(1.0 / 2.2));
+      out_color = pow(max(lin * b.a, 0.0), vec3(1.0 / 2.2));
       float grain = hash(gl_FragCoord.xy + fract(u_time) * 61.0) - 0.5;
       out_color += grain * 0.010;
     }

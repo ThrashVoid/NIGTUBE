@@ -9,12 +9,16 @@ use std::{collections::HashMap, sync::Arc};
 const SIDE: u32 = 768;
 
 /// A song's cover, square.
-pub struct Picture { pub id: String, side: u32, rgba: Vec<u8> }
+pub struct Picture { pub id: String, side: u32, rgba: Vec<u8>, light: f32 }
 impl Picture {
     pub fn new(id: String, image: image::DynamicImage) -> Self {
         let image = if image.width() > SIDE { image.resize_exact(SIDE, SIDE, image::imageops::FilterType::Triangle) } else { image };
         let side = image.width().min(image.height()).max(1);
-        Self { id, side, rgba: image.crop_imm(0, 0, side, side).to_rgba8().into_raw() }
+        let rgba = image.crop_imm(0, 0, side, side).to_rgba8().into_raw();
+        let mut sum = [0u64; 3];
+        for p in rgba.chunks_exact(4) { for n in 0..3 { sum[n] += p[n] as u64; } }
+        let [r, g, b] = sum.map(|s| (s as f32 / (side * side) as f32 / 255.).powf(2.2));
+        Self { id, side, light: 0.2126 * r + 0.7152 * g + 0.0722 * b, rgba }
     }
 }
 
@@ -114,6 +118,9 @@ impl Living {
             gl.uniform_2_f32(p.at("u_size"), f.size[0], f.size[1]);
             for (name, value) in [("u_time", f.time), ("u_mix", f.mix), ("u_open", f.open), ("u_beat", f.beat), ("u_cover", if now.is_some() { f.shown } else { 0. }), ("u_edge", f.edge), ("u_alpha", f.alpha), ("u_soft", f.soft), ("u_rough_on", 0.)] { p.number(gl, name, value); }
             for (name, c) in [("u_first", f.first), ("u_second", f.second)] { gl.uniform_3_f32(p.at(name), c[0], c[1], c[2]); }
+            let exposed = |p: &Option<Arc<Picture>>| p.as_ref().map(|p| 1. + ((0.095 / p.light.max(0.001)).clamp(0.08, 1.15) - 1.) * f.open);
+            let first = exposed(&f.now).unwrap_or(1.);
+            gl.uniform_2_f32(p.at("u_exposed"), first, exposed(&f.before).unwrap_or(first));
             p.picture(gl, "u_now", 0, now);
             p.picture(gl, "u_before", 1, before);
             for (n, name) in ["u_a", "u_b", "u_c"].into_iter().enumerate() { gl.uniform_1_i32(p.at(name), 2 + n as i32); }
