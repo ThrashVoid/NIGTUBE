@@ -1,6 +1,7 @@
 //! Visible YouTube IFrame player hosted by Windows WebView2, controlled from Rust.
 use crate::hold::Hold;
 use serde_json::{json, Value};
+use wry::WebViewBuilderExtWindows;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc, Mutex, OnceLock,
@@ -121,6 +122,9 @@ impl Player {
                 true,
             )
             .with_url(&page)
+            // Left alone, the page shows itself to Windows as a second player, and the lock screen
+            // and the volume panel put that one in front of SkewPlay. wry's own flags come first.
+            .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling,GlobalMediaControls --autoplay-policy=no-user-gesture-required")
             .with_visible(false)
             .with_autoplay(true)
             .with_background_color((0, 0, 0, 255))

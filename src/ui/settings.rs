@@ -62,6 +62,8 @@ impl SkewPlay {
         if buttons::switch(ui, &mut self.lock_lyrics, "Lyrics on the lock screen").changed() { self.save_preferences(); }
         note(ui, "While the PC is locked, the player on the lock screen shows the line being sung as it is sung. Songs without timed lyrics show their name.");
         #[cfg(feature = "desktop")]
+        { ui.add_space(space::M); self.resting_settings(ui); }
+        #[cfg(feature = "desktop")]
         { ui.add_space(space::M); self.desktop_lyrics_settings(ui); }
 
         ui.add_space(space::M);
@@ -104,10 +106,10 @@ impl SkewPlay {
         }
 
         ui.add_space(space::M);
-        let mut roman = self.romanize;
-        buttons::switch(ui, &mut roman, "Show lyrics in Latin letters");
-        if roman != self.romanize { self.set_romanize(roman); }
-        note(ui, "Writes Hindi, Telugu, Tamil, Korean, Japanese, Russian and other lyrics the way they sound, under each line, so that you can sing along. Chinese, kanji, Arabic, Hebrew and Thai are read by Google Translate, which is sent those lines.");
+        let mut native = self.native_lyrics;
+        buttons::switch(ui, &mut native, "Native lyrics");
+        if native != self.native_lyrics { self.set_native_lyrics(native); }
+        note(ui, "Off, Hindi, Telugu, Tamil, Korean, Japanese, Russian and other lyrics are written in English letters, the way they sound, so that you can sing along. On, they keep their own letters. Chinese, kanji, Arabic, Hebrew and Thai are read by Google Translate, which is sent those lines.");
 
         section(ui, "Playback");
         let mut clean = self.clean;
@@ -325,7 +327,13 @@ impl SkewPlay {
         hover.tip(tip);
     }
 
-    pub(crate) fn set_romanize(&mut self, on: bool) { self.romanize = on; self.romanizing.clear(); self.save_preferences(); }
+    /// Shows the words in their own letters, or as they sound in Latin ones.
+    pub(crate) fn set_native_lyrics(&mut self, on: bool) {
+        self.native_lyrics = on;
+        self.romanizing.clear();
+        self.save_preferences();
+        if let Some(whole) = crate::lyrics::kept(&self.lyrics_key).filter(|_| self.lyrics.is_some()) { self.lyrics = Some(self.shown(whole)); }
+    }
 
     /// Turns the lyrics' translation on or off, or picks its language; also tries again after an error.
     pub(crate) fn set_translation(&mut self, on: bool, language: Option<&str>) {

@@ -2,17 +2,17 @@
 use eframe::egui::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Act { Play, Next, Previous, Louder, Quieter, Like, Lyrics, Window }
+pub enum Act { Play, Next, Previous, Louder, Quieter, Like, Lyrics, Window, Lock }
 impl Act {
-    pub const ALL: [Self; 8] = [Self::Play, Self::Next, Self::Previous, Self::Louder, Self::Quieter, Self::Like, Self::Lyrics, Self::Window];
+    pub const ALL: [Self; 9] = [Self::Play, Self::Next, Self::Previous, Self::Louder, Self::Quieter, Self::Like, Self::Lyrics, Self::Window, Self::Lock];
     pub fn name(self) -> &'static str {
-        match self { Self::Play => "Play or pause", Self::Next => "Next song", Self::Previous => "Previous song", Self::Louder => "Louder", Self::Quieter => "Quieter", Self::Like => "Like this song", Self::Lyrics => "Lyrics on the desktop", Self::Window => "Show or hide SkewPlay" }
+        match self { Self::Play => "Play or pause", Self::Next => "Next song", Self::Previous => "Previous song", Self::Louder => "Louder", Self::Quieter => "Quieter", Self::Like => "Like this song", Self::Lyrics => "Lyrics on the desktop", Self::Window => "Show or hide SkewPlay", Self::Lock => "Lock this PC with lyrics" }
     }
     pub fn key(self) -> &'static str {
-        match self { Self::Play => "play", Self::Next => "next", Self::Previous => "previous", Self::Louder => "louder", Self::Quieter => "quieter", Self::Like => "like", Self::Lyrics => "lyrics", Self::Window => "window" }
+        match self { Self::Play => "play", Self::Next => "next", Self::Previous => "previous", Self::Louder => "louder", Self::Quieter => "quieter", Self::Like => "like", Self::Lyrics => "lyrics", Self::Window => "window", Self::Lock => "lock" }
     }
     fn usual(self) -> Keys {
-        let key = match self { Self::Play => Key::Space, Self::Next => Key::ArrowRight, Self::Previous => Key::ArrowLeft, Self::Louder => Key::ArrowUp, Self::Quieter => Key::ArrowDown, Self::Like => Key::K, Self::Lyrics => Key::L, Self::Window => Key::M };
+        let key = match self { Self::Play => Key::Space, Self::Next => Key::ArrowRight, Self::Previous => Key::ArrowLeft, Self::Louder => Key::ArrowUp, Self::Quieter => Key::ArrowDown, Self::Like => Key::K, Self::Lyrics => Key::L, Self::Window => Key::M, Self::Lock => Key::O };
         Keys { ctrl: true, alt: true, shift: false, key }
     }
 }
@@ -52,7 +52,7 @@ fn code(key: Key) -> Option<u32> {
 
 /// Which keys do what. `None`: nothing does it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Table(pub [Option<Keys>; 8]);
+pub struct Table(pub [Option<Keys>; 9]);
 impl Default for Table { fn default() -> Self { Self(Act::ALL.map(|a| Some(a.usual()))) } }
 impl Table {
     pub fn load(kept: &serde_json::Value) -> Self {
@@ -94,7 +94,7 @@ mod system {
                 while GetMessageW(&mut message, None, 0, 0).0 > 0 {
                     match message.message {
                         WM_APP => {
-                            for i in 0..8 { let _ = UnregisterHotKey(None, i + 1); }
+                            for i in 0..Act::ALL.len() as i32 { let _ = UnregisterHotKey(None, i + 1); }
                             let table = ours.hold().clone();
                             let mut failed = Vec::new();
                             for (i, act) in Act::ALL.into_iter().enumerate() {

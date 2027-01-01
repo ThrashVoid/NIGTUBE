@@ -14,7 +14,7 @@ impl SkewPlay {
         // All that can change what it shows, in short: this is asked every frame.
         let l = self.lyrics.as_ref().filter(|_| !self.lyrics_loading);
         let told = if !self.desktop_lyrics { String::new() } else {
-            format!("{} {:?} {} {:?} {} {} {} {} {:?} {}", self.snapshot.current.as_ref().map(|t| t.id.as_str()).unwrap_or_default(), l.map(|l| (l.lines.as_ptr(), l.lines.len(), l.synced, l.roman.len())), self.romanize,
+            format!("{} {:?} {} {:?} {} {} {} {} {:?} {}", self.snapshot.current.as_ref().map(|t| t.id.as_str()).unwrap_or_default(), l.map(|l| (l.lines.as_ptr(), l.lines.len(), l.synced, l.roman.len())), self.native_lyrics,
                 self.translation().map(|t| &t.to), self.censor, self.lyrics_offset, self.sound_delay(), self.desktop_moving, self.desktop_place, self.accent.map(|c| (c * 255.) as u8).map(|c| c.to_string()).join(","))
         };
         if told == self.overlay_told { return; }
@@ -47,6 +47,7 @@ impl SkewPlay {
             Act::Quieter => self.set_volume_percent((volume - 5.).max(0.)),
             Act::Like => if let Some(track) = self.snapshot.current.clone() { self.toggle_like(track); },
             Act::Lyrics => { self.desktop_lyrics = !self.desktop_lyrics; self.desktop_moving = false; self.save_preferences(); }
+            Act::Lock => self.lock_with_lyrics(),
             Act::Window => {
                 let hidden = self.tray.as_ref().is_some_and(|t| t.hidden());
                 if !hidden && ctx.input(|i| i.focused) { ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)); } else if let Some(tray) = &self.tray { tray.open(); }

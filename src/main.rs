@@ -59,6 +59,8 @@ mod songinfo;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod lockscreen;
 #[cfg(feature = "desktop")]
+mod saver;
+#[cfg(feature = "desktop")]
 mod files;
 #[cfg(feature = "desktop")]
 mod feed;
@@ -119,10 +121,17 @@ const HISTORY: usize = 200;
 fn main() -> eframe::Result {
     crash::install();
     let preview=std::env::args().any(|a|a=="--render-preview");
+    // As a screen saver: the small picture of it in Windows' settings is left empty.
+    #[cfg(feature = "desktop")]
+    if saver::asked()==Some(saver::Ask::Peek) { return Ok(()); }
+    #[cfg(feature = "desktop")]
+    let resting=saver::on();
+    #[cfg(not(feature = "desktop"))]
+    let resting=false;
     // Windows starts SkewPlay this way when someone signs in: playing is a click away, but no window.
     let hidden=cfg!(windows)&&trace::flag("--hidden");
     #[cfg(all(windows,feature="desktop"))]
-    if !["--render-preview","--online-check","--bridge-check","--integration-report"].iter().any(|a|trace::flag(a)) && !tray::only_copy(hidden) { return Ok(()); }
+    if !["--render-preview","--online-check","--bridge-check","--integration-report"].iter().any(|a|trace::flag(a)) && !resting && !tray::only_copy(hidden) { return Ok(()); }
     native::init();
     let size=std::env::args().position(|a|a=="--preview-size").and_then(|i|std::env::args().nth(i+1)).and_then(|v|v.split_once('x').and_then(|(w,h)|Some([w.parse::<f32>().ok()?,h.parse::<f32>().ok()?]))).unwrap_or([1460.,960.]);
     // The window opens as it was left: maximized, or at its own size and place (see `window`).
@@ -130,13 +139,14 @@ fn main() -> eframe::Result {
     let mut viewport = egui::ViewportBuilder::default()
             .with_title("SkewPlay")
             .with_icon(brand::icon())
-            .with_maximized(maximized && !preview && !hidden)
+            .with_maximized(maximized && !preview && !hidden && !resting)
             .with_visible(!preview)
             .with_inner_size(size)
             // Fits a 1366×768 laptop at 125% and a 1080p one at 150%, taskbar and title bar included.
             .with_min_inner_size(if std::env::args().any(|a| a == "--preview-mini") { ui::mini::MINI } else { MIN_WINDOW })
             // Opaque: the glass frosts the app's own backdrop, never the desktop behind it.
             .with_transparent(false);
+    if resting { viewport = viewport.with_fullscreen(true).with_decorations(false).with_always_on_top().with_taskbar(false); }
     // eframe always shows the window for its first frame, so that happens off the screen.
     if hidden { viewport = viewport.with_position([-20000., -20000.]).with_active(false); }
     let options = eframe::NativeOptions {
@@ -333,7 +343,8 @@ struct SkewPlay {
     /// The translation is shown under the lyrics, in this language.
     translate: bool,
     /// Lyrics in other writing are shown in Latin letters too.
-    romanize: bool,
+    /// Lyrics in the letters they are written in, not as they sound.
+    native_lyrics: bool,
     /// The song whose lines are being read, or couldn't be.
     romanizing: String,
     translate_to: String,
@@ -403,6 +414,14 @@ struct SkewPlay {
     /// Sign-in requested this frame (true: start from a clean Google session).
     signin_request: Option<bool>,
     search_focus: bool,
+    /// This copy is the screen saver.
+    #[cfg(feature = "desktop")]
+    saver: Option<saver::Saver>,
+    #[cfg(feature = "desktop")]
+    saver_shift: f64,
+    /// Full-screen lyrics when the PC rests, and what Windows did before.
+    #[cfg(feature = "desktop")]
+    saver_before: serde_json::Value,
     preview_path: Option<std::path::PathBuf>,
     preview_requested: bool,
     /// Preview fixtures may click once (`"click": [x, y]`, optional `"secondary": true`) to open menus.
@@ -572,7 +591,7 @@ impl SkewPlay {
             None => None,
         };
         #[cfg(all(windows,feature="desktop"))]
-        let desktop = if std::env::args().any(|a|a=="--render-preview") {None} else {
+        let desktop = if std::env::args().any(|a|a=="--render-preview")||saver::on() {None} else {
             let tx=tx.clone();let ctx=cc.egui_ctx.clone();
             match desktop::Integration::new(cc,move |event| {let _=tx.send(Message::Media(event));ctx.request_repaint();}){
                 Ok(value)=>Some(value),Err(error)=>{let args:Vec<_>=std::env::args().collect();if let Some(path)=args.iter().position(|a|a=="--integration-report").and_then(|i|args.get(i+1)){let _=std::fs::write(path,serde_json::json!({"error":error}).to_string());}None}
@@ -592,16 +611,16 @@ impl SkewPlay {
             Some(h)
         });
         #[cfg(feature="desktop")]
-        if let Some(alarm) = serde_json::from_value::<alarm::Alarm>(preferences["alarm"].clone()).ok().filter(|a| a.on) { alarm::wake_pc(Some(alarm.left(alarm::clock()))); }
+        if let Some(alarm) = serde_json::from_value::<alarm::Alarm>(preferences["alarm"].clone()).ok().filter(|a| a.on && !saver::on()) { alarm::wake_pc(Some(alarm.left(alarm::clock()))); }
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
         let place=window::Place::load(&preferences);
         #[cfg(all(windows,feature="desktop"))]
-        let hwnd=window::handle(cc).filter(|_|!trace::flag("--render-preview"));
+        let hwnd=window::handle(cc).filter(|_|!trace::flag("--render-preview")&&!saver::on());
         // Nothing of it is on screen before the first frame is drawn.
         #[cfg(all(windows,feature="desktop"))]
         if let Some(hwnd)=hwnd.filter(|_|!hide_first){window::put(hwnd,place,false);}
         #[cfg(all(windows,feature="desktop"))]
-        let tray = if std::env::args().any(|a|a=="--render-preview") {None} else {
+        let tray = if std::env::args().any(|a|a=="--render-preview")||saver::on() {None} else {
             let tx=tx.clone();
             tray::refresh_start();
             tray::Tray::new(cc,hide_first.then_some(place),move |event|{let _=tx.send(Message::Tray(event));}).map_err(|e|eprintln!("No icon by the clock: {e}")).ok()
@@ -612,14 +631,14 @@ impl SkewPlay {
         let online=if !std::env::args().any(|a|a=="--online-check"){None}else{match embedded::Player::new(cc,&cc.egui_ctx){Ok(player)=>Some(player),Err(e)=>{embedded::unavailable(&e);None}}};
         let launch_args:Vec<String>=if cfg!(target_arch="wasm32"){Vec::new()}else{std::env::args().collect()};
         #[cfg(feature = "desktop")]
-        if !launch_args.iter().any(|a| a.starts_with("--render-preview") || a == "--online-check") {
+        if !saver::on() && !launch_args.iter().any(|a| a.starts_with("--render-preview") || a == "--online-check") {
             update::AUTO.store(preferences["autoUpdate"].as_bool().unwrap_or(true), std::sync::atomic::Ordering::Relaxed);
             update::start_checks(cc.egui_ctx.clone());
         }
         #[cfg(feature = "desktop")]
         let restored = {
             // Previews and checks start empty.
-            if launch_args.iter().any(|a| ["--render-preview", "--online-check", "--bridge-check"].contains(&a.as_str())) { Default::default() } else {
+            if saver::on() || launch_args.iter().any(|a| ["--render-preview", "--online-check", "--bridge-check"].contains(&a.as_str())) { Default::default() } else {
                 let (queue, last) = native::last_session();
                 if let Some(track) = queue.current().filter(|t| t.id == last.id).cloned() {
                     native::restore(track.clone(), last.position, last.duration);
@@ -631,16 +650,22 @@ impl SkewPlay {
         #[cfg(not(feature = "desktop"))]
         let restored = queue::Queue::default();
         #[cfg(feature = "desktop")]
-        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") {
+        let plain = saver::on() || launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check");
+        #[cfg(feature = "desktop")]
+        if !plain {
             let ctx = cc.egui_ctx.clone();
             releases::start(move || ctx.request_repaint());
             let tx = tx.clone();
             remote::start(move |ask| { let _ = tx.send(Message::Remote(ask)); });
         }
-        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") { lastfm::start(); }
-        #[cfg(feature = "desktop")]
-        let plain = launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check");
+        if !plain { lastfm::start(); }
         Self {
+            #[cfg(feature = "desktop")]
+            saver: saver::on().then(Default::default),
+            #[cfg(feature = "desktop")]
+            saver_shift: 0.,
+            #[cfg(feature = "desktop")]
+            saver_before: preferences["saverBefore"].clone(),
             #[cfg(feature = "desktop")]
             transfer: None,
             #[cfg(feature = "desktop")]
@@ -708,7 +733,7 @@ impl SkewPlay {
             translate: preferences["translate"].as_bool().unwrap_or(false),
             translate_to: preferences["translateTo"].as_str().filter(|c| translate::name(c).is_some()).unwrap_or("en").into(),
             translating: None,
-            romanize: preferences["romanize"].as_bool().unwrap_or(false),
+            native_lyrics: preferences["nativeLyrics"].as_bool().unwrap_or(false),
             romanizing: String::new(),
             translate_error: String::new(),
             thread_springs: Vec::new(),
@@ -770,18 +795,18 @@ impl SkewPlay {
             online_bounds: None,
             #[cfg(all(windows,feature="desktop"))]
             online_parked: false,
-            full_player: launch_args.iter().any(|a|a=="--preview-full"||a=="--preview-lyrics"),
+            full_player: launch_args.iter().any(|a|a=="--preview-full"||a=="--preview-lyrics"||a.eq_ignore_ascii_case("/s")),
             full_lyrics: launch_args.iter().any(|a|a=="--preview-lyrics"),
             logo: brand::texture(&cc.egui_ctx),
             intro_started: None,
-            intro_finished: launch_args.iter().any(|a|a=="--render-preview") && !launch_args.iter().any(|a|a=="--preview-intro"),
+            intro_finished: launch_args.iter().any(|a|a=="--render-preview"||a=="/s"||a=="/S") && !launch_args.iter().any(|a|a=="--preview-intro"),
             intro_freeze: launch_args.iter().position(|a|a=="--preview-intro").and_then(|i|launch_args.get(i+1)).and_then(|v|v.parse().ok()),
             snapshot: Snapshot::default(),
             query: String::new(),
             busy: false,
             error: String::new(),
             hidden_audio_error: String::new(),
-            notice: if launch_args.iter().all(|a| a != "--render-preview") && crash::take_crashed() { "SkewPlay closed unexpectedly last time. Settings has the crash log.".into() } else { String::new() },
+            notice: if launch_args.iter().all(|a| a != "--render-preview" && !a.eq_ignore_ascii_case("/s")) && crash::take_crashed() { "SkewPlay closed unexpectedly last time. Settings has the crash log.".into() } else { String::new() },
             notice_action: None,
             notice_since: std::time::Instant::now(),
             tx,
@@ -983,7 +1008,7 @@ impl SkewPlay {
     }
     /// The next part of the search shown, once its end is near.
     pub(crate) fn search_more(&mut self) {
-        if self.nav.view.page != "search" || self.nav.view.loading_more || self.preview_path.is_some() { return; }
+        if self.nav.view.page != "search" || self.nav.view.loading_more || self.alone() { return; }
         #[cfg(feature = "desktop")]
         if let Some(token) = self.nav.view.more.clone() {
             self.nav.view.loading_more = true;
@@ -1191,7 +1216,7 @@ impl SkewPlay {
         self.show_notice(&format!("Radio from “{}”", lyrics::clean(&track).0), Some(NoticeAction::Queue));
     }
     fn fetch_radio(&mut self, track: &Track) {
-        if self.preview_path.is_some() { return; }
+        if self.alone() { return; }
         self.radio_for = track.id.clone();
         #[cfg(feature = "desktop")]
         {
@@ -1222,7 +1247,7 @@ impl SkewPlay {
     fn check_liked(&mut self, track: &Track) {
         #[cfg(feature = "desktop")] let known = if track.is_spotify() { spotify::auth::signed_in() } else { self.library && downloadable(track) };
         #[cfg(not(feature = "desktop"))] let known = false;
-        if !known || self.preview_path.is_some() || self.liked.contains_key(&track.id) { return; }
+        if !known || self.alone() || self.liked.contains_key(&track.id) { return; }
         #[cfg(feature = "desktop")]
         {
             let (tx, id) = (self.tx.clone(), track.id.clone());
@@ -1295,6 +1320,7 @@ impl SkewPlay {
     }
     /// Lyrics as the person wants to see them.
     fn shown(&self, mut lyrics: lyrics::Lyrics) -> lyrics::Lyrics {
+        if !self.native_lyrics { romanize::lyrics(&mut lyrics); }
         if self.censor { censor::lyrics(&mut lyrics); }
         lyrics
     }
@@ -1342,7 +1368,7 @@ impl SkewPlay {
     fn translate_lyrics(&mut self) {
         #[cfg(feature = "desktop")]
         {
-            if !self.translate || !self.full_player || self.preview_path.is_some() { return; }
+            if !self.translate || !self.full_player || self.alone() { return; }
             let Some(lyrics) = self.lyrics.as_ref().filter(|l| !l.instrumental && (l.synced || !l.plain.is_empty())) else { return };
             if lyrics.translation.as_ref().is_some_and(|t| t.to == self.translate_to) { return; }
             let wanted = (self.lyrics_key.clone(), self.translate_to.clone());
@@ -1363,8 +1389,8 @@ impl SkewPlay {
     fn romanize_lyrics(&mut self) {
         #[cfg(feature = "desktop")]
         {
-            if !self.romanize || self.preview_path.is_some() { return; }
-            let Some(lyrics) = self.lyrics.as_ref().filter(|l| !l.instrumental && l.roman.is_empty()) else { return };
+            if self.native_lyrics || self.alone() { return; }
+            let Some(lyrics) = self.lyrics.as_ref().filter(|l| !l.instrumental && l.roman.is_empty() && !self.lyrics_loading) else { return };
             let lines: Vec<String> = lyrics.shown_lines().into_iter().map(str::to_owned).collect();
             if self.romanizing == self.lyrics_key || !lines.iter().any(|l| romanize::needs(l)) { return; }
             self.romanizing = self.lyrics_key.clone();
@@ -1372,11 +1398,9 @@ impl SkewPlay {
             std::thread::spawn(move || { let _ = tx.send(Message::Romanized(id, romanize::lines(&lines))); });
         }
     }
-    /// What stands under a line: how it is read, and what it means.
+    /// What stands under a line: what it means.
     pub(crate) fn under(&self, line: usize) -> Option<String> {
-        let read = self.lyrics.as_ref().filter(|_| self.romanize).and_then(|l| l.roman.get(line)).filter(|r| !r.is_empty());
-        let means = self.translation().and_then(|t| t.line(line));
-        match (read, means) { (Some(r), Some(m)) => Some(format!("{r}\n{m}")), (Some(r), None) => Some(r.clone()), (None, m) => m.map(str::to_owned) }
+        self.translation().and_then(|t| t.line(line)).map(str::to_owned)
     }
     /// The translation to show under the lyrics.
     pub(crate) fn translation(&self) -> Option<&translate::Translation> {
@@ -1392,7 +1416,7 @@ impl SkewPlay {
     }
     /// Looks up the next song's lyrics once this song's are here.
     fn prefetch_lyrics(&mut self) {
-        if self.preview_path.is_some() { return; }
+        if self.alone() { return; }
         let Some(next) = self.queue.upcoming().into_iter().next() else { return };
         if self.last_prefetch == next.id || lyrics::saved(&next.id).is_some() { return; }
         self.last_prefetch = next.id.clone();
@@ -1403,7 +1427,12 @@ impl SkewPlay {
         if self.last_poll.elapsed() > std::time::Duration::from_millis(200) {
             #[cfg(feature = "desktop")]
             {
-                if self.preview_fixture.is_none(){
+                if let Some(saver)=&mut self.saver {
+                    let (shown,shift)=saver.snapshot(&native::data_dir().join("now.json"));
+                    self.snapshot=shown;
+                    self.saver_shift=shift;
+                    saver::awake(self.snapshot.playing);
+                } else if self.preview_fixture.is_none(){
                     self.snapshot = native::snapshot();
                     self.follow_spotify();
                 }
@@ -1447,7 +1476,7 @@ impl SkewPlay {
                                     // Warm once, from the final feed only, and only a few
                                     // first-shelf tracks so Home requests are not crowded out.
                                     #[cfg(feature="desktop")]
-                                    if self.preview_path.is_none() && self.snapshot.current.is_none() {
+                                    if !self.alone() && self.snapshot.current.is_none() {
                                         let first = self.home.iter().map(|s| s.tracks.iter().filter(|t| !t.id.starts_with("browse:")).take(HOME_WARM_TRACKS).cloned().collect::<Vec<_>>()).find(|t| !t.is_empty());
                                         if let Some(tracks) = first { native::warm(tracks); }
                                     }
@@ -1478,7 +1507,7 @@ impl SkewPlay {
                             if clean { page.tracks.retain(|t| !t.explicit); for s in &mut page.shelves { s.tracks.retain(|t| !t.explicit); } }
                             view.fill(page);
                             #[cfg(feature="desktop")]
-                            if shown && self.preview_path.is_none() && !self.snapshot.playing { native::warm(self.nav.view.songs().iter().take(6).cloned().collect()); }
+                            if shown && !self.alone() && !self.snapshot.playing { native::warm(self.nav.view.songs().iter().take(6).cloned().collect()); }
                         }
                         Err(e) => if shown { self.error = e },
                     }
@@ -1583,11 +1612,15 @@ impl SkewPlay {
                 Message::Romanized(id, result) => if id == self.lyrics_key {
                     match result {
                         Ok(roman) => if let Some(shown) = self.lyrics.as_mut().filter(|l| l.shown_lines().len() == roman.len()) {
-                            shown.roman = roman.clone();
-                            if let Some(whole) = lyrics::kept(&id).filter(|l| l.shown_lines().len() == roman.len()) { lyrics::store::save(&id, &lyrics::Lyrics { roman, ..whole }); }
+                            let whole = lyrics::kept(&id).filter(|l| l.shown_lines().len() == roman.len());
+                            let kept = whole.is_some();
+                            let whole = lyrics::Lyrics { roman, ..whole.unwrap_or_else(|| shown.clone()) };
+                            if kept { lyrics::store::save(&id, &whole); }
+                            self.lyrics = Some(self.shown(whole));
                             self.romanizing.clear();
                         },
-                        Err(e) => self.show_notice(&e, None),
+                        // The words stay in their own letters.
+                        Err(e) => trace::log("latin letters", e),
                     }
                 },
                 #[cfg(feature = "desktop")]
@@ -1619,6 +1652,8 @@ impl SkewPlay {
                 }
             }
         }
+        #[cfg(feature = "desktop")]
+        if self.saver.is_some() { self.resting_state(ctx); return; }
         if self.snapshot.ended!=self.ended_seen {
             self.ended_seen=self.snapshot.ended;
             if self.sleep == Some(Sleep::EndOfSong) {
@@ -1720,17 +1755,7 @@ impl SkewPlay {
             self.tell_releases(ctx);
             self.transfer_news();
         }
-        let blend = if self.live {
-            1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
-        } else {
-            1.
-        };
-        let far = |a: &[f32; 3], b: &[f32; 3]| (0..3).any(|i| (a[i] - b[i]).abs() > 0.004);
-        let easing = self.live && (far(&self.accent, &self.target_accent) || far(&self.secondary, &self.target_secondary));
-        for i in 0..3 {
-            self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
-            self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
-        }
+        let easing = self.ease_colours(ctx);
         #[cfg(feature = "desktop")]
         self.follow_sound(ctx);
         // Nothing below shows, and the icon by the clock keeps the time (see `tray`).
@@ -1745,6 +1770,37 @@ impl SkewPlay {
         };
         if pace.drifts() { self.drift += ctx.input(|i| i.stable_dt).min(0.1); }
         ctx.request_repaint_after(pace.interval());
+    }
+    /// What a screen saver has to know: the song, its words and its colours.
+    #[cfg(feature = "desktop")]
+    fn resting_state(&mut self, ctx: &egui::Context) {
+        let id = self.snapshot.current.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+        if id != self.last_current {
+            self.last_current = id;
+            (self.lyrics, self.lyrics_loading) = (None, false);
+            self.lyrics_key.clear();
+            if let Some(track) = self.snapshot.current.clone() { self.select_art(&track); self.fetch_lyrics(false); }
+        }
+        self.lyrics_offset = self.saver_shift + self.sound_delay() as f64 / 1000. * self.snapshot.speed() as f64;
+        let easing = self.ease_colours(ctx);
+        self.update_backdrop(ctx);
+        if self.live && self.snapshot.playing { self.drift += ctx.input(|i| i.stable_dt).min(0.1); }
+        ctx.request_repaint_after(std::time::Duration::from_millis(if easing { 33 } else if self.snapshot.playing { 100 } else { 500 }));
+    }
+    /// Takes the window's colours a step towards the cover's. Returns whether they still change.
+    fn ease_colours(&mut self, ctx: &egui::Context) -> bool {
+        let blend = if self.live {
+            1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
+        } else {
+            1.
+        };
+        let far = |a: &[f32; 3], b: &[f32; 3]| (0..3).any(|i| (a[i] - b[i]).abs() > 0.004);
+        let easing = self.live && (far(&self.accent, &self.target_accent) || far(&self.secondary, &self.target_secondary));
+        for i in 0..3 {
+            self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
+            self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
+        }
+        easing
     }
     /// What the glass shader needs to know of this moment.
     fn glass_frame(&self, ctx: &egui::Context, pass: glass::Pass) -> glass::Frame {
@@ -1901,7 +1957,7 @@ impl SkewPlay {
     /// song goes on: the position is that of the moment `at`.
     #[cfg(feature = "desktop")]
     fn tell_others(&mut self) {
-        if self.preview_path.is_some() { return; }
+        if self.alone() { return; }
         let s = &self.snapshot;
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0., |t| t.as_secs_f64());
         let words = self.lyrics.as_ref().filter(|l| l.synced && !l.lines.is_empty()).and_then(|_| lyrics::store::file(&self.lyrics_key));
@@ -1913,7 +1969,7 @@ impl SkewPlay {
         if *told == key && (self.position() - expected).abs() < 0.5 { return; }
         let now = serde_json::json!({
             "version": 1, "at": at, "playing": s.playing, "position": self.position(), "duration": s.duration, "speed": s.speed(),
-            "id": s.current.as_ref().map(|t| &t.id), "title": s.current.as_ref().map(|t| lyrics::clean(t).0), "artist": s.current.as_ref().map(presentation::artist),
+            "id": s.current.as_ref().map(|t| &t.id), "image": s.current.as_ref().map(|t| &t.image), "title": s.current.as_ref().map(|t| lyrics::clean(t).0), "artist": s.current.as_ref().map(presentation::artist),
             // Seconds to add to the position to look a line up, and where the lines are.
             "lyricsOffset": shift, "lyrics": words,
         });
@@ -1998,7 +2054,7 @@ impl SkewPlay {
         self.snapshot.position = self.position();
         self.snapshot.position_at = Some(std::time::Instant::now());
         self.snapshot.playing = !self.snapshot.playing;
-        #[cfg(feature = "desktop")] if self.preview_path.is_none() { native::toggle(); }
+        #[cfg(feature = "desktop")] if !self.alone() { native::toggle(); }
     }
     /// A click on the screen at none of `taken`, which have uses of their own.
     pub(crate) fn tap_on(&mut self, ctx: &egui::Context, screen: egui::Rect, taken: &[egui::Rect]) {
@@ -2064,8 +2120,8 @@ impl SkewPlay {
     }
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
-        if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"romanize":self.romanize,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+        if !self.alone(){native::save_preferences(
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2082,6 +2138,12 @@ impl SkewPlay {
         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
     }
     /// The window is closed, and SkewPlay goes on by the clock.
+    /// Whether this copy only shows something, as a picture of the app or the screen saver, and
+    /// leaves the player's files and accounts alone.
+    pub(crate) fn alone(&self) -> bool {
+        #[cfg(feature = "desktop")] { self.preview_path.is_some() || self.saver.is_some() }
+        #[cfg(not(feature = "desktop"))] { self.preview_path.is_some() }
+    }
     fn hidden(&self) -> bool {
         #[cfg(all(windows, feature = "desktop"))] { self.tray.as_ref().is_some_and(|t| t.hidden()) }
         #[cfg(not(all(windows, feature = "desktop")))] { false }
@@ -2121,7 +2183,7 @@ impl SkewPlay {
     }
     /// Keeps the queue and the place in the song on disk, for the next time SkewPlay opens.
     fn save_session(&mut self, now: bool) {
-        if self.preview_path.is_some() || (!now && self.saved_at.elapsed() < std::time::Duration::from_secs(5)) { return; }
+        if self.alone() || (!now && self.saved_at.elapsed() < std::time::Duration::from_secs(5)) { return; }
         self.saved_at = std::time::Instant::now();
         if self.window_moved() { self.save_preferences(); }
         #[cfg(feature = "desktop")]
@@ -2183,7 +2245,7 @@ impl SkewPlay {
                 self.art_mix = if self.art_before.is_some() { 0. } else { 1. };
             }
         }
-        let (mix, amount) = if self.live && self.preview_path.is_none() {
+        let (mix, amount) = if self.live && !self.alone() {
             let dt = ctx.input(|i| i.stable_dt).min(0.1);
             (1. - (-dt / 0.35).exp(), 1. - (-dt / 0.3).exp())
         } else {
@@ -2207,7 +2269,7 @@ impl SkewPlay {
         let hidden=self.hidden();
         if embedded::active() {
             self.online_idle=None;
-            if self.online.is_none() && embedded::available() && self.preview_path.is_none() {
+            if self.online.is_none() && embedded::available() && !self.alone() {
                 match embedded::Player::new(&*frame,ctx){Ok(player)=>self.online=Some(player),Err(e)=>embedded::unavailable(&e)}
             }
         } else if self.online.is_some() {
@@ -2323,7 +2385,7 @@ impl SkewPlay {
         if self.queue_refuses(&track){self.show_notice("Spotify's songs and other music can't share a queue. Play this one to start a new queue.",None);return;}
         if self.queue.tracks.is_empty(){if let Some(current)=self.snapshot.current.clone(){self.queue.seed(vec![current.clone()],&current);}}
         self.queue.add(track,next);self.show_notice(if next{"Added to play next"}else{"Added to queue"},Some(NoticeAction::Queue));
-        #[cfg(feature="desktop")] if self.preview_path.is_none(){native::warm(self.queue.upcoming());}
+        #[cfg(feature="desktop")] if !self.alone(){native::warm(self.queue.upcoming());}
     }
 }
 impl eframe::App for SkewPlay {
@@ -2361,7 +2423,7 @@ impl eframe::App for SkewPlay {
             }
             self.lyrics=serde_json::from_value(fixture["lyrics"].clone()).ok();
             if let Some(to)=self.lyrics.as_ref().and_then(|l|l.translation.as_ref()).map(|t|t.to.clone()){self.translate=true;self.translate_to=to;}
-            if self.lyrics.as_ref().is_some_and(|l|!l.roman.is_empty()){self.romanize=true;}
+            if !self.native_lyrics{if let Some(l)=&mut self.lyrics{romanize::lyrics(l);}}
             self.library=fixture["library"].as_bool().unwrap_or(false);
             if fixture["own"].as_bool()==Some(true){self.nav.view.own=true;for (i,t) in self.nav.view.tracks.iter_mut().enumerate(){t.entry=i.to_string();}}
             if let Some(on)=fixture["keep"].as_bool(){self.nav.view.keep=Some(Keep{id:self.nav.view.focus.as_ref().map(|f|f.id.trim_start_matches("browse:").to_owned()).unwrap_or_default(),on});}
@@ -2399,6 +2461,8 @@ impl eframe::App for SkewPlay {
                 cover_loader::release_unused(ctx, std::time::Duration::from_secs(40));
             }
         }
+        #[cfg(feature = "desktop")]
+        if self.saver.is_some() { self.resting_view(ctx); return; }
         if self.hidden() {
             self.online_player(ctx, frame);
             return;
@@ -2494,7 +2558,7 @@ impl eframe::App for SkewPlay {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if self.wheel.glide(raw, self.live) { ctx.request_repaint(); }
         // Previews render without the real pointer; a fixture may place one to show hover states.
-        if self.preview_path.is_some() {
+        if self.alone() {
             raw.events.retain(|e|!matches!(e,egui::Event::PointerMoved(_)|egui::Event::PointerButton{..}|egui::Event::MouseWheel{..}|egui::Event::PointerGone));
             let at=self.preview_fixture.as_ref().and_then(|f|f["pointer"].as_array().cloned()).and_then(|a|Some(Pos2::new(a.first()?.as_f64()? as f32,a.get(1)?.as_f64()? as f32)));
             raw.events.push(at.map_or(egui::Event::PointerGone,egui::Event::PointerMoved));

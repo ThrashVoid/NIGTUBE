@@ -51,7 +51,7 @@ impl State { pub fn covers_window(&self) -> bool { self.playing.is_some() } }
 
 /// Previews make the recap's video instead of a picture of the window: --preview-film <file>.
 fn film_asked() -> Option<PathBuf> { let mut args = std::env::args().skip_while(|a| a != "--preview-film"); args.next()?; args.next().map(Into::into) }
-fn tests() -> bool { ["--render-preview", "--online-check", "--bridge-check"].iter().any(|f| crate::trace::flag(f)) }
+fn tests() -> bool { crate::saver::on() || ["--render-preview", "--online-check", "--bridge-check"].iter().any(|f| crate::trace::flag(f)) }
 
 impl SkewPlay {
     /// Counts the music that plays now.

@@ -26,7 +26,7 @@ impl SkewPlay {
     /// Whether the window is in operating-system full screen right now.
     pub(crate) fn os_fullscreen(ctx: &egui::Context) -> bool {
         static PREVIEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        *PREVIEW.get_or_init(|| std::env::args().any(|a| a == "--preview-fullscreen")) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+        *PREVIEW.get_or_init(|| std::env::args().any(|a| a == "--preview-fullscreen" || a.eq_ignore_ascii_case("/s"))) || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
     }
 
     /// The top row of Now Playing: the way back at `ends.0`, and what the lyrics can do at `ends.1`.
@@ -75,7 +75,7 @@ impl SkewPlay {
                             }
                             buttons::menu_separator(ui);
                             let into = crate::translate::name(&self.translate_to).unwrap_or_default();
-                            let (mut on, mut censor, mut roman) = (self.translate, self.censor, self.romanize);
+                            let (mut on, mut censor, mut native) = (self.translate, self.censor, self.native_lyrics);
                             let before = (self.deep_lyrics, self.glow_lyrics, self.living_cover, self.edge_light);
                             ui.columns(2, |sides| {
                                 let row = |ui: &mut egui::Ui, on: &mut bool, label: &str| ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, on, label) }).inner;
@@ -84,12 +84,12 @@ impl SkewPlay {
                                 row(left, &mut self.deep_lyrics, "3D letters");
                                 row(left, &mut self.living_cover, "Living cover").tip("The album cover opens to the whole screen behind the lyrics and moves with the song.");
                                 row(left, &mut censor, "Censor swear words");
-                                row(right, &mut roman, "Show in Latin letters").tip("Writes Hindi, Korean, Japanese and other lyrics the way they sound, under each line.");
+                                row(right, &mut native, "Native lyrics").tip("On, Hindi, Korean, Japanese and other lyrics keep their own letters. Off, they are written in English letters, the way they sound.");
                                 row(right, &mut self.follow, "Follow playback");
                                 row(right, &mut self.glow_lyrics, "Glow");
                                 row(right, &mut self.edge_light, "Light around the edge");
                             });
-                            if roman != self.romanize { self.set_romanize(roman); }
+                            if native != self.native_lyrics { self.set_native_lyrics(native); }
                             if on != self.translate { self.set_translation(on, None); }
                             if before != (self.deep_lyrics, self.glow_lyrics, self.living_cover, self.edge_light) { self.save_preferences(); }
                             if censor != self.censor { self.set_censor(censor); }
@@ -145,6 +145,7 @@ impl SkewPlay {
         // in full screen, and is back as soon as it moves. The dock stays while it is pointed at.
         let on_dock = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| (self.look == Look::Afterglow || self.on_stage(ctx)) && shell.dock.contains(p));
         let resting = !online && self.live && self.snapshot.playing && self.snapshot.current.is_some() && ctx.input(|i| i.pointer.time_since_last_movement() > 2.5) && !on_dock && !egui::Popup::is_any_open(ctx) && !self.queue_open;
+        let resting = resting || self.alone_resting();
         let away = ctx.animate_bool_with_time(egui::Id::new("now-rest"), resting, if self.live { 0.45 } else { 0. });
         if fullscreen && away > 0.9 && resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
         self.background(ctx, screen, &[]);

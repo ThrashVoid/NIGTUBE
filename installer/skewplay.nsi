@@ -175,6 +175,10 @@ Section "Install"
 SectionEnd
 
 Section "Uninstall"
+  ; SkewPlay may be this account's screen saver.
+  ReadRegStr $0 HKCU "Control Panel\Desktop" "SCRNSAVE.EXE"
+  StrCmp $0 "$INSTDIR\SkewPlay.exe" 0 +2
+  DeleteRegValue HKCU "Control Panel\Desktop" "SCRNSAVE.EXE"
   nsExec::Exec 'taskkill /IM SkewPlay.exe /F'
   Pop $0
   Sleep 400

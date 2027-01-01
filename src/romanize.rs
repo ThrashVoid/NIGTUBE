@@ -18,12 +18,105 @@ pub fn line(text: &str) -> Option<String> {
     for (i, &c) in chars.iter().enumerate() {
         run.push(c);
         if chars.get(i + 1).is_none_or(|n| kind(*n) != kind(c)) {
+            if let Some(word) = usual(&run) { out.push_str(word); run.clear(); continue; }
             match kind(c) { 0 => out.extend(run.iter().map(|c| match c { '、' | '，' => ',', '。' | '।' | '॥' => '.', '　' => ' ', '！' => '!', '？' => '?', c => *c })), 1 => plain(&run, GREEK, &mut out), 2 => plain(&run, CYRILLIC, &mut out), 3 => kana(&run, &mut out), 4 => hangul(&run, &mut out), block => indic(&run, block - 10, &mut out) }
             run.clear();
         }
     }
     let mut letters = out.trim().chars();
     letters.next().map(|first| first.to_uppercase().chain(letters).collect())
+}
+
+/// Small words that everyone writes in one way, whatever their letters say.
+fn usual(run: &[char]) -> Option<&'static str> {
+    const USUAL: &[(&str, &str)] = &[("में", "mein"), ("हम", "hum"), ("हमको", "humko"), ("वह", "woh"), ("वो", "woh"), ("यह", "yeh"), ("ये", "yeh"), ("क्यूँ", "kyun"), ("क्यूं", "kyun"), ("क्यों", "kyun"), ("नहीं", "nahi"), ("नही", "nahi"), ("ਮੈਂ", "main"), ("ਨਹੀਂ", "nahi"), ("ਵਿੱਚ", "vich"), ("ਵਿਚ", "vich")];
+    USUAL.iter().find(|(from, _)| from.chars().eq(run.iter().copied())).map(|u| u.1)
+}
+/// Latin letters without the marks that only scholars read: "ḵẖwāb" becomes "khwab".
+pub fn bare(text: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+    text.nfd().filter(|c| !unicode_normalization::char::is_combining_mark(*c) && !matches!(c, 'ʿ' | 'ʾ' | 'ʻ' | 'ʼ' | 'ʹ' | 'ʺ' | 'ˈ' | '`' | '´')).map(|c| match c { 'ı' => 'i', 'đ' => 'd', 'ŋ' => 'n', 'ʔ' => '\'', 'ə' => 'a', 'ł' => 'l', c => c }).nfc().collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A line with its words as they sound. The time of every word and syllable goes over to the
+/// letters that stand for it.
+pub fn spoken(line: &crate::lyrics::Line, read: &str) -> crate::lyrics::Line {
+    use crate::lyrics::{Line, Word};
+    if read.is_empty() { return line.clone(); }
+    let mut out = Line { text: read.to_owned(), words: Vec::new(), ..line.clone() };
+    if line.words.is_empty() { return out; }
+    // When each letter of the original is sung: evenly within its piece.
+    let weigh = |text: &str| text.chars().filter(|c| c.is_alphanumeric()).count();
+    let mut moments: Vec<(f64, f64)> = Vec::new();
+    let mut groups = vec![0usize];
+    for w in &line.words {
+        if w.text.starts_with(char::is_whitespace) && *groups.last().unwrap_or(&0) != moments.len() { groups.push(moments.len()); }
+        let count = weigh(&w.text).max(1) as f64;
+        let mut done = 0.;
+        let mut ended = false;
+        for c in w.text.chars() {
+            if c.is_whitespace() { ended = true; continue; }
+            if std::mem::take(&mut ended) && *groups.last().unwrap_or(&0) != moments.len() { groups.push(moments.len()); }
+            if !c.is_alphanumeric() { continue; }
+            let at = |n: f64| w.time + (w.end - w.time) * n / count;
+            moments.push((at(done), at(done + 1.)));
+            done += 1.;
+        }
+        if ended && *groups.last().unwrap_or(&0) != moments.len() { groups.push(moments.len()); }
+    }
+    if moments.is_empty() { return out; }
+    if groups.last() != Some(&moments.len()) { groups.push(moments.len()); }
+    let parts: Vec<&str> = read.split_whitespace().collect();
+    // Word for word where there are as many, and else by how far along the line each one is.
+    let same = groups.len() == parts.len() + 1;
+    let letters: usize = parts.iter().map(|p| weigh(p).max(1)).sum();
+    let when = |at: f64, end: bool| {
+        let at = at.clamp(0., moments.len() as f64);
+        let i = if end { (at.ceil() as usize).max(1) - 1 } else { at.floor() as usize }.min(moments.len() - 1);
+        let (a, b) = moments[i];
+        a + (b - a) * (at - i as f64).clamp(0., 1.)
+    };
+    let mut past = 0;
+    for (i, part) in parts.iter().enumerate() {
+        let (from, to) = if same { (groups[i] as f64, groups[i + 1] as f64) } else {
+            let share = |n: usize| n as f64 * moments.len() as f64 / letters as f64;
+            (share(past), share(past + weigh(part).max(1)))
+        };
+        past += weigh(part).max(1);
+        // Where a word was sung in pieces it stays in pieces, each with its share of the letters.
+        let (time, end) = (when(from, false), when(to, true));
+        let pieces: Vec<(f64, f64)> = if same { line.words.iter().filter(|w| w.time >= time - 1e-6 && w.time < end - 1e-6).map(|w| (w.time, w.end)).collect() } else { Vec::new() };
+        let chars: Vec<char> = part.chars().collect();
+        let count = pieces.len().clamp(1, chars.len());
+        if count < 2 || count != pieces.len() { out.words.push(Word { time, end, text: (*part).to_owned() }); }
+        else {
+            // Cut before a consonant, as syllables begin.
+            let mut cuts = vec![0];
+            for n in 1..count {
+                let goal = chars.len() * n / count;
+                let low = cuts[n - 1] + 1;
+                let high = chars.len() - (count - n);
+                let near = (low..=high).filter(|&c| !vowel(chars[c]) && vowel(chars[c - 1]) || !vowel(chars[c]) && c + 1 < chars.len() && vowel(chars[c + 1])).min_by_key(|c| c.abs_diff(goal)).unwrap_or(goal.clamp(low, high));
+                cuts.push(near);
+            }
+            cuts.push(chars.len());
+            for (n, p) in pieces.iter().enumerate() { out.words.push(Word { time: p.0, end: p.1, text: chars[cuts[n]..cuts[n + 1]].iter().collect() }); }
+        }
+        if i + 1 < parts.len() { if let Some(w) = out.words.last_mut() { w.text.push(' '); } }
+    }
+    out.text = parts.join(" ");
+    out
+}
+fn vowel(c: char) -> bool { "aeiouyAEIOUY".contains(c) }
+
+/// The lyrics as they sound, in Latin letters: what can be read here at once, and the rest once
+/// it has been asked for.
+pub fn lyrics(l: &mut crate::lyrics::Lyrics) {
+    let known = l.roman.len() == l.shown_lines().len();
+    if !l.shown_lines().iter().any(|t| needs(t)) { return; }
+    let read: Vec<String> = l.shown_lines().iter().enumerate().map(|(i, t)| line(t).unwrap_or_else(|| if known && needs(t) { bare(&l.roman[i]) } else { String::new() })).collect();
+    if l.synced { for (line, read) in l.lines.iter_mut().zip(&read) { if !read.is_empty() { *line = spoken(line, read); } } }
+    else { l.plain = l.plain.lines().zip(&read).map(|(line, read)| if read.is_empty() { line } else { read.as_str() }).collect::<Vec<_>>().join("\n"); }
 }
 
 const GREEK: &[(&str, &str)] = &[
@@ -161,6 +254,18 @@ fn indic(run: &[char], block: u32, out: &mut String) {
         }
     }
     let count = beats.len();
+    if !south {
+        // As people type it: "pyaar" and "raat", but "hamara" and "kahani", "jaaye" and "khwaab".
+        for i in 0..count {
+            let first = beats[..i].iter().all(|b| b.vowel.is_empty());
+            let closed = i + 2 == count && beats[i + 1].vowel.is_empty() && beats[i].after.is_empty();
+            let last = i + 1 == count;
+            if !first && !closed && beats[i].vowel == "aa" && !(beats.get(i + 1).is_some_and(|b| b.letter.is_empty())) { beats[i].vowel = "a"; }
+            if last && beats[i].after == "n" { match beats[i].vowel { "e" => beats[i].vowel = "ei", "ee" if !first => beats[i].vowel = "i", _ => {} } }
+            if beats[i].letter.is_empty() && beats[i].vowel == "e" && i > 0 && matches!(beats[i - 1].vowel, "a" | "aa") { beats[i].letter = "y".into(); }
+            if beats[i].letter == "v" && i > 0 && beats[i - 1].vowel.is_empty() { beats[i].letter = "w".into(); }
+        }
+    }
     for (i, b) in beats.iter().enumerate() {
         out.push_str(&b.letter);
         // Long vowels are written short at the end of a word, as people do.
@@ -180,7 +285,7 @@ fn lines_with(lines: &[String], ask: impl Fn(&[&str]) -> Result<Vec<String>, Str
     for part in left.chunks(40) {
         let read = ask(part)?;
         if read.len() != part.len() { return Err("Google left lines out. Try again.".into()); }
-        found.extend(part.iter().copied().zip(read));
+        found.extend(part.iter().copied().zip(read.iter().map(|r| bare(r))));
     }
     for (l, o) in lines.iter().zip(&mut out) { if let Some(read) = found.get(l.trim()).filter(|r| r.to_lowercase() != l.trim().to_lowercase()) { *o = read.clone(); } }
     Ok(out)
@@ -198,6 +303,11 @@ mod tests {
         is("दिल मेरा धड़कन", "Dil mera dhadkan".replace("dhad", "dhar").as_str());
         is("मोहब्बत", "Mohabbat");
         is("ज़िंदगी", "Zindagi");
+        is("हम तुम्हारे हैं कहाँ", "Hum tumhare hain kahan");
+        is("मैं तेरी आँखों में", "Main teri aankhon mein");
+        is("हमारा प्यार और कहानी", "Hamara pyaar aur kahani");
+        is("आए गए जाओ नहीं", "Aaye gaye jaao nahi");
+        is("ख़्वाब में वो रात", "Khwaab mein woh raat");
         is("ప్రేమ", "Prema");
         is("నువ్వు నా ప్రాణం", "Nuvvu naa praanam".replace("naa", "na").as_str());
         is("காதல் வந்தது", "Kaadhal vandhadhu");
@@ -215,12 +325,31 @@ mod tests {
         is("Σ' αγαπώ", "S' agapo");
     }
     #[test]
+    fn sung_words_keep_their_time_in_other_letters() {
+        use crate::lyrics::{Line, Word};
+        let word = |time: f64, end: f64, text: &str| Word { time, end, text: text.into() };
+        let line = Line { time: 1., text: "तुम ही हो".into(), words: vec![word(1., 2., "तुम "), word(2., 2.5, "ही "), word(3., 5., "हो")], end: Some(5.) };
+        let said = spoken(&line, "Tum hi ho");
+        assert_eq!(said.words.iter().map(|w| (w.time, w.end, w.text.as_str())).collect::<Vec<_>>(), [(1., 2., "Tum "), (2., 2.5, "hi "), (3., 5., "ho")]);
+        // Syllables stay syllables.
+        let line = Line { time: 0., text: "사랑해".into(), words: vec![word(0., 1., "사"), word(1., 2., "랑"), word(2., 4., "해")], end: None };
+        let said = spoken(&line, "Saranghae");
+        assert_eq!(said.words.iter().map(|w| w.text.as_str()).collect::<String>(), "Saranghae");
+        assert_eq!(said.words.iter().map(|w| w.time).collect::<Vec<_>>(), [0., 1., 2.]);
+        // Writing without spaces goes by how far along the line a word is.
+        let line = Line { time: 0., text: "我爱你".into(), words: vec![word(0., 1., "我"), word(1., 2., "爱"), word(2., 4., "你")], end: None };
+        let said = spoken(&line, "Wo ai ni");
+        assert_eq!(said.words.iter().map(|w| w.time).collect::<Vec<_>>(), [0., 1., 2.]);
+        for l in [said, spoken(&line, "Woaini a b c d")] { assert_eq!(l.words.iter().map(|w| w.text.as_str()).collect::<String>(), l.text); assert!(l.words.windows(2).all(|w| w[0].time <= w[1].time) && l.words.iter().all(|w| w.end >= w.time && w.end <= 4.)); }
+        assert_eq!(bare("Ḵẖvāb ʿišq Wǒ ài nǐ"), "Khvab isq Wo ai ni");
+    }
+    #[test]
     fn what_needs_a_dictionary_is_asked_for_once() {
         assert!(line("我爱你").is_none() && line("hello").is_none() && line("愛してる").is_none());
         let asked = std::cell::RefCell::new(0);
         let all: Vec<String> = ["hello", "我爱你", "दिल", "我爱你", ""].map(String::from).into();
         let read = lines_with(&all, |l| { *asked.borrow_mut() += l.len(); Ok(l.iter().map(|_| "Wǒ ài nǐ".to_string()).collect()) }).unwrap();
-        assert_eq!(read, ["", "Wǒ ài nǐ", "Dil", "Wǒ ài nǐ", ""]);
+        assert_eq!(read, ["", "Wo ai ni", "Dil", "Wo ai ni", ""]);
         assert_eq!(asked.into_inner(), 1);
         assert!(lines_with(&all, |_| Err("no".into())).is_err() && lines_with(&["नमस्ते".into()], |_| Err("no".into())).is_ok());
     }
