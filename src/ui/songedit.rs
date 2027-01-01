@@ -283,6 +283,8 @@ fn form(ui: &mut egui::Ui, w: &mut Window, open: &mut bool) -> Option<Act> {
     egui::ScrollArea::vertical().id_salt("song-edit-fields").max_height(tall).show(ui, |ui| {
         ui.set_width(width);
         if !ready { ui.disable(); }
+        // What was found comes first: one press fills in all the rest.
+        if let Some(a) = matches(ui, w, width) { act = Some(a); }
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = space::XL;
             ui.vertical(|ui| { ui.set_width(SIDE); if let Some(a) = cover(ui, w) { act = Some(a); } });
@@ -301,7 +303,6 @@ fn form(ui: &mut egui::Ui, w: &mut Window, open: &mut bool) -> Option<Act> {
                 if let Some(a) = look(ui, w) { act = Some(a); }
             });
         });
-        if let Some(a) = matches(ui, w, width) { act = Some(a); }
         if !w.album.is_empty() {
             ui.add_space(space::S);
             let words = match w.album.len() { 1 => "Change the other song of this album too".to_owned(), n => format!("Change the other {n} songs of this album too") };
@@ -394,7 +395,6 @@ fn matches(ui: &mut egui::Ui, w: &Window, width: f32) -> Option<Act> {
         Matches::None | Matches::Looking => {}
         Matches::Failed(why) => { ui.add_space(space::M); ui.add(egui::Label::new(text(why, Type::Label)).wrap()); }
         Matches::Found(found) => {
-            ui.add_space(space::M);
             ui.label(text(if found.is_empty() { "Nothing was found by this title and artist" } else { "Is it one of these?" }, Type::Subhead));
             ui.add_space(space::XS);
             for (i, song) in found.iter().enumerate() {
@@ -407,6 +407,7 @@ fn matches(ui: &mut egui::Ui, w: &Window, width: f32) -> Option<Act> {
                 let mut at = ui.new_child(egui::UiBuilder::new().id_salt(("match-cover", i)).max_rect(side).layout(Layout::right_to_left(Align::Center)));
                 if buttons::link(&mut at, "Only cover").clicked() { act = Some(Act::Take(i, true)); }
             }
+            ui.add_space(space::L);
         }
     }
     act

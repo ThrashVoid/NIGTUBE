@@ -155,7 +155,11 @@ impl SkewPlay {
             crate::main_scroll(ui, page, &format!("{name}-{}{}", self.nav.view.id, if name == "settings" { settings::at(ctx).to_string() } else { String::new() }), |ui| {
                 egui::Frame::NONE.inner_margin(egui::Margin { left: side, right: side, top, bottom: 126 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
+                    let from = ui.cursor().top();
                     self.problems(ui);
+                    // What stays in place stands under them too.
+                    let moved = ui.cursor().top() - from;
+                    if moved > 0. { ctx.data_mut(|d| d.insert_temp(egui::Id::new("page-top"), page.top() + top as f32 + moved)); }
                     match name.as_str() {
                         "downloads" => self.downloads(ui),
                         "settings" => self.settings_page(ui),

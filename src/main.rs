@@ -2472,6 +2472,7 @@ impl eframe::App for SkewPlay {
             }
             #[cfg(feature="desktop")]
             if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
+            if let Some(words)=fixture["find_setting"].as_str(){ctx.data_mut(|d|d.insert_temp(egui::Id::new("settings-asked"),words.to_owned()));}
             if let Some(on)=fixture["practice"].as_bool(){self.practice=on;}
             #[cfg(feature="desktop")]
             if let Ok(r)=serde_json::from_value::<update::Release>(fixture["update"].clone()){update::set(match fixture["update_at"].as_f64(){Some(p) if p<0.=>update::State::Stopped(r,"Download failed".into()),Some(p)=>update::State::Downloading(r,p as f32),None=>update::State::Available(r)});}
