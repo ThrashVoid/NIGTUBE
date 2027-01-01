@@ -27,6 +27,12 @@ pub fn read(path: &Path) -> Result<Info, String> {
     if year.is_empty() { year = say(ItemKey::Year); }
     Ok(Info { title, artist, album, year, genre, number })
 }
+/// The gain in dB that a song's tags give it to be as loud as others.
+pub fn gain(path: &Path) -> Option<f32> {
+    let file = open(path).ok()?;
+    let found = file.tags().iter().find_map(|t| t.get_string(ItemKey::ReplayGainTrackGain).map(str::to_owned))?;
+    found.trim().trim_end_matches(['d', 'D', 'b', 'B', ' ']).parse().ok()
+}
 /// The cover inside a song, for the kinds of file whose own reader doesn't find it.
 pub fn cover(path: &Path) -> Option<Vec<u8>> {
     let file = open(path).ok()?;

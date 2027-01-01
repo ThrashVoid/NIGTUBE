@@ -214,7 +214,7 @@ fn file() -> PathBuf { crate::native::data_dir().join("smart-playlists.json") }
 impl Book {
     pub fn load() -> Self {
         let book: Option<Self> = std::fs::read(file()).ok().and_then(|b| serde_json::from_slice(&b).ok());
-        book.unwrap_or_else(Self::new)
+        match book { Some(book) => book, None => Self::new() }
     }
     pub fn new() -> Self { let mut book = Self::default(); book.restore(); book }
     /// Brings back the ready-made lists that were deleted.

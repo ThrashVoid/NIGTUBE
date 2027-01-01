@@ -885,22 +885,67 @@ mod lyrics_tab_tests {
         assert_eq!(super::lyrics_text(&page).as_deref(), Some("Line one\nLine two"));
     }
 }
-pub fn parse_suggestions(value:&Value)->Vec<String>{
-    let mut found=Vec::new();renderers(value,&["searchSuggestionRenderer","historySuggestionRenderer"],&mut found);
-    let mut seen=HashSet::new();found.into_iter().filter_map(|v|{
-        let query=v.pointer("/navigationEndpoint/searchEndpoint/query").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(||text(&v["suggestion"]));
-        let query=query.trim().to_owned();if query.is_empty()||!seen.insert(query.to_lowercase()){None}else{Some(query)}
-    }).take(8).collect()
+/// What YouTube Music offers while someone types: words to search for, and songs, albums and
+/// artists to go to at once.
+pub fn parse_suggestions(value: &Value) -> (Vec<String>, Vec<Track>) {
+    let mut found = Vec::new();
+    renderers(value, &["searchSuggestionRenderer", "historySuggestionRenderer"], &mut found);
+    let mut seen = HashSet::new();
+    let words = found.into_iter().filter_map(|v| {
+        let query = v.pointer("/navigationEndpoint/searchEndpoint/query").and_then(Value::as_str).map(str::to_owned).unwrap_or_else(|| text(&v["suggestion"]));
+        let query = query.trim().to_owned();
+        (!query.is_empty() && seen.insert(query.to_lowercase())).then_some(query)
+    }).take(8).collect();
+    (words, parse_tracks(value))
 }
 #[cfg(feature="desktop")]
-pub fn suggestions(query:&str)->Result<Vec<String>,String>{
-    if query.trim().chars().count()<2{return Ok(Vec::new());}
-    open_request("music/get_search_suggestions",json!({"input":query.trim()})).map(|v|parse_suggestions(&v))
+pub fn suggestions(query: &str) -> Result<(Vec<String>, Vec<Track>), String> {
+    if query.trim().chars().count() < 2 { return Ok(Default::default()); }
+    open_request("music/get_search_suggestions", json!({"input": query.trim()})).map(|v| parse_suggestions(&v))
 }
 #[cfg(test)]mod suggestion_tests{use super::*;
- #[test]fn parses_runs_endpoints_history_and_deduplicates(){let value=json!({"contents":[{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"shape"},{"text":" of you"}]}}},{"historySuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"Shape of You"}}}},{"searchSuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"shape of you remix"}}}},{"searchSuggestionRenderer":{"suggestion":{"runs":[]}}}]});assert_eq!(parse_suggestions(&value),vec!["shape of you","shape of you remix"]);}
- #[test]#[ignore="uses the connected music account"]fn live_suggestions(){let result=suggestions("shape of").expect("suggestion request");assert!(!result.is_empty());println!("Loaded {} music suggestions",result.len());}
+ #[test]
+ fn suggestions_hold_songs_and_artists_to_go_to() {
+  let value=json!({"contents":[{"searchSuggestionsSectionRenderer":{"contents":[{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"halo"}]}}}]}},{"searchSuggestionsSectionRenderer":{"contents":[
+   {"musicResponsiveListItemRenderer":{"navigationEndpoint":{"browseEndpoint":{"browseId":"UCb"}},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Beyoncé"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Artist"}]}}}]}},
+   {"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"h"},"flexColumns":[{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Halo"}]}}},{"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Song"},{"text":" • "},{"text":"Beyoncé"}]}}}]}}]}}]});
+  let(words,things)=parse_suggestions(&value);
+  assert_eq!((words,things.iter().map(|t|(t.id.as_str(),t.artist.as_str())).collect::<Vec<_>>()),(vec!["halo".to_owned()],vec![("browse:UCb","Artist"),("h","Beyoncé")]));
+ }
+ #[test]
+ fn the_card_says_what_is_meant() {
+  let song=json!({"contents":[{"itemSectionRenderer":{"contents":[{"didYouMeanRenderer":{"correctedQuery":{"runs":[{"text":"halo"},{"text":" beyonce"}]}}}]}},{"musicCardShelfRenderer":{"title":{"runs":[{"text":"Halo","navigationEndpoint":{"watchEndpoint":{"videoId":"h"}}}]},"subtitle":{"runs":[{"text":"Song"},{"text":" • "},{"text":"Beyoncé"},{"text":" • "},{"text":"4:22"}]},"thumbnail":{"musicThumbnailRenderer":{"thumbnail":{"thumbnails":[{"url":"s"},{"url":"l"}]}}}}}]});
+  let(card,meant)=parse_best(&song);let card=card.unwrap();
+  assert_eq!((card.id.as_str(),card.artist.as_str(),card.seconds,card.image.as_str(),meant.as_deref()),("h","Beyoncé",262,"l",Some("halo beyonce")));
+  let artist=json!({"musicCardShelfRenderer":{"title":{"runs":[{"text":"Beyoncé","navigationEndpoint":{"browseEndpoint":{"browseId":"UCb"}}}]},"subtitle":{"runs":[{"text":"Artist"},{"text":" • "},{"text":"60M monthly audience"}]}}});
+  assert_eq!(parse_best(&artist).0.unwrap().id,"browse:UCb");
+  assert!(parse_best(&json!({"contents":[]})).0.is_none());
+ }
+ #[test]fn parses_runs_endpoints_history_and_deduplicates(){let value=json!({"contents":[{"searchSuggestionRenderer":{"suggestion":{"runs":[{"text":"shape"},{"text":" of you"}]}}},{"historySuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"Shape of You"}}}},{"searchSuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"shape of you remix"}}}},{"searchSuggestionRenderer":{"suggestion":{"runs":[]}}}]});assert_eq!(parse_suggestions(&value).0,vec!["shape of you","shape of you remix"]);}
+ #[test]#[ignore="uses the connected music account"]fn live_suggestions(){let result=suggestions("shape of").expect("suggestion request");assert!(!result.0.is_empty());println!("Loaded {} music suggestions",result.0.len());}
 }
+/// What a search over everything says is meant: the card at its head, and another spelling.
+pub fn parse_best(v: &Value) -> (Option<Track>, Option<String>) {
+    let meant = ["didYouMeanRenderer", "showingResultsForRenderer"].iter().find_map(|k| find(v, k)).map(|r| text(&r["correctedQuery"])).filter(|t| !t.trim().is_empty());
+    let card = find(v, "musicCardShelfRenderer").and_then(|card| {
+        // Where the card leads: its title says so, or a touch on it.
+        let run = &card["title"]["runs"][0]["navigationEndpoint"];
+        let to = if run["watchEndpoint"].is_object() || run["browseEndpoint"].is_object() { run } else { &card["onTap"] };
+        let id = match (to["watchEndpoint"]["videoId"].as_str(), to["browseEndpoint"]["browseId"].as_str()) {
+            (Some(video), _) => video.to_owned(),
+            (_, Some(page)) if ["VL", "MPRE", "UC"].iter().any(|s| page.starts_with(s)) => format!("browse:{page}"),
+            _ => return None,
+        };
+        let title = text(&card["title"]);
+        if title.is_empty() { return None; }
+        let info = if id.starts_with("browse:") { Details { artist: text(&card["subtitle"]), ..Default::default() } } else { details_of(&[&card["subtitle"]]) };
+        let image = find(&card["thumbnail"], "thumbnails").and_then(Value::as_array).and_then(|a| a.last()).and_then(|t| t["url"].as_str()).unwrap_or("").to_owned();
+        Some(Track { id, title, image, artist: info.artist, album: info.album, seconds: info.seconds, explicit: ["badges", "subtitleBadges"].iter().any(|k| card[*k].to_string().contains("MUSIC_EXPLICIT_BADGE")), ..Default::default() })
+    });
+    (card, meant)
+}
+#[cfg(feature = "desktop")]
+pub fn search_all(query: &str) -> Result<(Option<Track>, Option<String>), String> { open_request("search", json!({"query": query})).map(|v| parse_best(&v)) }
 #[cfg(feature = "desktop")]
 pub fn search(query: &str, kind: Kind) -> Result<Page, String> {
     let find_in = |params: &str| open_request("search", json!({"query": query, "params": params})).map(|v| {

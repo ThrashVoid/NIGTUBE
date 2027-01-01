@@ -7,7 +7,9 @@ impl Repeat { pub fn next(self)->Self { match self {Self::Off=>Self::All,Self::A
 pub struct Queue { pub tracks: Vec<Track>, pub cursor: Option<usize>, pub shuffle: bool, pub repeat: Repeat, history: Vec<usize>, bag: Vec<usize>, #[serde(default)] play_next: bool, #[serde(default)] shuffle_started: bool,
  /// Identifies the list this queue came from, so picking another song from the same list
  /// moves within the queue (keeping songs added to it) instead of starting it again.
- #[serde(default)] source: u64 }
+ #[serde(default)] source: u64,
+ /// Songs the radio added, by id, and whether the queue was started as one.
+ #[serde(default)] similar: std::collections::HashSet<String>, #[serde(default)] pub radio: bool }
 fn fingerprint(tracks: &[Track]) -> u64 {
  use std::hash::{Hash, Hasher};
  let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -45,6 +47,36 @@ impl Queue {
    for i in from..self.tracks.len() { let at = random(self.bag.len() + 1); self.bag.insert(at, i); }
   }
  }
+ /// Songs of the radio join behind everything else, also when the rest is shuffled.
+ pub fn go_on(&mut self, tracks: impl IntoIterator<Item = Track>) {
+  let known: std::collections::HashSet<_> = self.tracks.iter().map(|t| t.id.clone()).collect();
+  for t in tracks {
+   if t.is_collection() || known.contains(&t.id) || !self.similar.insert(t.id.clone()) { continue; }
+   if self.shuffle && self.shuffle_started { self.bag.insert(0, self.tracks.len()); }
+   self.tracks.push(t);
+  }
+  self.trim();
+ }
+ pub fn is_similar(&self, track: &Track) -> bool { self.similar.contains(&track.id) }
+ /// Takes the radio's songs that are still to come out again.
+ pub fn drop_similar(&mut self) {
+  let from = self.cursor.map_or(0, |c| c + 1);
+  for i in (from..self.tracks.len()).rev() { if self.similar.contains(&self.tracks[i].id) { let t = self.tracks[i].id.clone(); self.remove(i); self.similar.remove(&t); } }
+ }
+ /// How many songs are still to come before the queue ends.
+ pub fn left(&self) -> usize {
+  let n = self.tracks.len();
+  if self.shuffle { return if self.shuffle_started { self.bag.len() } else { n.saturating_sub(1) }; }
+  n.saturating_sub(self.cursor.map_or(0, |c| c + 1))
+ }
+ /// A radio that plays all day doesn't keep everything it has played.
+ fn trim(&mut self) {
+  let Some(n) = self.cursor.and_then(|c| c.checked_sub(60)).filter(|n| *n > 0 && self.tracks.len() > 200 && !self.shuffle) else { return };
+  for t in self.tracks.drain(..n) { self.similar.remove(&t.id); }
+  self.cursor = self.cursor.map(|c| c - n);
+  self.history.retain(|i| *i >= n);
+  for i in &mut self.history { *i -= n; }
+ }
  /// `list` has just grown by `added`: the queue grows too if it came from that list.
  pub fn grow(&mut self, list: &[Track], added: &[Track]) {
   if self.source == 0 || self.source != fingerprint(list) { return; }
@@ -56,7 +88,7 @@ impl Queue {
   let mut ids=std::collections::HashSet::new();
   self.tracks=tracks.into_iter().filter(|t|!t.id.starts_with("browse:")&&ids.insert(t.id.clone())).collect();
   if !self.tracks.iter().any(|t|t.id==selected.id){self.tracks.push(selected.clone());}
-  self.source=0;self.play_next=false;self.shuffle_started=false;self.cursor=self.tracks.iter().position(|t|t.id==selected.id);self.history.clear();self.bag.clear();
+  self.source=0;self.radio=false;self.similar.clear();self.play_next=false;self.shuffle_started=false;self.cursor=self.tracks.iter().position(|t|t.id==selected.id);self.history.clear();self.bag.clear();
  }
  pub fn select(&mut self,index:usize)->Option<Track> { if index>=self.tracks.len(){return None;} if let Some(old)=self.cursor{if old!=index{self.history.push(old);}}self.cursor=Some(index);self.bag.retain(|i|*i!=index);Some(self.tracks[index].clone()) }
  pub fn advance(&mut self, backwards:bool, automatic:bool)->Option<Track>{
@@ -118,6 +150,24 @@ impl Queue {
 }
 #[cfg(test)] mod tests{
  use super::*;fn t(n:usize)->Track{Track{id:n.to_string(),..Default::default()}}fn q()->Queue{let mut q=Queue::default();q.seed((0..4).map(t).collect(),&t(0));q}
+ #[test]fn the_radio_joins_behind_the_rest_and_can_be_taken_out_again(){
+  let mut q=q();assert_eq!(q.left(),3);
+  q.go_on([t(1),t(8),t(9)]);
+  assert_eq!((q.left(),q.tracks.len(),q.is_similar(&t(8)),q.is_similar(&t(1))),(5,6,true,false));
+  q.select(4);q.drop_similar();
+  assert_eq!(q.tracks.iter().map(|t|t.id.as_str()).collect::<String>(),"01238","the one that plays stays");
+  q.seed(vec![t(1)],&t(1));assert!(!q.is_similar(&t(8)));
+  // Shuffled, the rest still comes first.
+  let mut q=self::q();q.shuffle=true;q.upcoming();assert_eq!(q.left(),3);q.go_on([t(8),t(9)]);
+  let order:Vec<_>=std::iter::from_fn(||q.advance(false,true)).map(|t|t.id).collect();
+  assert_eq!(order[3..],["8","9"]);assert_eq!(q.left(),0);
+ }
+ #[test]fn a_radio_that_plays_all_day_forgets_its_beginning(){
+  let mut q=q();
+  for round in 1..30{q.go_on((0..20).map(|i|t(round*100+i)));for _ in 0..20{q.advance(false,true);}}
+  assert!(q.tracks.len()<=221);let now=q.current().unwrap().id.clone();
+  let before=q.tracks[q.cursor.unwrap()-1].id.clone();assert_eq!(q.advance(true,false).unwrap().id,before);assert_ne!(now,before);
+ }
  #[test]fn explicit_songs_leave_the_queue_but_not_the_one_that_plays(){
   let mut q=Queue::default();let songs:Vec<_>=(0..5).map(|n|Track{id:n.to_string(),explicit:n%2==0,..Default::default()}).collect();
   q.seed(songs.clone(),&songs[2]);q.retain(|t|!t.explicit);

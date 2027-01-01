@@ -67,77 +67,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
 /// The room that what scrolls leaves for its bar.
 pub(super) const SCROLL: f32 = 16.;
 
-/// The layer of the list under the search field.
-pub(super) const SUGGESTIONS: &str = "search-suggestions";
-
 impl SkewPlay {
-    pub(crate) fn suggestions_popup(&mut self, ctx: &egui::Context, bounds: Rect) {
-        if !self.suggestions.open { return; }
-        let mut chosen = None;
-        let items = self.suggestions.items.clone();
-        // Under the field or the bar it is on, and wide enough for the keys at its foot.
-        let width = bounds.width().max(320.);
-        let gap = if self.look == super::look::Look::Mosaic { space::S + 12. } else { space::S };
-        let at = Pos2::new(bounds.left().min(ctx.content_rect().right() - width - space::M), bounds.bottom() + gap);
-        let popup = egui::Area::new(egui::Id::new(SUGGESTIONS)).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
-            panel_frame(ctx).corner_radius(radius::L).inner_margin(space::S).show(ui, |ui| {
-                ui.set_width(width - 2. * space::S);
-                ui.spacing_mut().item_spacing.y = 2.;
-                ui.horizontal(|ui| {
-                    ui.add_space(space::S);
-                    ui.label(text(if self.query.trim().is_empty() { "Recent searches" } else { "Suggestions" }, Type::Caption));
-                    if self.suggestions.loading() { ui.add(egui::Spinner::new().size(12.).color(color::TEXT_3)); }
-                });
-                ui.add_space(space::XS);
-                if items.is_empty() {
-                    ui.add_space(space::XS);
-                    ui.horizontal(|ui| { ui.add_space(space::S); ui.label(text("Start typing a song, artist, or album", Type::Label)); });
-                    ui.add_space(space::S);
-                }
-                for (index, item) in items.iter().enumerate() {
-                    let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::HIT_L + 2.), egui::Sense::click());
-                    buttons::surface(ui, r, &response, self.suggestions.selected == Some(index), radius::M);
-                    let selected = self.suggestions.selected == Some(index) || response.hovered();
-                    icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.left() + 20., r.center().y), Vec2::splat(15.)), Icon::Search, if selected { color::TEXT } else { color::TEXT_3 });
-                    // Highlight the typed prefix; the completion is brighter.
-                    let q = self.query.trim().to_lowercase();
-                    let mut job = egui::text::LayoutJob::default();
-                    let split = if !q.is_empty() && item.to_lowercase().starts_with(&q) { item.char_indices().nth(q.chars().count()).map(|(i, _)| i).unwrap_or(item.len()) } else { 0 };
-                    job.append(&item[..split], 0., egui::TextFormat { font_id: font(Type::Body), color: color::TEXT_2, ..Default::default() });
-                    job.append(&item[split..], 0., egui::TextFormat { font_id: font(Type::BodyStrong), color: color::TEXT, ..Default::default() });
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(r.width() - 60.);
-                    let galley = ui.painter().layout_job(job);
-                    ui.painter().galley(Pos2::new(r.left() + 40., r.center().y - galley.size().y * 0.5), galley, color::TEXT);
-                    if selected {
-                        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(12.)), Icon::Forward, color::TEXT_3);
-                    }
-                    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, item));
-                    if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() { chosen = Some(item.clone()); }
-                }
-                if !items.is_empty() {
-                    ui.add_space(space::S);
-                    let (line, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), egui::Sense::hover());
-                    // Full-bleed divider: it meets the panel border on both sides.
-                    ui.painter().hline(line.x_range().expand(space::S), line.center().y, egui::Stroke::new(1_f32, color::STROKE));
-                    ui.add_space(space::XS);
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = space::XS;
-                        ui.add_space(space::S);
-                        for (key, what) in [("↑↓", "choose"), ("Enter", "search"), ("Esc", "close")] {
-                            let key = if key == "↑↓" { "Up/Down" } else { key };
-                            buttons::keycap(ui, key);
-                            ui.label(text(what, Type::Caption));
-                            ui.add_space(space::S);
-                        }
-                    });
-                    ui.add_space(space::XXS);
-                }
-            });
-        });
-        if let Some(value) = chosen { self.query = value; self.search(); ctx.memory_mut(|m| m.surrender_focus(egui::Id::new("music-search"))); }
-        if ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_hover_pos().is_some_and(|p| !bounds.contains(p) && !popup.response.rect.contains(p)) { self.suggestions.open = false; }
-    }
-
     pub(crate) fn notice_toast(&mut self, ctx: &egui::Context) {
         if self.notice.is_empty() { return; }
         if self.notice_since.elapsed().as_secs_f32() > 4. { self.notice.clear(); return; }
@@ -154,9 +84,10 @@ impl SkewPlay {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(28.), egui::Sense::hover());
                     ui.painter().circle_filled(r.center(), 14., theme::accent(ui.ctx()).gamma_multiply(0.2));
                     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(15.)), if queue { Icon::Queue } else { Icon::Check }, theme::accent(ui.ctx()));
-                    let label = match self.notice_action { Some(crate::NoticeAction::Queue) => "View queue", Some(crate::NoticeAction::Releases | crate::NoticeAction::Transfer) => "Show", _ => "View downloads" };
+                    let label = match self.notice_action { Some(crate::NoticeAction::Queue) => "View queue", Some(crate::NoticeAction::Suggest) => "Undo", Some(crate::NoticeAction::Releases | crate::NoticeAction::Transfer) => "Show", _ => "View downloads" };
                     let button_w = if has_action { buttons::pill_width(ui, false, label, size::HIT) } else { 0. };
-                    ui.add_sized([(width - 22. - 28. - button_w - size::HIT - 3. * space::M).max(60.), 30.], egui::Label::new(text(&self.notice, Type::BodyStrong)).truncate().halign(Align::Min));
+                    let (r, _) = ui.allocate_exact_size(Vec2::new((width - 22. - 28. - button_w - size::HIT - 3. * space::M).max(60.), 30.), egui::Sense::hover());
+                    theme::paint_line(ui.painter(), r.left_center(), egui::Align2::LEFT_CENTER, &self.notice, font(Type::BodyStrong), color::TEXT, r.width());
                     action = has_action && buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
                     dismiss = icons::button(ui, Icon::Close, "Dismiss notification").clicked();
                 });
@@ -166,6 +97,8 @@ impl SkewPlay {
         if action {
             match self.notice_action {
                 Some(crate::NoticeAction::Queue) => self.queue_open = true,
+                #[cfg(feature = "desktop")]
+                Some(crate::NoticeAction::Suggest) => self.suggest_again(),
                 #[cfg(feature = "desktop")]
                 Some(crate::NoticeAction::Releases) => self.open_releases(),
                 #[cfg(feature = "desktop")]
@@ -221,6 +154,9 @@ impl SkewPlay {
                 super::shell::empty_note(ui, Icon::Queue, "Your queue is empty", "Play a song, or choose Play next / Add to queue from its menu.");
                 return;
             }
+            // Shuffled songs are not listed in the order they play.
+            let radio = !self.queue.shuffle;
+            let goes_on = self.goes_on() && !self.queue.tracks[0].is_spotify();
             let mut drop_at = None;
             let mut remove = None;
             let mut play = None;
@@ -233,12 +169,15 @@ impl SkewPlay {
             let tracks = &self.queue.tracks;
             let queue_drag = &mut self.queue_drag;
             let dragging_any = queue_drag.is_some();
-            egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 40.).auto_shrink([false, false]).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - if goes_on { 88. } else { 40. }).auto_shrink([false, false]).show(ui, |ui| {
                 ui.set_max_width(ui.available_width() - SCROLL * 0.75);
                 ui.spacing_mut().item_spacing.y = 2.;
                 for (index, track) in tracks.iter().enumerate() {
                     if Some(index) == cursor.map(|c| c + 1) || (index == 0 && cursor.is_none()) {
-                        queue_heading(ui, "Up next", index > 0);
+                        queue_heading(ui, if radio && self.queue.is_similar(track) { "Endless radio" } else { "Up next" }, index > 0);
+                    }
+                    else if radio && index > cursor.map_or(0, |c| c + 1) && self.queue.is_similar(track) && !self.queue.is_similar(&tracks[index - 1]) {
+                        queue_heading(ui, "Endless radio", true);
                     }
                     if Some(index) == cursor {
                         queue_heading(ui, "Now playing", index > 0);
@@ -301,10 +240,21 @@ impl SkewPlay {
                 #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
             }
             ui.add_space(space::S);
-            let mut autoplay = self.autoplay;
-            if buttons::switch(ui, &mut autoplay, "Keep playing similar songs").tip("When the queue runs out, go on with songs like the last one. Repeat turns this off.").changed() || autoplay != self.autoplay {
+            let mut autoplay = self.autoplay || self.queue.radio;
+            let before = autoplay;
+            if buttons::switch(ui, &mut autoplay, "Keep playing similar songs").tip("When the queue runs out, go on with songs like the last one. Repeat turns this off.").changed() || autoplay != before {
                 self.autoplay = autoplay;
+                if !autoplay { self.queue.radio = false; self.queue.drop_similar(); }
                 self.save_preferences();
+            }
+            if goes_on {
+                ui.add_space(space::S);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::S;
+                    for mood in crate::similar::Mood::ALL {
+                        if buttons::chip(ui, mood.name(), self.ours.mood == mood).tip(mood.about()).clicked() { self.set_mood(mood); }
+                    }
+                });
             }
         });
     }
@@ -348,7 +298,7 @@ impl SkewPlay {
                 let mut even = self.snapshot.audio.shape.even;
                 if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
                 ui.add_space(space::L);
-                ui.add(egui::Label::new(text("The equalizer, speed and crossfade work for all other music. Spotify's sound goes to the output Windows uses.", Type::Label)).wrap());
+                ui.add(egui::Label::new(text("The equalizer and speed work for all other music. Spotify's player fades its songs itself, as Settings say. Its sound goes to the output Windows uses.", Type::Label)).wrap());
                 ui.add_space(space::M);
                 if buttons::pill(ui, None, "Windows sound settings", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
             });
