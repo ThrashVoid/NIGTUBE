@@ -152,7 +152,7 @@ fn tags(file: &mut ProbeResult) -> Vec<MetadataRevision> {
     all
 }
 /// One song. Without tags, "Artist - Title.mp3" says as much.
-fn read(path: &Path) -> Song {
+pub fn read(path: &Path) -> Song {
     let Some(mut file) = open(path) else { return Song::default() };
     let Some(sound) = file.format.default_track().map(|t| t.codec_params.clone()) else { return Song::default() };
     let plays = symphonia::default::get_codecs().get_codec(sound.codec).is_some();
@@ -166,19 +166,22 @@ fn read(path: &Path) -> Song {
     let say = |key: Key| tags.iter().flat_map(|t| t.tags()).filter(|t| t.std_key == Some(key)).map(|t| t.value.to_string().trim_matches(['\0', ' ']).to_owned()).find(|v| !v.is_empty());
     // "3" or "3/12".
     let count = |key| say(key).and_then(|v| v.split('/').next()?.trim().parse::<u32>().ok()).unwrap_or(0);
+    // A WAV's words can come after its sound, where its reader doesn't look.
+    let after = if wav(path) { crate::songinfo::read(path).unwrap_or_default() } else { Default::default() };
+    let given = |said: Option<String>, after: &str| said.or_else(|| Some(after.to_owned()).filter(|a| !a.is_empty()));
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    let (artist, title) = match (say(Key::Artist).or_else(|| say(Key::AlbumArtist)), say(Key::TrackTitle)) {
+    let (artist, title) = match (given(say(Key::Artist).or_else(|| say(Key::AlbumArtist)), &after.artist), given(say(Key::TrackTitle), &after.title)) {
         (artist, Some(title)) => (artist, title),
         (Some(artist), None) => (Some(artist), numberless(&stem).to_owned()),
         (None, None) => match numberless(&stem).split_once(" - ") { Some((a, t)) => (Some(a.trim().to_owned()), t.trim().to_owned()), None => (None, numberless(&stem).to_owned()) },
     };
-    let cover = tags.iter().any(|t| !t.visuals().is_empty()) || beside(path).is_some();
+    let cover = tags.iter().any(|t| !t.visuals().is_empty()) || beside(path).is_some() || hidden(path).is_some();
     Song {
         track: Track {
             title,
             artist: artist.unwrap_or_else(|| "Unknown artist".into()),
-            album: say(Key::Album).unwrap_or_default(),
-            image: if cover { format!("{COVER}{}", path.display()) } else { String::new() },
+            album: given(say(Key::Album), &after.album).unwrap_or_default(),
+            image: if cover { format!("{COVER}{}|{}", path.display(), std::fs::metadata(path).map_or(0, |m| seconds(m.modified()))) } else { String::new() },
             seconds: length.round() as u32,
             ..Default::default()
         },
@@ -200,11 +203,16 @@ fn beside(path: &Path) -> Option<PathBuf> {
     let folder = path.parent()?;
     ["cover.jpg", "folder.jpg", "front.jpg", "cover.png", "folder.png", "Cover.jpg", "Folder.jpg"].iter().map(|n| folder.join(n)).find(|p| p.is_file())
 }
+/// A WAV's cover is where its reader doesn't look.
+fn hidden(path: &Path) -> Option<Vec<u8>> { wav(path).then(|| crate::songinfo::cover(path))? }
+fn wav(path: &Path) -> bool { path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) }
 /// The picture inside a song, or else beside it.
 pub fn cover(uri: &str) -> Option<Vec<u8>> {
-    let path = PathBuf::from(uri.strip_prefix(COVER)?);
+    let path = uri.strip_prefix(COVER)?;
+    // After it, when the file was last changed, so that a new cover is not taken for the old one.
+    let path = PathBuf::from(path.rsplit_once('|').filter(|(_, at)| at.bytes().all(|b| b.is_ascii_digit())).map_or(path, |(p, _)| p));
     let inside = open(&path).and_then(|mut file| tags(&mut file).iter().flat_map(|t| t.visuals()).max_by_key(|v| v.data.len()).map(|v| v.data.to_vec()));
-    inside.or_else(|| std::fs::read(beside(&path)?).ok())
+    inside.or_else(|| hidden(&path)).or_else(|| std::fs::read(beside(&path)?).ok())
 }
 
 #[cfg(test)]

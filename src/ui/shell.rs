@@ -237,10 +237,9 @@ impl SkewPlay {
             }
             end -= size::HIT * 0.5 + space::M;
             #[cfg(feature = "desktop")]
-            if let crate::update::State::Available(release) = crate::update::state() {
-                let w = buttons::pill_width(ui, true, "Update", size::HIT);
+            if let Some(w) = Self::update_width(ctx, size::HIT) {
                 let mut at = ui.new_child(egui::UiBuilder::new().id_salt("head-update").max_rect(Rect::from_min_max(Pos2::new(end - w, middle - size::HIT * 0.5), Pos2::new(end, middle + size::HIT * 0.5))));
-                if buttons::pill(&mut at, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(w, size::HIT)).tip(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
+                self.update_button(&mut at, Vec2::new(w, size::HIT));
                 end -= w + space::M;
             }
             let width = (rect.width() * 0.3).clamp(220., 340.);
@@ -260,6 +259,16 @@ impl SkewPlay {
                 self.pane(ui, circle, 24.);
                 if icons::sized(ui, Icon::Back, "Back (Alt ←)", false, 48., size::ICON).clicked() { self.go_back(); }
             });
+        }
+        // An update floats at its other side, or under it where there is no room.
+        #[cfg(feature = "desktop")]
+        if !self.full_player {
+            let tall = 44.;
+            if let Some(w) = Self::update_width(ctx, tall) {
+                let left = if rect.right() + 14. + w + 12. <= page.right() { Pos2::new(rect.right() + 14., rect.center().y - tall * 0.5) } else { Pos2::new(rect.right() - w, rect.bottom() + 10.) };
+                let place = Rect::from_min_size(left, Vec2::new(w, tall));
+                Self::region(ctx, "pill-update", place, egui::Margin::ZERO, |ui| self.update_button(ui, place.size()));
+            }
         }
         Self::region(ctx, "head", rect, egui::Margin::ZERO, |ui| {
             self.pane(ui, rect, rect.height() * 0.5);

@@ -137,8 +137,9 @@ pub enum Kind {
 }
 
 /// Width a pill needs for its label and optional icon.
-pub fn pill_width(ui: &egui::Ui, icon: bool, label: &str, height: f32) -> f32 {
-    let text = ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font(Type::BodyStrong), Color32::WHITE).size().x);
+pub fn pill_width(ui: &egui::Ui, icon: bool, label: &str, height: f32) -> f32 { pill_width_in(ui.ctx(), icon, label, height) }
+pub fn pill_width_in(ctx: &egui::Context, icon: bool, label: &str, height: f32) -> f32 {
+    let text = ctx.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font(Type::BodyStrong), Color32::WHITE).size().x);
     let pad = (height * 0.5).max(space::L);
     text + 2. * pad + if icon { size::ICON_S + space::S } else { 0. }
 }

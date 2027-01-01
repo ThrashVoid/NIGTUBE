@@ -245,13 +245,13 @@ impl SkewPlay {
                 ui.painter().rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * p, bar.height())), 3., theme::accent(ui.ctx()));
             }
             State::Installing(r) => note(ui, &format!("Installing build {}. SkewPlay closes and opens again in a moment.", r.build)),
-            State::Failed(e) => { ui.add(egui::Label::new(text(e.clone(), Type::Caption).color(color::DANGER)).wrap()); }
+            State::Failed(e) | State::Stopped(_, e) => { ui.add(egui::Label::new(text(e.clone(), Type::Caption).color(color::DANGER)).wrap()); }
         }
         ui.add_space(space::M);
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
-            if let State::Available(release) = &state {
-                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).tip("Downloads the update, then restarts SkewPlay. Settings, history and downloads are kept.").clicked() {
+            if let State::Available(release) | State::Stopped(release, _) = &state {
+                if buttons::pill(ui, Some(Icon::Download), if matches!(state, State::Stopped(..)) { "Try again" } else { "Update now" }, Kind::Primary, Vec2::new(0., size::HIT_L)).tip("Downloads the update, then restarts SkewPlay. Settings, history and downloads are kept.").clicked() {
                     self.install_update(release.clone());
                 }
             }
@@ -278,8 +278,49 @@ impl SkewPlay {
     /// Downloads and starts an update off the UI thread; SkewPlay closes once the installer runs.
     #[cfg(feature = "desktop")]
     pub(crate) fn install_update(&mut self, release: crate::update::Release) {
+        if !crate::update::begin(&release) { return; }
         let tx = self.tx.clone();
-        std::thread::spawn(move || { if crate::update::install(release) { let _ = tx.send(crate::Message::UpdateInstalling); } });
+        std::thread::spawn(move || { let _ = tx.send(match crate::update::install(release) { Ok(()) => crate::Message::UpdateInstalling, Err(e) => crate::Message::UpdateStopped(e) }); });
+    }
+
+    /// What the update button in the top row says, while there is an update: its words, and how far
+    /// the download is.
+    #[cfg(feature = "desktop")]
+    fn update_offer() -> Option<(crate::update::Release, String, Option<f32>, String)> {
+        use crate::update::State;
+        Some(match crate::update::state() {
+            State::Available(r) => { let tip = format!("Installs build {}. SkewPlay closes for a moment and opens again by itself.", r.build); (r, "Update".into(), None, tip) }
+            State::Downloading(r, p) => { let tip = format!("Downloading build {}", r.build); (r, format!("Updating {:.0}%", p * 100.), Some(p), tip) }
+            State::Installing(r) => (r, "Restarting…".into(), Some(1.), "SkewPlay opens again in a moment".into()),
+            State::Stopped(r, e) => (r, "Try again".into(), None, e),
+            _ => return None,
+        })
+    }
+    /// How wide that button is. Its width doesn't change while the download runs.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn update_width(ctx: &egui::Context, height: f32) -> Option<f32> {
+        let (_, words, part, _) = Self::update_offer()?;
+        Some(if part.is_some() { buttons::pill_width_in(ctx, true, "Updating 100%", height) } else { buttons::pill_width_in(ctx, true, &words, height) })
+    }
+    /// Downloads and installs the update where it stands, and shows how far it is.
+    #[cfg(feature = "desktop")]
+    pub(crate) fn update_button(&mut self, ui: &mut egui::Ui, size: Vec2) {
+        let Some((release, words, part, tip)) = Self::update_offer() else { return };
+        let Some(part) = part else {
+            if buttons::pill(ui, Some(Icon::Download), &words, Kind::Primary, size).tip(tip).clicked() { self.install_update(release); }
+            return;
+        };
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+        let (r, hover) = ui.allocate_exact_size(size, egui::Sense::hover());
+        let round = r.height() * 0.5;
+        let p = ui.painter();
+        p.rect_filled(r, round, color::SURFACE_STRONG);
+        // The part that is there already, cut to the button's round shape.
+        let shown = ui.ctx().animate_value_with_time(egui::Id::new("update-part"), part, ui.style().animation_time * 3.);
+        let done = Rect::from_min_max(r.min, egui::Pos2::new(r.left() + r.width() * shown, r.bottom()));
+        p.with_clip_rect(ui.clip_rect().intersect(done)).rect_filled(r, round, theme::mix(color::SURFACE_STRONG, theme::accent(ui.ctx()), 0.45));
+        theme::paint_line(p, r.center(), egui::Align2::CENTER_CENTER, &words, font(Type::BodyStrong), color::TEXT, r.width() - 16.);
+        hover.tip(tip);
     }
 
     pub(crate) fn set_romanize(&mut self, on: bool) { self.romanize = on; self.romanizing.clear(); self.save_preferences(); }

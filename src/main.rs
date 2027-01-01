@@ -54,6 +54,8 @@ mod tags;
 #[cfg(feature = "desktop")]
 mod tapsync;
 #[cfg(feature = "desktop")]
+mod songinfo;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod lockscreen;
 #[cfg(feature = "desktop")]
@@ -217,6 +219,9 @@ enum Message {
     Remote(remote::Ask),
     /// The update installer is running: close so it can replace SkewPlay.
     UpdateInstalling,
+    /// The update could not be installed, and why.
+    #[cfg(feature = "desktop")]
+    UpdateStopped(String),
 }
 /// Sends a message to the window and wakes it to read it.
 #[derive(Clone)]
@@ -1578,6 +1583,8 @@ impl SkewPlay {
                         Err(e) => self.show_notice(&e, None),
                     }
                 },
+                #[cfg(feature = "desktop")]
+                Message::UpdateStopped(why) => self.error = why,
                 Message::UpdateInstalling => {
                     self.quit(ctx);
                 }
@@ -2359,6 +2366,8 @@ impl eframe::App for SkewPlay {
             #[cfg(feature="desktop")]
             if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
             if let Some(on)=fixture["practice"].as_bool(){self.practice=on;}
+            #[cfg(feature="desktop")]
+            if let Ok(r)=serde_json::from_value::<update::Release>(fixture["update"].clone()){update::set(match fixture["update_at"].as_f64(){Some(p) if p<0.=>update::State::Stopped(r,"Download failed".into()),Some(p)=>update::State::Downloading(r,p as f32),None=>update::State::Available(r)});}
             #[cfg(feature="desktop")]
             if fixture["tap"].as_bool()==Some(true)&&self.tap.is_none(){self.start_tapping();}
             if let Some(on)=fixture["timers"].as_bool(){self.timers=on;}
