@@ -108,6 +108,8 @@ mod studio;
 mod video;
 #[cfg(feature="desktop")]
 mod visual;
+#[cfg(feature = "desktop")]
+mod cards;
 #[cfg(feature="desktop")]
 mod presets;
 #[cfg(feature="desktop")]
@@ -279,6 +281,8 @@ struct SkewPlay {
     /// What was listened to, and the yearly recap.
     #[cfg(feature = "desktop")]
     stats: ui::stats::State,
+    #[cfg(feature = "desktop")]
+    cards: ui::cards::State,
     #[cfg(feature = "desktop")]
     visual: ui::visual::State,
     /// What paired phones were last told.
@@ -684,6 +688,8 @@ impl SkewPlay {
             services: ui::services::Services::load(&preferences),
             #[cfg(feature = "desktop")]
             stats: Default::default(),
+            #[cfg(feature = "desktop")]
+            cards: ui::cards::State::load(&preferences),
             #[cfg(feature = "desktop")]
             visual: ui::visual::State::load(&preferences),
             #[cfg(feature = "desktop")]
@@ -2129,7 +2135,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if !self.alone(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"card":self.cards.save(),"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2436,6 +2442,7 @@ impl eframe::App for SkewPlay {
                 if self.queue.tracks.is_empty(){let tracks=serde_json::from_value(fixture["queue"].clone()).unwrap_or_else(|_|vec![track.clone()]);self.queue.seed(tracks,&track);}
             }
             self.lyrics=serde_json::from_value(fixture["lyrics"].clone()).ok();
+            if fixture["native"].as_bool()==Some(true){self.native_lyrics=true;}
             if let Some(to)=self.lyrics.as_ref().and_then(|l|l.translation.as_ref()).map(|t|t.to.clone()){self.translate=true;self.translate_to=to;}
             if !self.native_lyrics{if let Some(l)=&mut self.lyrics{romanize::lyrics(l);}}
             self.library=fixture["library"].as_bool().unwrap_or(false);
@@ -2502,7 +2509,7 @@ impl eframe::App for SkewPlay {
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
         #[cfg(feature = "desktop")]
-        let asked = self.practice || self.timers || self.tap.is_some();
+        let asked = self.practice || self.timers || self.tap.is_some() || self.cards.covers_window();
         #[cfg(not(feature = "desktop"))]
         let asked = false;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !asked {
@@ -2516,7 +2523,7 @@ impl eframe::App for SkewPlay {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
         #[cfg(feature = "desktop")]
-        let busy = self.stats.covers_window();
+        let busy = self.stats.covers_window() || self.cards.covers_window();
         #[cfg(not(feature = "desktop"))]
         let busy = false;
         if !busy { self.shortcuts(ctx); }
@@ -2554,7 +2561,7 @@ impl eframe::App for SkewPlay {
             self.transfer_dialog(ctx);
         }
         #[cfg(feature = "desktop")]
-        self.stats_frame(ctx, frame);
+        { self.stats_frame(ctx, frame); self.cards_frame(ctx, frame); }
         #[cfg(feature = "desktop")]
         if !self.full_player { self.visual_rest(); }
         if self.audio_settings && self.mini.is_none() {
@@ -2606,7 +2613,7 @@ impl eframe::App for SkewPlay {
         }
         if let (Some(shader), Some(gl)) = (&self.living_shader, gl) { shader.hold().destroy(gl); }
         #[cfg(feature = "desktop")]
-        if let Some(gl) = gl { self.visual.destroy(gl); }
+        if let Some(gl) = gl { self.visual.destroy(gl); self.cards.destroy(gl); }
     }
 }
 fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui::Response{

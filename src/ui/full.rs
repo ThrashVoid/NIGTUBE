@@ -116,7 +116,7 @@ impl SkewPlay {
                         });
                     });
                     #[cfg(feature = "desktop")]
-                    self.visual_button(ctx, ui);
+                    { self.visual_button(ctx, ui); self.cards_button(ctx, ui); }
                     if let Some(note) = self.translation_note() {
                         ui.add(egui::Label::new(text(note, Type::Caption)).truncate());
                         if !self.translate_error.is_empty() && buttons::pill(ui, None, "Try again", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.set_translation(true, None); }

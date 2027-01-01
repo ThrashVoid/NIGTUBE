@@ -28,6 +28,8 @@ pub mod float_lyrics;
 pub mod full;
 pub mod home;
 pub mod keys;
+#[cfg(feature = "desktop")]
+pub mod cards;
 pub mod kinetic;
 mod solid;
 mod words_wall;

@@ -54,7 +54,7 @@ pub struct Engine {
     pictures: HashMap<String, glow::Texture>,
     small: Option<(glow::Framebuffer, glow::Texture, [i32; 2])>,
 }
-unsafe fn program(gl: &glow::Context, fragment: &str) -> Result<glow::Program, String> { unsafe {
+pub(crate) unsafe fn program(gl: &glow::Context, fragment: &str) -> Result<glow::Program, String> { unsafe {
     let version = if cfg!(target_arch = "wasm32") { "#version 300 es\n" } else { "#version 330 core\n" };
     let program = gl.create_program()?;
     let vertex = "out vec2 uv;void main(){vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2));uv=p;gl_Position=vec4(p*2.0-1.0,0,1);}";

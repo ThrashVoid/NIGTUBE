@@ -3,7 +3,7 @@ use crate::theme::{color, font, size, space, Type};
 use crate::{buttons, SkewPlay};
 use eframe::egui::{self, Key, Modifiers, PointerButton, Vec2};
 
-pub const SHORTCUTS: [(&str, &str); 17] = [
+pub const SHORTCUTS: [(&str, &str); 18] = [
     ("Play or pause", "Space"),
     ("Next song", "Ctrl →"),
     ("Previous song", "Ctrl ←"),
@@ -16,6 +16,7 @@ pub const SHORTCUTS: [(&str, &str); 17] = [
     ("Now Playing and lyrics", "Ctrl L"),
     ("Mini player", "Ctrl M"),
     ("Visualizer in Now Playing", "V"),
+    ("Lyric card in Now Playing", "C"),
     ("Full screen", "F11"),
     ("Search", "Ctrl K"),
     ("Settings", "Ctrl ,"),
@@ -46,6 +47,8 @@ impl SkewPlay {
         }
         #[cfg(feature = "desktop")]
         if playing && self.full_player && key(Modifiers::NONE, Key::V) { self.toggle_visual(ctx); }
+        #[cfg(feature = "desktop")]
+        if playing && self.full_player && key(Modifiers::NONE, Key::C) { self.open_cards(ctx); }
         if key(Modifiers::COMMAND, Key::S) { self.toggle_shuffle(); }
         if key(Modifiers::COMMAND, Key::R) { self.next_repeat(); }
         if key(Modifiers::COMMAND, Key::Num0) { self.toggle_mute(); }
