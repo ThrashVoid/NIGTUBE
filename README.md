@@ -50,6 +50,12 @@ Presets: Flat, Music, Movie, Gaming, Communication, Smart (adaptive volume stabi
 
 These are SkewPlay's independently implemented Rust effects. They do not embed or control the proprietary Nahimic engine. Stereo width is a stereo effect, not a licensed Nahimic surround/HRTF implementation. Microphone noise suppression and game Sound Tracker are outside this music playback path. Downloaded MP3 files are not rewritten by playback effects.
 
+## Mixing and even volume
+
+Settings > Playback has Smooth mixing, off at first. SkewPlay listens to the last 45 seconds of a song and the first 32 of the next one before they meet (src/study.rs), finds their beats, bars, silences and fades (src/beats.rs), and plans how one goes over into the other (src/mix.rs). Songs whose tempos are within 8% of each other, also at half or double, are brought to the same beat for four to twelve seconds without changing their pitch; the bass goes over within one beat, and the new song glides back to its own tempo afterwards. Others fade on a bar, and songs of one album follow each other without a gap. Both songs are mixed in one place, to the sample, ahead of the headphone and effects stages. Crossfade uses the same way.
+
+Even volume brings songs to -14 LUFS, as YouTube and Spotify do. The loudness of a stream comes from YouTube; where YouTube doesn't say, and for your own files, SkewPlay uses the file's ReplayGain tag or measures the song ahead. What was found is kept in loudness.json and song-ends.json, so each song is listened to once. Spotify's player shares no sound, so SkewPlay can't mix its songs, or mix from them into other music. It is told to level the volume, to fade, and to mix playlists Spotify has prepared for that; the online player levels its own volume.
+
 ## Logo and startup
 
 The SkewPlay identity uses three white rounded sound bars that taper into a play silhouette on a black disc. The same Rust pixel generator supplies the native window icon and the seven-resolution Windows EXE icon resource (16–256 px). The editable vector master is assets/skewplay-logo.svg. The Windows build requires the Windows SDK resource compiler, rc.exe.

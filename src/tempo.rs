@@ -27,7 +27,7 @@ impl Control {
 }
 /// What a song tells the player: where it is, in its own seconds, and how loud it turned out.
 #[derive(Default)]
-pub struct Clock { position: AtomicU64, noted: AtomicU64, moves: AtomicU32, waiting: AtomicBool, lufs: AtomicU32, secs: AtomicU32 }
+pub struct Clock { position: AtomicU64, noted: AtomicU64, moves: AtomicU32, waiting: AtomicBool, lufs: AtomicU32, secs: AtomicU32, told: AtomicU64 }
 /// Nanoseconds since the first look at this clock.
 fn nanos() -> u64 { static START: OnceLock<Instant> = OnceLock::new(); START.get_or_init(Instant::now).elapsed().as_nanos() as u64 }
 impl Clock {
@@ -49,6 +49,13 @@ impl Clock {
     /// The song's sound isn't there yet.
     pub fn waiting(&self) -> bool { self.waiting.load(Relaxed) }
     fn set(&self, position: f64) { self.position.store(position.to_bits(), Release); self.noted.store(nanos(), Release); }
+    /// How loud the song is was found out while it plays already.
+    pub fn tell(&self, loudness: Loudness) { self.told.store((loudness.lufs.to_bits() as u64) << 32 | loudness.secs.to_bits() as u64, Relaxed); }
+    fn told(&self) -> Option<Loudness> {
+        if self.told.load(Relaxed) == 0 { return None; }
+        let told = self.told.swap(0, Relaxed);
+        Some(Loudness { lufs: f32::from_bits((told >> 32) as u32), secs: f32::from_bits(told as u32) })
+    }
     pub fn heard(&self) -> Option<Loudness> {
         let secs = f32::from_bits(self.secs.load(Relaxed));
         (secs > 0.).then(|| Loudness { lufs: f32::from_bits(self.lufs.load(Relaxed)), secs })
@@ -70,6 +77,8 @@ pub struct SongSource<S> {
     out_rate: u32,
     level: Level,
     stretch: Stretch,
+    /// A little faster or slower than asked for, at the same pitch, to keep another song's beat.
+    bend: f64,
     resample: Resample, singer: crate::karaoke::Singer,
     block: Vec<f32>,
     stretched: Vec<f32>,
@@ -96,6 +105,7 @@ impl<S: Supply> SongSource<S> {
         Self {
             level: Level::new(channels, rate, even, known),
             stretch: Stretch::new(channels, rate),
+            bend: 1.,
             resample: Resample::new(channels),
             singer: crate::karaoke::Singer::new(out_rate.max(1)),
             source, control, clock, channels, rate, out_rate: out_rate.max(1),
@@ -104,6 +114,37 @@ impl<S: Supply> SongSource<S> {
             last: vec![0.; channels], back: EASE,
         }
     }
+    pub fn bend(&mut self, by: f64) { self.bend = by; }
+    /// Where in the song the next frame is from, in its seconds.
+    pub fn place(&self) -> f64 { if self.out.is_empty() { self.to } else { self.from + (self.to - self.from) * (self.at as f64 / self.out.len() as f64) } }
+    /// Gets the first piece ready without playing it: false while there is none.
+    pub fn prime(&mut self) -> bool {
+        if self.at < self.out.len() { return true; }
+        self.fill();
+        if !self.clock.waiting() { return true; }
+        // The silence that stands in for sound on its way needn't be heard.
+        self.out.clear();
+        (self.at, self.back) = (0, EASE);
+        false
+    }
+    /// The next frame, brought to two channels.
+    pub fn frame(&mut self) -> Option<[f32; 2]> {
+        let first = self.next()?;
+        match self.channels {
+            1 => Some([first; 2]),
+            2 => Some([first, self.next()?]),
+            n => {
+                let mut all = [first, 0., 0., 0., 0., 0., 0., 0.];
+                for i in 1..n { let v = self.next()?; if let Some(slot) = all.get_mut(i) { *slot = v; } }
+                // Front, centre, then those behind; the deep one is left out, as it is usually.
+                let (centre, back) = if n >= 5 { (all[2], [all[n - 2], all[n - 1]]) } else if n == 3 { (all[2], [0.; 2]) } else { (0., [all[2], all[3]]) };
+                Some([0, 1].map(|i| (all[i] + (centre + back[i]) * std::f32::consts::FRAC_1_SQRT_2) * 0.6))
+            }
+        }
+    }
+    /// Song seconds that go by in a second.
+    pub fn speed(&self) -> f64 { self.control.get().speed as f64 * self.bend }
+    pub fn out_rate(&self) -> u32 { self.out_rate }
     /// The song goes on somewhere else.
     fn moved(&mut self, moves: u32, place: f64) {
         self.level.reset();
@@ -143,9 +184,10 @@ impl<S: Supply> SongSource<S> {
         self.from = self.to;
         let shape = self.control.get();
         let speed = shape.speed as f64;
-        self.stretch.speed = if shape.keep_pitch { speed } else { 1. };
+        self.stretch.speed = if shape.keep_pitch { speed } else { 1. } * self.bend;
         self.resample.set(if shape.keep_pitch { 1. } else { speed } * self.rate as f64 / self.out_rate as f64);
         self.level.set(shape.even);
+        if let Some(loudness) = self.clock.told() { self.level.tell(loudness, self.to - self.base < 1.5); }
         while self.out.is_empty() && !self.done {
             self.done = self.ended;
             self.block.clear();
@@ -169,7 +211,7 @@ impl<S: Supply> SongSource<S> {
             self.resample.push(&self.stretched, self.ended, &mut self.out);
             if self.channels == 2 { self.singer.process(&mut self.out, shape.karaoke, self.ended); }
         }
-        let singing = self.singer.held() as f64 / self.out_rate as f64 * self.rate as f64 * speed;
+        let singing = self.singer.held() as f64 / self.out_rate as f64 * self.rate as f64 * speed * self.bend;
         let waiting = self.level.held() as f64 + self.stretch.held() + self.resample.held() * self.stretch.speed + singing;
         self.to = self.base + ((self.read as f64 - waiting) / self.rate as f64).max(0.);
         self.ease();

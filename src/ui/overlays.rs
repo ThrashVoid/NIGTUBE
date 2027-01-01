@@ -298,7 +298,7 @@ impl SkewPlay {
                 let mut even = self.snapshot.audio.shape.even;
                 if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
                 ui.add_space(space::L);
-                ui.add(egui::Label::new(text("The equalizer, speed and crossfade work for all other music. Spotify's sound goes to the output Windows uses.", Type::Label)).wrap());
+                ui.add(egui::Label::new(text("The equalizer and speed work for all other music. Spotify's player fades its songs itself, as Settings say. Its sound goes to the output Windows uses.", Type::Label)).wrap());
                 ui.add_space(space::M);
                 if buttons::pill(ui, None, "Windows sound settings", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
             });
