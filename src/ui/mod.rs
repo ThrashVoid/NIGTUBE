@@ -9,6 +9,8 @@ pub mod stats;
 #[cfg(feature = "desktop")]
 pub mod releases;
 #[cfg(feature = "desktop")]
+pub mod visual;
+#[cfg(feature = "desktop")]
 pub mod transfer;
 #[cfg(feature = "desktop")]
 pub mod headphones;

@@ -9,6 +9,8 @@ pub enum Icon {
     Play, Previous, Next, Volume, VolumeLow, Muted, More, Music, ChevronUp, ChevronDown, Queue, Library, Check, Collapse, Folder, Grip, SignOut,
     Heart, HeartFilled, Radio, Plus, Trash, Timer, Mini,
     Person, Disc, Link, Edit, Gear, Spotify,
+    /// The visualizer, and a picture of a line to share.
+    Visual, Card,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -227,6 +229,16 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Edit => {
             poly(&[(0.16, 0.84), (0.2, 0.64), (0.68, 0.16), (0.84, 0.32), (0.36, 0.8), (0.16, 0.84)]);
             line((0.57, 0.27), (0.73, 0.43));
+        }
+        Icon::Visual => {
+            for (x, y) in [(0.12, 0.14), (0.31, 0.34), (0.5, 0.22), (0.69, 0.38), (0.88, 0.12)] { line((x, 0.5 - y), (x, 0.5 + y)); }
+        }
+        Icon::Card => {
+            poly(&[(0.16, 0.1), (0.84, 0.1), (0.84, 0.9), (0.16, 0.9), (0.16, 0.1)]);
+            line((0.33, 0.56), (0.67, 0.56));
+            line((0.33, 0.72), (0.55, 0.72));
+            fill(&[(0.33, 0.27), (0.44, 0.27), (0.44, 0.38), (0.33, 0.38)]);
+            fill(&[(0.53, 0.27), (0.64, 0.27), (0.64, 0.38), (0.53, 0.38)]);
         }
         Icon::More => {
             for x in [0.2, 0.5, 0.8] {

@@ -434,6 +434,8 @@ mod dsp {
         settings: Effects,
         processor: Processor,
         ear: crate::stress::Listener,
+        /// For the visualizer.
+        eye: crate::spectrum::Ear,
         /// Evens out the headphones in use.
         headphones: crate::presets::Stage,
         pending: Vec<f32>,
@@ -449,6 +451,7 @@ mod dsp {
             let headphones = crate::presets::Stage::new(source.sample_rate());
             Self {
                 ear,
+                eye: Default::default(),
                 headphones,
                 source,
                 shared,
@@ -481,6 +484,7 @@ mod dsp {
                     *self.pending.get(1).unwrap_or(&self.pending[0]),
                 ];
                 self.ear.hear(input);
+                self.eye.hear(input, self.source.sample_rate());
                 let output = self.processor.frame(self.headphones.frame(input));
                 self.pending[0] = output[0];
                 if self.pending.len() > 1 {

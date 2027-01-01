@@ -101,9 +101,13 @@ mod transfer;
 #[cfg(feature="desktop")]
 mod releases;
 #[cfg(feature="desktop")]
+mod spectrum;
+#[cfg(feature="desktop")]
 mod studio;
 #[cfg(feature="desktop")]
 mod video;
+#[cfg(feature="desktop")]
+mod visual;
 #[cfg(feature="desktop")]
 mod presets;
 #[cfg(feature="desktop")]
@@ -275,6 +279,8 @@ struct SkewPlay {
     /// What was listened to, and the yearly recap.
     #[cfg(feature = "desktop")]
     stats: ui::stats::State,
+    #[cfg(feature = "desktop")]
+    visual: ui::visual::State,
     /// What paired phones were last told.
     #[cfg(feature = "desktop")]
     remote: ui::remote::Told,
@@ -678,6 +684,8 @@ impl SkewPlay {
             services: ui::services::Services::load(&preferences),
             #[cfg(feature = "desktop")]
             stats: Default::default(),
+            #[cfg(feature = "desktop")]
+            visual: ui::visual::State::load(&preferences),
             #[cfg(feature = "desktop")]
             remote: Default::default(),
             #[cfg(feature = "desktop")]
@@ -2121,7 +2129,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if !self.alone(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"saverBefore":self.saver_before,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"visual":self.visual.save().0,"visualAuto":self.visual.save().1,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"nativeLyrics":self.native_lyrics,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2325,15 +2333,21 @@ impl SkewPlay {
         #[cfg(target_arch = "wasm32")]
         let _ = ctx;
     }
+    /// Fetches a song's large cover for what is drawn behind its lyrics, once.
+    pub(crate) fn want_picture(&mut self, ctx: &egui::Context, track: &Track) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !track.image.is_empty() && self.living.wanted != track.id {
+            let (tx, id) = (self.tx.clone(), track.id.clone());
+            if cover_loader::picture(ctx, &track.id, &Self::cover_url(track, 768.), move |picture| { let _ = tx.send(Message::Picture(id, picture)); }) { self.living.wanted = track.id.clone(); }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = (ctx, track);
+    }
     /// The cover opens to the whole window behind the lyrics and moves with the song, and light
     /// runs around the window's edge. `soft` leaves only its colours of it.
     pub(crate) fn living_cover(&mut self, ctx: &egui::Context, screen: Rect, soft: bool) {
         let Some(shader) = self.living_shader.clone().filter(|_| self.living_cover || self.edge_light) else { return };
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(track) = self.snapshot.current.clone().filter(|t| self.living_cover && !t.image.is_empty() && self.living.wanted != t.id) {
-            let (tx, id) = (self.tx.clone(), track.id.clone());
-            if cover_loader::picture(ctx, &track.id, &Self::cover_url(&track, 768.), move |picture| { let _ = tx.send(Message::Picture(id, picture)); }) { self.living.wanted = track.id; }
-        }
+        if let Some(track) = self.snapshot.current.clone().filter(|_| self.living_cover) { self.want_picture(ctx, &track); }
         let playing = self.snapshot.playing;
         let beat = if self.snapshot.spotify { 0. } else { stress::beat(self.sound_delay() / 1000.) };
         self.living.step(ctx.input(|i| i.stable_dt).min(0.1), ctx.cumulative_pass_nr(), playing, beat, self.edge_light, soft, self.live);
@@ -2441,6 +2455,8 @@ impl eframe::App for SkewPlay {
             if let Ok(r)=serde_json::from_value::<update::Release>(fixture["update"].clone()){update::set(match fixture["update_at"].as_f64(){Some(p) if p<0.=>update::State::Stopped(r,"Download failed".into()),Some(p)=>update::State::Downloading(r,p as f32),None=>update::State::Available(r)});}
             #[cfg(feature="desktop")]
             if fixture["tap"].as_bool()==Some(true)&&self.tap.is_none(){self.start_tapping();}
+            #[cfg(feature="desktop")]
+            if let Some(key)=fixture["visual"].as_str(){self.preview_visual(key);}
             if let Some(style)=fixture["style"].as_str().and_then(ui::kinetic::Style::from_key){self.lyrics_style=style;}
             // Halfway from one lyrics style to another: the one before, and the seconds since.
             if let Some((from,ago))=fixture["style_from"].as_str().and_then(ui::kinetic::Style::from_key).zip(fixture["style_ago"].as_f64()){let now=(self.lyrics_style,from,ctx.input(|i|i.time)-ago);ctx.data_mut(|d|d.insert_temp(egui::Id::new("lyrics-style-shown"),now));}
@@ -2539,6 +2555,8 @@ impl eframe::App for SkewPlay {
         }
         #[cfg(feature = "desktop")]
         self.stats_frame(ctx, frame);
+        #[cfg(feature = "desktop")]
+        if !self.full_player { self.visual_rest(); }
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
@@ -2587,6 +2605,8 @@ impl eframe::App for SkewPlay {
             shader.hold().destroy(gl);
         }
         if let (Some(shader), Some(gl)) = (&self.living_shader, gl) { shader.hold().destroy(gl); }
+        #[cfg(feature = "desktop")]
+        if let Some(gl) = gl { self.visual.destroy(gl); }
     }
 }
 fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui::Response{

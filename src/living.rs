@@ -54,6 +54,11 @@ impl State {
         if self.now.is_some() { self.opened = (self.opened + dt / 1.25).min(1.); self.mix = (self.mix + dt / 1.4).min(1.); }
         if self.mix >= 1. { self.before = None; }
     }
+    /// Only brings the next song's cover in, for who draws it in another way.
+    pub fn cover_step(&mut self, dt: f32, live: bool) {
+        if self.now.is_some() { self.mix = if live { (self.mix + dt / 1.4).min(1.) } else { 1. }; }
+        if self.mix >= 1. { self.before = None; }
+    }
     /// Whether it still changes, so that another frame is needed.
     pub fn moves(&self, playing: bool) -> bool { playing || self.speed > 0.01 || self.now.is_some() && (self.opened < 1. || self.mix < 1.) }
     /// Shows `picture` from now on.
@@ -76,6 +81,22 @@ impl State {
 /// Everything the shader needs for one frame.
 #[derive(Clone)]
 pub struct Frame { size: [f32; 2], time: f32, now: Option<Arc<Picture>>, before: Option<Arc<Picture>>, mix: f32, open: f32, shown: f32, beat: f32, edge: f32, first: [f32; 3], second: [f32; 3], soft: f32, alpha: f32 }
+
+/// A cover as a texture, with smaller copies of it to blur from, mirrored past its edges.
+pub fn upload(gl: &glow::Context, picture: &Picture) -> Option<glow::Texture> {
+    unsafe {
+        let t = gl.create_texture().ok()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(t));
+        for (key, value) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::MIRRORED_REPEAT), (glow::TEXTURE_WRAP_T, glow::MIRRORED_REPEAT)] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
+        }
+        gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
+        gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, picture.side as i32, picture.side as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&picture.rgba)));
+        gl.generate_mipmap(glow::TEXTURE_2D);
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        Some(t)
+    }
+}
 
 pub struct Living { program: glow::Program, vao: glow::VertexArray, pictures: HashMap<String, glow::Texture> }
 impl Living {
@@ -104,19 +125,9 @@ impl Living {
     }
     fn texture(&mut self, gl: &glow::Context, picture: &Picture) -> Option<glow::Texture> {
         if let Some(t) = self.pictures.get(&picture.id) { return Some(*t); }
-        unsafe {
-            let t = gl.create_texture().ok()?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(t));
-            for (key, value) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::MIRRORED_REPEAT), (glow::TEXTURE_WRAP_T, glow::MIRRORED_REPEAT)] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, key, value as i32);
-            }
-            gl.pixel_store_i32(glow::UNPACK_ALIGNMENT, 1);
-            gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, picture.side as i32, picture.side as i32, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(Some(&picture.rgba)));
-            gl.generate_mipmap(glow::TEXTURE_2D);
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            self.pictures.insert(picture.id.clone(), t);
-            Some(t)
-        }
+        let t = upload(gl, picture)?;
+        self.pictures.insert(picture.id.clone(), t);
+        Some(t)
     }
     pub fn paint(&mut self, gl: &glow::Context, f: &Frame) {
         let keep: Vec<&str> = [&f.now, &f.before].iter().filter_map(|p| p.as_ref().map(|p| p.id.as_str())).collect();
