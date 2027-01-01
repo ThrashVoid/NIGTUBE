@@ -235,10 +235,10 @@ pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::
     bar_slider_from(ui, id, value, range, width, label, None)
 }
 
-/// Words in a small bubble whose foot stands at `foot`, over the middle of `over`, while that is
+/// Words in a small bubble whose foot stands at `foot`, over the place `at` of `over`, while that is
 /// pointed at or dragged. It is painted by hand: egui's own tooltip keeps the width of its last
 /// words and breaks longer ones, and with a running clock in it shrinks to one letter a line.
-pub fn bubble(ui: &egui::Ui, over: &egui::Response, foot: f32, words: &str) {
+pub fn bubble(ui: &egui::Ui, over: &egui::Response, at: f32, foot: f32, words: &str) {
     let ctx = ui.ctx();
     let shown = ctx.animate_bool_with_time(over.id.with("bubble"), over.hovered() || over.dragged(), ui.style().animation_time);
     if shown < 0.01 { return; }
@@ -247,7 +247,7 @@ pub fn bubble(ui: &egui::Ui, over: &egui::Response, foot: f32, words: &str) {
     // As wide as with the widest digits, so that it keeps still while the time runs.
     let size = lay(words.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()).size() + Vec2::new(24., 12.);
     let screen = ctx.content_rect().shrink(6.);
-    let r = Rect::from_center_size(Pos2::new(over.rect.center().x, foot - size.y * 0.5 + 4. * (1. - shown)), size);
+    let r = Rect::from_center_size(Pos2::new(at, foot - size.y * 0.5 + 4. * (1. - shown)), size);
     let r = r.translate(Vec2::new((screen.left() - r.left()).max(0.) - (r.right() - screen.right()).max(0.), (screen.top() - r.top()).max(0.)));
     let fade = |c: Color32| c.gamma_multiply(shown);
     painter.rect(r, size.y * 0.5, fade(crate::theme::raised()), Stroke::new(1_f32, fade(crate::theme::rim())), egui::StrokeKind::Inside);

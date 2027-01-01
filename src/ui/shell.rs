@@ -37,19 +37,24 @@ pub struct Dock { pub width: f32, pub cell: f32, pub title: f32, pub extras: boo
 /// Both ends of the dock, inside its round corners.
 const DOCK_PAD: f32 = 13.;
 /// The line between menu and player, with the space around it.
-const DOCK_LINE: f32 = 25.;
-const DOCK_COVER: f32 = 52.;
+const DOCK_LINE: f32 = 29.;
+const DOCK_COVER: f32 = 58.;
+/// Space between the song's name, the transport and the tools.
+const DOCK_GAP: f32 = 14.;
+/// How much of the player's far end its round corner takes.
+const DOCK_END: f32 = 8.;
+/// The dock's transport and its tools, as wide as they are.
+fn transport_width(extras: bool) -> f32 { 2. * size::HIT_L + 58. + if extras { 2. * size::HIT_L } else { 0. } }
+const DOCK_TOOLS: f32 = 3. * 38.;
 
 /// The dock's plan for `room` points: the most generous one that fits. `nav` is how many places
 /// the menu has, and `player` whether there is a song to show beside it.
 pub fn dock_plan(room: f32, nav: usize, player: bool) -> Dock {
     let whole = |cell: f32, title: f32, extras: bool| {
         let menu = nav as f32 * cell;
-        let buttons = 2. * size::HIT_L + 56. + 3. * size::HIT_L + if extras { 2. * size::HIT_L } else { 0. };
-        2. * DOCK_PAD + menu + if player { DOCK_COVER + (if nav > 0 { DOCK_LINE } else { 0. }) + space::M + title + space::S + buttons } else { 0. }
+        2. * DOCK_PAD + menu + if player { DOCK_COVER + (if nav > 0 { DOCK_LINE } else { 0. }) + DOCK_GAP + title + DOCK_GAP + transport_width(extras) + DOCK_GAP + DOCK_TOOLS + DOCK_END } else { 0. }
     };
-    let wide = if nav > 0 { 210. } else { 300. };
-    for (cell, title, extras) in [(54., wide, true), (54., 170., true), (54., 170., false), (50., 150., false), (46., 130., false), (42., 110., false)] {
+    for (cell, title, extras) in [(54., 270., true), (54., 230., true), (54., 190., true), (50., 160., true), (50., 170., false), (46., 140., false), (42., 120., false)] {
         let width = whole(cell, title, extras);
         if width <= room { return Dock { width, cell, title, extras }; }
     }
@@ -58,8 +63,9 @@ pub fn dock_plan(room: f32, nav: usize, player: bool) -> Dock {
     Dock { width: whole(40., title, false).min(room), cell: 40., title, extras: false }
 }
 
-/// Afterglow's destinations, in order: id, name.
-pub const PLACES: [(&str, &str); 8] = [("home", "Home"), ("search", "Search"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
+/// Afterglow's destinations in the dock, in order: id, name. Its top row has the search field, the
+/// effects and the settings, as Mosaic's pill has.
+pub const PLACES: [(&str, &str); 5] = [("home", "Home"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics")];
 /// Those in Mosaic's pill; its search field stands for the search page.
 pub const PILL_PLACES: [(&str, &str); 7] = [("home", "Home"), ("library", "Library"), ("spotify", "Spotify"), ("downloads", "Downloads"), ("lyrics", "Lyrics"), ("audio", "Audio & effects"), ("settings", "Settings")];
 
@@ -77,11 +83,11 @@ pub fn shell_layout(screen: Rect, look: Look, rail: bool, player: f32) -> Shell 
             let (alone, whole) = (dock_plan(room, PLACES.len(), false).width, dock_plan(room, PLACES.len(), true));
             // Alone, the menu keeps the size it has beside the player.
             let alone = alone.min(2. * DOCK_PAD + PLACES.len() as f32 * whole.cell);
-            (head, alone + (whole.width - alone) * player, if short { 68. } else { 76. })
+            (head, alone + (whole.width - alone) * player, if short { 78. } else { 86. })
         }
         Look::Mosaic => {
             let head = Rect::from_center_size(Pos2::new(page.center().x, page.top() + if short { 14. } else { 22. } + 29.), Vec2::new(pill_plan(page.width()).0, 58.));
-            (head, dock_plan(room.min(820.), 0, true).width, 72.)
+            (head, dock_plan(room.min(820.), 0, true).width, if short { 78. } else { 86. })
         }
     };
     let foot = if short { 12. } else { 24. };
@@ -235,6 +241,11 @@ impl SkewPlay {
                 if self.home_refreshing() { at.put(Rect::from_center_size(Pos2::new(end, middle), Vec2::splat(18.)), egui::Spinner::new().size(18.).color(color::TEXT_2)); }
                 else if at.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
             }
+            else { end += size::HIT + space::XS; }
+            for (id, icon, label) in [("settings", Icon::Gear, "Settings (Ctrl ,)"), ("audio", Icon::Audio, "Audio & effects")] {
+                end -= size::HIT + space::XS;
+                if icons::toggle(&mut centred(ui, ("head-place", id), Pos2::new(end, middle), size::HIT), icon, label, self.at_place(id)).clicked() { self.go_to(ctx, id); }
+            }
             end -= size::HIT * 0.5 + space::M;
             #[cfg(feature = "desktop")]
             if let Some(w) = Self::update_width(ctx, size::HIT) {
@@ -304,7 +315,7 @@ impl SkewPlay {
         let id = egui::Id::new("place-mark");
         let back = -origin.to_vec2();
         let mark = match spots.iter().position(|(id, ..)| self.at_place(id)) {
-            Some(i) => { let r = spots[i].3; Some(buttons::Glide::to(ctx, id, PLACES.iter().position(|p| p.0 == spots[i].0).unwrap_or(0) as u64, r.translate(back))) }
+            Some(i) => { let r = spots[i].3; Some(buttons::Glide::to(ctx, id, PILL_PLACES.iter().position(|p| p.0 == spots[i].0).unwrap_or(0) as u64, r.translate(back))) }
             None => buttons::Glide::off(ctx, id),
         };
         if let Some(m) = mark.filter(|m| m.shown > 0.01) {
@@ -358,7 +369,7 @@ impl SkewPlay {
             if player > 0.6 && self.has_player() {
                 ui.set_opacity((player - 0.6) / 0.4);
                 let left = rect.left() + DOCK_PAD + PLACES.len() as f32 * plan.cell;
-                ui.painter().vline(left + DOCK_LINE * 0.5, egui::Rangef::new(rect.center().y - 17., rect.center().y + 17.), egui::Stroke::new(1_f32, Color32::from_white_alpha(46)));
+                ui.painter().vline(left + DOCK_LINE * 0.5, egui::Rangef::new(rect.center().y - 20., rect.center().y + 20.), egui::Stroke::new(1_f32, Color32::from_white_alpha(46)));
                 self.player_row(ctx, ui, Rect::from_min_max(Pos2::new(left + DOCK_LINE, rect.top()), Pos2::new(rect.right() - DOCK_PAD, rect.bottom())), plan);
             }
         });
@@ -371,7 +382,7 @@ impl SkewPlay {
         let plan = dock_plan((page.width() - 32.).min(820.), 0, true);
         Self::region(ctx, "dock", rect, egui::Margin::ZERO, |ui| {
             ui.set_opacity(shown);
-            self.pane(ui, rect, 26.);
+            self.pane(ui, rect, rect.height() * 0.5);
             self.player_row(ctx, ui, rect.shrink2(Vec2::new(DOCK_PAD, 0.)), plan);
         });
     }
@@ -381,9 +392,11 @@ impl SkewPlay {
         let track = self.snapshot.current.clone().or_else(|| self.snapshot.pending.clone()).or_else(|| self.featured());
         let has_track = self.snapshot.current.is_some();
         let has_queue = has_track || !self.queue.tracks.is_empty();
-        let y = row.center().y;
+        // The song and the buttons stand over the place in the song, which runs under both.
+        let (middle, y) = (row.center().y, row.center().y - 11.);
+        let foot = middle + 25.;
         let open_label = if self.full_player { "Back to the library (Ctrl+L)" } else { "Open Now Playing (Ctrl+L)" };
-        let cover = Rect::from_center_size(Pos2::new(row.left() + DOCK_COVER * 0.5, y), Vec2::splat(DOCK_COVER));
+        let cover = Rect::from_center_size(Pos2::new(row.left() + DOCK_COVER * 0.5, middle), Vec2::splat(DOCK_COVER));
         self.dock_cover = Some(cover);
         ui.painter().rect_filled(cover, radius::L, color::SKELETON);
         if let Some(track) = &track { Self::cover(track, cover.size()).corner_radius(radius::L).paint_at(ui, cover); }
@@ -396,8 +409,7 @@ impl SkewPlay {
         }
         buttons::focus_ring(ui, &response, cover, radius::L);
         if response.on_hover_cursor(egui::CursorIcon::PointingHand).tip(open_label).clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
-        // Title and artist over the place in the song.
-        let left = cover.right() + space::M;
+        let left = cover.right() + DOCK_GAP;
         let (title, sub) = match &track {
             Some(t) => (lyrics::clean(t).0, if self.snapshot.preparing { if has_track { "Preparing next song…".to_string() } else { "Preparing audio…".to_string() } } else { presentation::artist(t) }),
             None => ("Nothing playing".to_string(), "Pick a song to start".to_string()),
@@ -405,28 +417,38 @@ impl SkewPlay {
         // A new song's name comes in as the old one's goes.
         let fresh = icons::fresh(ctx, egui::Id::new("dock-title"), &title);
         let slide = 6. * (1. - fresh);
-        theme::paint_line(ui.painter(), Pos2::new(left, y - 24. + slide), egui::Align2::LEFT_TOP, &title, font(Type::BodyStrong), color::TEXT.gamma_multiply(fresh), plan.title);
-        theme::paint_line(ui.painter(), Pos2::new(left, y - 6. + slide), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2.gamma_multiply(fresh), plan.title);
-        let bar = Rect::from_center_size(Pos2::new(left + plan.title * 0.5, y + 20.), Vec2::new(plan.title + 8., 20.));
+        theme::paint_line(ui.painter(), Pos2::new(left, y - 19. + slide), egui::Align2::LEFT_TOP, &title, font(Type::Subhead), color::TEXT.gamma_multiply(fresh), plan.title);
+        theme::paint_line(ui.painter(), Pos2::new(left, y + 2. + slide), egui::Align2::LEFT_TOP, &sub, font(Type::Label), color::TEXT_2.gamma_multiply(fresh), plan.title);
+        // The place in the song, as long as there is room for, with the times at its ends. Its bar
+        // is as tall as it can be caught, from under the buttons to the dock's foot.
+        let right = row.right() - DOCK_END;
+        let length = if has_track { self.snapshot.duration } else { 0. };
+        let time = |ui: &egui::Ui, at: Pos2, align, t: f64| ui.painter().text(at, align, if length > 0. { crate::fmt(t) } else { "–:––".into() }, font(Type::Caption), color::TEXT_2);
+        let room = if length >= 3600. { 54. } else if length >= 600. { 40. } else { 34. };
+        time(ui, Pos2::new(left, foot), egui::Align2::LEFT_CENTER, self.seeking.unwrap_or(self.position()));
+        time(ui, Pos2::new(right - 6., foot), egui::Align2::RIGHT_CENTER, length);
+        let bar = Rect::from_min_max(Pos2::new(left + room, foot - size::HIT * 0.5), Pos2::new(right - 6. - room, foot + size::HIT * 0.5));
         let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("dock-seek").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
-        seek.set_clip_rect(bar.expand2(Vec2::new(8., 0.)));
         self.seek_bar(&mut seek, bar.width(), Some(row.top() - 8.));
-        // The buttons, from the title on.
-        let mut x = left + plan.title + space::S;
+        // The transport, after the song's name.
+        let mut x = left + plan.title + DOCK_GAP;
         let mut next = |w: f32| { let c = Pos2::new(x + w * 0.5, y); x += w; c };
         if plan.extras {
             let mut at = centred(ui, "dock-shuffle", next(size::HIT_L), size::HIT);
             if at.add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() { self.toggle_shuffle(); }
         }
         if transport(&mut centred(ui, "dock-previous", next(size::HIT_L), size::HIT_L), -1, has_track, self.snapshot.playing).clicked() { self.skip(-1); }
-        let c = next(56.);
-        if play_button(&mut centred(ui, "dock-play", c, 50.), 50., Color32::WHITE, theme::ink(ctx), self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
-        if self.loading() { loading_ring(ui, c, 25.); }
+        let c = next(58.);
+        if play_button(&mut centred(ui, "dock-play", c, 46.), 46., Color32::WHITE, theme::ink(ctx), self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        if self.loading() { loading_ring(ui, c, 23.); }
         if transport(&mut centred(ui, "dock-next", next(size::HIT_L), size::HIT_L), 1, has_track, self.snapshot.playing).clicked() { self.skip(1); }
         if plan.extras { self.repeat_button(&mut centred(ui, "dock-repeat", next(size::HIT_L), size::HIT), has_queue); }
-        self.volume_button(&mut centred(ui, "dock-volume", next(size::HIT_L), size::HIT));
-        self.queue_button(&mut centred(ui, "dock-queue", next(size::HIT_L), size::HIT), has_queue);
-        self.player_menu(ctx, &mut centred(ui, "dock-more", next(size::HIT_L), size::HIT));
+        // The tools at the far end.
+        x = right - DOCK_TOOLS;
+        let mut next = || { let c = Pos2::new(x + 19., y); x += 38.; c };
+        self.volume_button(&mut centred(ui, "dock-volume", next(), size::HIT));
+        self.queue_button(&mut centred(ui, "dock-queue", next(), size::HIT), has_queue);
+        self.player_menu(ctx, &mut centred(ui, "dock-more", next(), size::HIT));
     }
 
     pub(crate) fn repeat_button(&mut self, ui: &mut egui::Ui, on: bool) {
@@ -527,8 +549,8 @@ impl SkewPlay {
     }
 
     /// The bar that shows the place in the song, and moves it. While its handle is dragged only
-    /// that and the time follow; the song goes there when it is let go. Where the times aren't
-    /// written beside it, a bubble whose foot is at `times` says them.
+    /// that and the time follow; the song goes there when it is let go. Over the place pointed at, a
+    /// bubble whose foot is at `times` says which time that is.
     pub(crate) fn seek_bar(&mut self, ui: &mut egui::Ui, width: f32, times: Option<f32>) {
         let duration = if self.snapshot.current.is_some() { self.snapshot.duration } else { 0. };
         let mut place = if duration > 0. { self.seeking.unwrap_or(self.position()) as f32 } else { 0. };
@@ -543,7 +565,12 @@ impl SkewPlay {
         }
         if bar.changed() { self.seeking = Some(place as f64); }
         if let Some(foot) = times.filter(|_| duration > 0.) {
-            buttons::bubble(ui, &bar, foot, &format!("{} / {}", crate::fmt(self.seeking.unwrap_or(self.position())), crate::fmt(duration)));
+            let ends = bar.rect.shrink2(Vec2::new(4., 0.)).x_range();
+            let at = bar.hover_pos().or(bar.interact_pointer_pos()).map_or(ends.min + (place as f64 / duration) as f32 * ends.span(), |p| p.x).clamp(ends.min, ends.max);
+            // It goes away where it was.
+            let kept = bar.id.with("bubble-at");
+            let at = if bar.hovered() || bar.dragged() { ui.data_mut(|d| d.insert_temp(kept, at)); at } else { ui.data(|d| d.get_temp(kept)).unwrap_or(at) };
+            buttons::bubble(ui, &bar, at, foot, &crate::fmt(((at - ends.min) / ends.span().max(1.)) as f64 * duration));
         }
         if !bar.dragged() { if let Some(to) = self.seeking.take() { self.seek(to); } }
     }
