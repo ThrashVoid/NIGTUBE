@@ -186,7 +186,7 @@ impl SkewPlay {
     pub(crate) fn goes_on(&self) -> bool { (self.autoplay || self.queue.radio) && self.queue.repeat == queue::Repeat::Off }
     /// Asks for more songs like those of the queue while a few are still to come.
     pub(crate) fn autoplay_ahead(&mut self) {
-        if !self.goes_on() || self.snapshot.current.is_none() || self.alone() { return; }
+        if self.following() || !self.goes_on() || self.snapshot.current.is_none() || self.alone() { return; }
         if self.snapshot.finished {
             // Stopped by the sleep timer, or too long ago.
             if self.ours.owed.is_none_or(|since| since.elapsed() > OWED) { return; }
@@ -224,13 +224,14 @@ impl SkewPlay {
     fn tuned(&mut self, end: String, songs: Result<Vec<Track>, String>) {
         self.ours.tuning = false;
         // Another queue has begun meanwhile, or the radio was turned off.
-        if !self.goes_on() || self.queue.tracks.last().is_none_or(|t| t.id != end) { return; }
+        if self.following() || !self.goes_on() || self.queue.tracks.last().is_none_or(|t| t.id != end) { return; }
         let songs = match songs { Ok(songs) => songs, Err(why) => { crate::trace::log("radio", why); self.ours.silent = Some((end, Instant::now())); return; } };
         self.queue.go_on(songs);
         crate::native::warm(self.queue.upcoming());
     }
     /// Plays a song and goes on with others like it, for as long as anyone listens.
     pub(crate) fn start_radio(&mut self, track: Track) {
+        if self.asks(crate::together::Ask::Radio(track.clone())) { return; }
         let playing = self.snapshot.current.as_ref().is_some_and(|t| t.id == track.id) && !self.snapshot.finished;
         self.queue.seed(vec![track.clone()], &track);
         (self.queue.radio, self.queue.repeat) = (true, queue::Repeat::Off);

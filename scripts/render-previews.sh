@@ -27,6 +27,14 @@ variant preview-home.json preview-menu-card.json '{"click":[570,330],"secondary"
 variant preview-home.json preview-queue-hover.json '{"pointer":[1200,460]}'
 variant preview-home.json preview-audio-select.json '{"click":[600,273]}'
 variant preview-home.json preview-appearance.json '{"click":[1054,36]}' 
+ROOM='[{"id":"me","name":"Maya","host":true,"how":"Hearing"},{"id":"b","name":"Arjun","host":false,"how":"Hearing"},{"id":"c","name":"Sofia","host":false,"how":"Loading"}]'
+variant preview-home.json preview-together.json '{"together":{}}'
+variant preview-home.json preview-together-wrong.json '{"together":{"typed":"2F7K-Q9MD","trouble":"Nobody is listening with this code right now. Ask your friend for a new one."}}'
+variant preview-home.json preview-together-joining.json '{"together":{"people":[]}}'
+variant preview-home.json preview-together-host.json "{\"together\":{\"people\":$ROOM}}"
+variant preview-home.json preview-together-alone.json '{"together":{"people":[{"id":"me","name":"Maya","host":true,"how":"Hearing"}]}}'
+variant preview-home.json preview-together-friend.json '{"together":{"lost":true,"rules":{"shared":false},"people":[{"id":"a","name":"Arjun","host":true,"how":"Hearing"},{"id":"me","name":"Maya","host":false,"how":"Hearing"},{"id":"c","name":"Sofia Lindqvist-Montgomery","host":false,"how":"Without"},{"id":"d","name":"Jonas","host":false,"how":"Away"}]}}'
+variant preview-home.json preview-together-head.json "{\"together\":{\"open\":false,\"people\":$ROOM}}"
 sleep 1
 BIN="$ROOT/target/debug/skewplay"
 FX="$TMP"
@@ -73,3 +81,12 @@ render song-info preview-song-info.json 1460x960
 render downloads preview-downloads.json 1460x960
 render home-disconnected preview-disconnected.json 1460x960
 render connect preview-disconnected.json 1460x960 --connect-music
+render together preview-together.json 1460x960
+render together-wrong preview-together-wrong.json 1040x700
+render together-joining preview-together-joining.json 1460x960 --preview-mosaic
+render together-host preview-together-host.json 1460x960
+render together-host-compact preview-together-host.json 1040x700
+render together-alone preview-together-alone.json 1460x960 --preview-mosaic
+render together-friend preview-together-friend.json 1460x960
+render together-head preview-together-head.json 1460x960
+render together-head-mosaic preview-together-head.json 1460x960 --preview-mosaic

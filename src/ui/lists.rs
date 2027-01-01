@@ -216,6 +216,7 @@ impl SkewPlay {
         self.view_shelves(ui);
         if download { self.download_all(); }
         if let Some((nth, shuffle)) = start {
+            #[cfg(feature = "desktop")] if self.asks_list(nth, shuffle) { return; }
             if shuffle && !self.queue.shuffle { self.queue.toggle_shuffle(); }
             if let Some(track) = self.nav.view.songs().get(nth).cloned() { self.play_selection(track); }
         }

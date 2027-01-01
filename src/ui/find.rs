@@ -77,7 +77,7 @@ impl SkewPlay {
             Item::Words { text, .. } => { self.query = text; self.search(); }
             Item::Thing(track) => {
                 self.remember_search(&lyrics::clean(&track).0);
-                if track.is_collection() { self.open_collection(track); } else if self.allowed(&track) {
+                if track.is_collection() { self.open_collection(track); } else if self.asks_song(&track) { } else if self.allowed(&track) {
                     // On its own, and then on with songs like it.
                     self.queue.seed(vec![track.clone()], &track);
                     (self.auto_started, self.failures) = (false, 0);

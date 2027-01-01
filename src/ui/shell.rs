@@ -97,7 +97,7 @@ pub fn shell_layout(screen: Rect, look: Look, rail: bool, player: f32) -> Shell 
 
 /// The width of Mosaic's pill, which leaves room at both ends for Now Playing's buttons, how many of its places show their name, and its search field's width.
 pub fn pill_plan(room: f32) -> (f32, usize, f32) {
-    if room >= 1240. { (1010., 5, 230.) } else if room >= 1100. { (900., 3, 220.) } else { ((room - 230.).min(760.), 0, 250.) }
+    if room >= 1240. { (1046., 5, 230.) } else if room >= 1100. { (936., 3, 220.) } else { ((room - 230.).min(796.), 0, 250.) }
 }
 
 /// What the hour calls for.
@@ -244,6 +244,11 @@ impl SkewPlay {
             // From the right: account, an update if there is one, then search.
             let mut end = rect.right() - size::HIT * 0.5;
             self.account_button(&mut centred(ui, "head-account", Pos2::new(end, middle), size::HIT));
+            #[cfg(feature = "desktop")]
+            {
+                end -= size::HIT + space::XS;
+                self.together_button(&mut centred(ui, "head-together", Pos2::new(end - space::XS, middle), size::HIT));
+            }
             end -= space::XS;
             for (id, icon, label) in [("settings", Icon::Gear, "Settings (Ctrl ,)"), ("audio", Icon::Audio, "Audio & effects")] {
                 end -= size::HIT + space::XS;
@@ -294,6 +299,11 @@ impl SkewPlay {
             let mut end = rect.right() - 11. - size::HIT * 0.5;
             self.account_button(&mut centred(ui, "head-account", Pos2::new(end, middle), size::HIT));
             end -= size::HIT * 0.5 + space::XS;
+            #[cfg(feature = "desktop")]
+            {
+                self.together_button(&mut centred(ui, "head-together", Pos2::new(end - size::HIT * 0.5, middle), size::HIT));
+                end -= size::HIT + space::XXS;
+            }
             // Names and icons are laid out first, so that the mark can go under all of them.
             let mut spots = Vec::new();
             let mut x = logo.right() + space::M;
@@ -504,6 +514,8 @@ impl SkewPlay {
             if buttons::menu_item(ui, Some(Icon::Mini), "Mini player (Ctrl+M)").clicked() { ui.close(); self.toggle_mini(ctx); }
             #[cfg(feature = "desktop")]
             if buttons::menu_item(ui, Some(Icon::Lyrics), "Sing and practice…").clicked() { ui.close(); self.practice = true; }
+            #[cfg(feature = "desktop")]
+            if buttons::menu_item(ui, Some(Icon::Together), if self.together.room.is_some() { "Listening together…" } else { "Listen together…" }).clicked() { ui.close(); self.together.open = true; }
             buttons::menu_separator(ui);
             // Spotify's player has one speed.
             if !self.snapshot.spotify {
@@ -545,6 +557,8 @@ impl SkewPlay {
 
     /// Play / pause: toggles the current song, or starts the featured one when nothing plays.
     pub(crate) fn play_pause(&mut self) {
+        #[cfg(feature = "desktop")]
+        if self.following() { let on = !self.room_plays(); self.asks(crate::together::Ask::Play(on)); return; }
         let refused = self.snapshot.current.clone().filter(|t| !self.snapshot.playing && !self.allowed(t));
         if let Some(track) = refused { return self.refuse(&track); }
         if self.snapshot.current.is_some() {

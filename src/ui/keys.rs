@@ -67,10 +67,12 @@ impl SkewPlay {
     }
 
     pub(crate) fn toggle_shuffle(&mut self) {
+        #[cfg(feature = "desktop")] if self.hosts_own("order") { return; }
         self.queue.toggle_shuffle();
         #[cfg(feature = "desktop")] crate::native::warm(self.queue.upcoming());
     }
     pub(crate) fn next_repeat(&mut self) {
+        #[cfg(feature = "desktop")] if self.hosts_own("order") { return; }
         self.queue.repeat = self.queue.repeat.next();
         #[cfg(feature = "desktop")] crate::native::warm(self.queue.upcoming());
     }

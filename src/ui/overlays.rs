@@ -129,12 +129,10 @@ impl SkewPlay {
                         self.add_to_playlist(songs);
                     }
                     if icons::toggle(ui, if self.queue.repeat == queue::Repeat::One { Icon::RepeatOne } else { Icon::Repeat }, self.queue.repeat.label(), self.queue.repeat != queue::Repeat::Off).clicked() {
-                        self.queue.repeat = self.queue.repeat.next();
-                        #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+                        self.next_repeat();
                     }
                     if icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle).clicked() {
-                        self.queue.toggle_shuffle();
-                        #[cfg(feature = "desktop")] native::warm(self.queue.upcoming());
+                        self.toggle_shuffle();
                     }
                 });
             });
@@ -157,7 +155,10 @@ impl SkewPlay {
             let cursor = self.queue.cursor;
             let time = ui.input(|i| i.time);
             let accent = theme::accent(ctx);
-            let current_id = self.snapshot.current.as_ref().map(|t| t.id.as_str());
+            // With friends, a song can play from somewhere else than where the host has it from.
+            #[cfg(feature = "desktop")] let friend = self.following();
+            #[cfg(not(feature = "desktop"))] let friend = false;
+            let current_id = if friend { self.queue.current() } else { self.snapshot.current.as_ref() }.map(|t| t.id.as_str());
             let animate = self.snapshot.playing && self.live;
             // Borrow the queue in place (no per-frame copy); changes are applied after the list.
             let tracks = &self.queue.tracks;
@@ -229,6 +230,8 @@ impl SkewPlay {
                     if response.double_clicked() { play = Some(index); }
                 }
             });
+            #[cfg(feature = "desktop")]
+            if friend { self.asks_queue(drop_at.take(), remove.take()); }
             if let Some(to) = drop_at { if let Some(from) = self.queue_drag.take() { self.queue.reorder(from, to); } }
             if ctx.input(|i| i.pointer.any_released()) { self.queue_drag = None; }
             if let Some(i) = remove { self.queue.remove(i); }

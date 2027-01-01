@@ -256,6 +256,14 @@ fn steps(run: u64, from: &dyn Service, to: &dyn Service, wake: &(dyn Fn() + Send
     Some(Ok(()))
 }
 
+/// The same song on `side`, for someone who can't play it where it is from. Only one that is
+/// surely it, or about as long, will do, as it has to keep time with the other one.
+pub fn same_song(side: Side, song: &Track) -> Result<Option<Track>, String> {
+    let found = look_up(service(side), song).map_err(|e| e.message)?;
+    let apart = |t: &Track| (presentation::seconds(t) - presentation::seconds(song)).abs();
+    Ok(found.filter(|(t, sure)| *sure || apart(t) <= 2.).map(|(t, _)| t))
+}
+
 /// The song on the other side that is most like this one, and whether that is beyond doubt.
 fn look_up(to: &dyn Service, song: &Track) -> Result2<Option<(Track, bool)>> {
     let (title, artist) = named(song);

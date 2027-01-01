@@ -102,6 +102,8 @@ mod lastfm;
 #[cfg(feature="desktop")]
 mod remote;
 #[cfg(feature="desktop")]
+mod together;
+#[cfg(feature="desktop")]
 mod spotify;
 #[cfg(feature="desktop")]
 mod stats;
@@ -459,6 +461,8 @@ struct SkewPlay {
     saver: Option<saver::Saver>,
     #[cfg(feature = "desktop")]
     saver_shift: f64,
+    #[cfg(feature = "desktop")]
+    together: together::player::Together,
     /// Full-screen lyrics when the PC rests, and what Windows did before.
     #[cfg(feature = "desktop")]
     saver_before: serde_json::Value,
@@ -704,6 +708,8 @@ impl SkewPlay {
             saver: saver::on().then(Default::default),
             #[cfg(feature = "desktop")]
             saver_shift: 0.,
+            #[cfg(feature = "desktop")]
+            together: Default::default(),
             #[cfg(feature = "desktop")]
             saver_before: preferences["saverBefore"].clone(),
             #[cfg(feature = "desktop")]
@@ -1163,6 +1169,7 @@ impl SkewPlay {
     pub(crate) fn play_selection(&mut self, track: Track) {
         if track.is_collection() { self.open_collection(track); return; }
         if !self.allowed(&track) { return self.refuse(&track); }
+        #[cfg(feature = "desktop")] if self.asks_song(&track) { return; }
         let mut context = self.context(&track);
         context.retain(|t| self.allowed(t));
         let same = self.queue.play_from(context, &track);
@@ -1183,6 +1190,7 @@ impl SkewPlay {
     }
     /// Plays the queue's song at `index`, picked by the person.
     pub(crate) fn play_queued(&mut self, index: usize) {
+        #[cfg(feature = "desktop")] if let Some(id) = self.queue.tracks.get(index).map(|t| t.id.clone()) { if self.asks(together::Ask::Queued(id)) { return; } }
         let Some(track) = self.queue.select(index) else { return };
         self.auto_started = false;
         self.failures = 0;
@@ -1191,6 +1199,7 @@ impl SkewPlay {
     pub(crate) fn refuse(&mut self, track: &Track) { self.show_notice(&format!("“{}” is marked explicit, and Settings leaves those out", lyrics::clean(track).0), None); }
     /// Starts a song the queue already points at.
     pub(crate) fn start(&mut self, track: Track) {
+        #[cfg(feature = "desktop")] let Some(track) = self.song_to_start(track) else { return };
         self.ours.owed = None;
         if !self.allowed(&track) { return self.refuse(&track); }
         if self.snapshot.current.is_none() { self.select_art(&track); }
@@ -1222,6 +1231,7 @@ impl SkewPlay {
     /// The queue goes along with Spotify's player, which moves from song to song by itself.
     #[cfg(feature = "desktop")]
     fn follow_spotify(&mut self) {
+        if self.following() { return; }
         let s = &self.snapshot;
         if let Some(track) = s.current.clone().filter(|t| s.spotify && !s.preparing && s.pending.is_none() && t.id == s.audio.loaded_track) {
             if self.queue.current().is_some_and(|t| t.id != track.id) { self.auto_started = true; }
@@ -1336,6 +1346,7 @@ impl SkewPlay {
         if on {
             self.nav.retain(|t| !t.explicit);
             for shelf in &mut self.home { shelf.tracks.retain(|t| !t.explicit); }
+            #[cfg(feature = "desktop")] if self.following() { return; }
             self.queue.retain(|t| !t.explicit);
             if self.snapshot.current.as_ref().is_some_and(|t| t.explicit) && self.snapshot.playing {
                 #[cfg(feature = "desktop")] native::set_playing(false);
@@ -1456,8 +1467,8 @@ impl SkewPlay {
                 #[cfg(all(windows,feature="desktop"))]
                 Message::Media(event) | Message::Tray(tray::Event::Media(event)) => match event {
                     desktop::Action::Next=>self.skip(1),desktop::Action::Previous=>self.skip(-1),
-                    desktop::Action::Toggle=>native::toggle(),desktop::Action::Play=>native::set_playing(true),
-                    desktop::Action::Pause=>native::set_playing(false),desktop::Action::Stop=>native::stop(),
+                    desktop::Action::Toggle=>{let on=!self.room_plays();if !self.asks(together::Ask::Play(on)){native::toggle()}},desktop::Action::Play=>self.set_playing(true),
+                    desktop::Action::Pause=>self.set_playing(false),desktop::Action::Stop=>if !self.asks(together::Ask::Play(false)){native::stop()},
                     desktop::Action::Seek(position)=>self.seek(position),
                     desktop::Action::SeekBy(delta)=>self.seek(self.position()+delta),
                 },
@@ -1643,6 +1654,9 @@ impl SkewPlay {
         }
         #[cfg(feature = "desktop")]
         if self.saver.is_some() { self.resting_state(ctx); return; }
+        #[cfg(feature = "desktop")] self.listen_together(ctx);
+        #[cfg(feature = "desktop")]
+        if self.following() { self.ended_seen=self.snapshot.ended; self.failed_seen=self.snapshot.failed; }
         if self.snapshot.ended!=self.ended_seen {
             self.ended_seen=self.snapshot.ended;
             if self.sleep == Some(Sleep::EndOfSong) {
@@ -1657,6 +1671,7 @@ impl SkewPlay {
         if let Some(Sleep::At(at)) = self.sleep {
             if std::time::Instant::now() >= at {
                 self.sleep = None;
+                #[cfg(feature = "desktop")] if self.following() { self.together_leave(false); }
                 #[cfg(feature = "desktop")] if self.snapshot.playing { native::set_playing(false); }
                 self.show_notice("Sleep timer: playback paused", None);
             }
@@ -2082,7 +2097,7 @@ impl SkewPlay {
         self.snapshot.position = self.position();
         self.snapshot.position_at = Some(std::time::Instant::now());
         self.snapshot.playing = !self.snapshot.playing;
-        #[cfg(feature = "desktop")] if !self.alone() { native::toggle(); }
+        #[cfg(feature = "desktop")] if !self.alone() && !{ let on = !self.room_plays(); self.asks(together::Ask::Play(on)) } { native::toggle(); }
     }
     /// A click on the screen at none of `taken`, which have uses of their own.
     pub(crate) fn tap_on(&mut self, ctx: &egui::Context, screen: egui::Rect, taken: &[egui::Rect]) {
@@ -2134,12 +2149,19 @@ impl SkewPlay {
     /// Moves the song. The player shows the new place at once; the sound follows.
     pub(crate) fn seek(&mut self, to: f64) {
         let to = if self.snapshot.duration > 0. { to.min(self.snapshot.duration) } else { to }.max(0.);
+        #[cfg(feature = "desktop")] if self.asks(together::Ask::Seek(to)) { return; }
         (self.snapshot.position, self.snapshot.position_at) = (to, Some(std::time::Instant::now()));
         #[cfg(feature = "desktop")] native::seek(to);
     }
     /// Changes the speed songs play at, or whether they are brought to the same volume.
     pub(crate) fn reshape(&mut self, change: impl FnOnce(&mut audio::Shape)) {
+        let speed = self.snapshot.audio.shape.speed;
         change(&mut self.snapshot.audio.shape);
+        #[cfg(feature = "desktop")]
+        if self.snapshot.audio.shape.speed != speed {
+            if self.hosts_own("speed") { self.snapshot.audio.shape.speed = speed; }
+            else if self.borrowed() { self.together.speed(Some((self.snapshot.audio.shape.speed, 1.))); }
+        }
         #[cfg(feature = "desktop")] native::shape(self.snapshot.audio.shape);
     }
     /// The song's sound has been on its way for a noticeable time.
@@ -2216,7 +2238,7 @@ impl SkewPlay {
         if self.window_moved() { self.save_preferences(); }
         #[cfg(feature = "desktop")]
         {
-            if trace::flag("--online-check") || trace::flag("--bridge-check") { return; }
+            if trace::flag("--online-check") || trace::flag("--bridge-check") || self.borrowed() { return; }
             if self.snapshot.playing { native::coming(self.queue.upcoming().into_iter().next()); }
             let queue = self.queue.fingerprint();
             if queue != self.saved_queue {
@@ -2411,11 +2433,19 @@ impl SkewPlay {
             .fit_to_exact_size(size)
     }
     fn skip(&mut self, delta: i32) {
+        #[cfg(feature = "desktop")]
+        if self.following() {
+            let now = self.queue.current().map(|t| t.id.clone()).unwrap_or_default();
+            self.asks(if delta < 0 { together::Ask::Previous } else { together::Ask::Next(now) });
+            return;
+        }
         if delta<0 && self.snapshot.position>3. {self.seek(0.);return;}
         if let Some(track)=self.queue.advance(delta<0,false){self.auto_started=true;self.failures=0;self.start(track);}
     }
     fn queue_add(&mut self,track:Track,next:bool){
         if track.id.starts_with("browse:"){self.error="Open the collection to queue individual songs.".into();return;}
+        #[cfg(feature="desktop")]
+        if self.asks(together::Ask::Add(vec![track.clone()],next)){return;}
         #[cfg(feature="desktop")]
         if self.queue_refuses(&track){self.show_notice("Spotify's songs and other music can't share a queue. Play this one to start a new queue.",None);return;}
         if self.queue.tracks.is_empty(){if let Some(current)=self.snapshot.current.clone(){self.queue.seed(vec![current.clone()],&current);}}
@@ -2484,6 +2514,8 @@ impl eframe::App for SkewPlay {
             // Halfway from one lyrics style to another: the one before, and the seconds since.
             if let Some((from,ago))=fixture["style_from"].as_str().and_then(ui::kinetic::Style::from_key).zip(fixture["style_ago"].as_f64()){let now=(self.lyrics_style,from,ctx.input(|i|i.time)-ago);ctx.data_mut(|d|d.insert_temp(egui::Id::new("lyrics-style-shown"),now));}
             if let Some(on)=fixture["timers"].as_bool(){self.timers=on;}
+            #[cfg(feature="desktop")]
+            self.together_fixture(&fixture["together"],ctx);
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
@@ -2528,7 +2560,7 @@ impl eframe::App for SkewPlay {
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
         #[cfg(feature = "desktop")]
-        let asked = self.practice || self.timers || self.tap.is_some() || self.cards.covers_window() || self.smart.editing() || self.songedit.is_some();
+        let asked = self.practice || self.timers || self.together.open || self.tap.is_some() || self.cards.covers_window() || self.smart.editing() || self.songedit.is_some();
         #[cfg(not(feature = "desktop"))]
         let asked = false;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !asked {
@@ -2587,7 +2619,7 @@ impl eframe::App for SkewPlay {
             self.audio_panel(ctx);
         }
         #[cfg(feature = "desktop")]
-        { self.practice_dialog(ctx); self.timer_dialog(ctx); self.tap_dialog(ctx); }
+        { self.practice_dialog(ctx); self.timer_dialog(ctx); self.together_dialog(ctx); self.tap_dialog(ctx); }
         #[cfg(feature = "desktop")]
         self.headphone_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]
@@ -2626,7 +2658,7 @@ impl eframe::App for SkewPlay {
         self.save_session(true);
         #[cfg(feature = "desktop")]
         {
-            self.keep_listening(); spotify::quit(); self.lights.end();
+            self.together_close(); self.keep_listening(); spotify::quit(); self.lights.end();
             // Nothing plays any more, for the screen saver and others that look.
             if !self.alone() { self.snapshot.current = None; self.snapshot.playing = false; self.tell_others(); }
         }
