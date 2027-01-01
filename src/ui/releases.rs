@@ -66,12 +66,6 @@ impl SkewPlay {
         if ui.input(|i| i.focused) && self.preview_path.is_none() { releases::mark_seen(); }
         if let Some((action, album)) = chosen { self.row_action(action, album); }
     }
-    /// The button that leads to the page, with how many are new.
-    pub(crate) fn releases_button(&mut self, ui: &mut egui::Ui) {
-        let new = releases::unseen();
-        let label = if new > 0 { format!("New releases · {new}") } else { "New releases".into() };
-        if buttons::pill(ui, Some(Icon::Disc), &label, if new > 0 { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT)).clicked() { self.open_releases(); }
-    }
 }
 /// The same for Settings.
 pub(crate) fn releases_row(ui: &mut egui::Ui) {

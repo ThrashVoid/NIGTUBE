@@ -11,6 +11,8 @@ pub enum Icon {
     Person, Disc, Link, Edit, Gear, Spotify,
     /// The visualizer, and a picture of a line to share.
     Visual, Card,
+    /// What was heard, and what was counted.
+    Clock, Bars,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -56,6 +58,11 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
                 p.text(at(0.5, 0.5), egui::Align2::CENTER_CENTER, "1", egui::FontId::new(r.width() * 0.26, crate::theme::strong()), color::CANVAS);
             }
         }
+        Icon::Clock => {
+            arc(0.5, 0.5, 0.37, 0., std::f32::consts::TAU);
+            poly(&[(0.5, 0.28), (0.5, 0.52), (0.66, 0.61)]);
+        }
+        Icon::Bars => for (x, top) in [(0.2, 0.55), (0.5, 0.2), (0.8, 0.4)] { line((x, 0.82), (x, top)); },
         Icon::Back => poly(&[(0.62, 0.18), (0.3, 0.5), (0.62, 0.82)]),
         Icon::Forward => poly(&[(0.38, 0.18), (0.7, 0.5), (0.38, 0.82)]),
         Icon::ChevronUp => poly(&[(0.22, 0.62), (0.5, 0.34), (0.78, 0.62)]),

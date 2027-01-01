@@ -111,6 +111,7 @@ fn long(tracks: &[Track]) -> Option<String> {
 }
 
 impl SkewPlay {
+    pub(crate) fn smart_count(&mut self) -> usize { self.smart.book().lists.len() }
     pub(crate) fn open_smart(&mut self) {
         self.show_page("smart");
         if self.preview_path.is_none() { let ctx = self.tx.1.clone(); files::look(move || ctx.request_repaint()); }

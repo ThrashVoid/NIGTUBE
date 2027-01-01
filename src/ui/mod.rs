@@ -50,6 +50,8 @@ pub mod overlays;
 pub mod remote;
 #[cfg(feature = "desktop")]
 pub mod services;
+#[cfg(feature = "desktop")]
+pub mod places;
 pub mod rows;
 pub mod settings;
 pub mod shell;
