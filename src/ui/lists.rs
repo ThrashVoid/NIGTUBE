@@ -151,8 +151,10 @@ impl SkewPlay {
             CardAction::Remove => self.remove_from_list(track),
             #[cfg(feature = "desktop")]
             CardAction::Reveal => if let Some(path) = crate::files::path_of(&track.id) { native::reveal(path.to_string_lossy().into()); }
+            #[cfg(feature = "desktop")]
+            CardAction::EditInfo => self.edit_song(&track),
             #[cfg(not(feature = "desktop"))]
-            CardAction::Reveal => {}
+            CardAction::Reveal | CardAction::EditInfo => {}
         }
     }
 
@@ -653,7 +655,10 @@ pub(crate) fn row_menu(ui: &mut egui::Ui, chosen: &mut Option<CardAction>, menu:
         if menu.spotify { item(ui, Icon::Music, "Open in Spotify", CardAction::OpenLink); }
         item(ui, Icon::Link, "Copy link", CardAction::CopyLink);
     }
-    if menu.file { item(ui, Icon::Folder, "Show in folder", CardAction::Reveal); }
+    if menu.file {
+        item(ui, Icon::Edit, "Edit song info…", CardAction::EditInfo);
+        item(ui, Icon::Folder, "Show in folder", CardAction::Reveal);
+    }
     if let Some(liked) = menu.liked {
         buttons::menu_separator(ui);
         item(ui, if liked { Icon::HeartFilled } else { Icon::Heart }, if liked { "Remove like" } else { "Like" }, CardAction::Like);

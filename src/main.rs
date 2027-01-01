@@ -272,6 +272,9 @@ struct SkewPlay {
     transfer_busy: bool,
     #[cfg(feature = "desktop")]
     smart: ui::smart::State,
+    /// The window that changes what a song's file says about it.
+    #[cfg(feature = "desktop")]
+    songedit: Option<ui::songedit::Window>,
     #[cfg(feature = "desktop")]
     headphones: presets::Headphones,
     #[cfg(feature = "desktop")]
@@ -678,6 +681,8 @@ impl SkewPlay {
             transfer_busy: false,
             #[cfg(feature = "desktop")]
             smart: Default::default(),
+            #[cfg(feature = "desktop")]
+            songedit: None,
             #[cfg(feature = "desktop")]
             headphones: presets::Headphones::load(!plain),
             #[cfg(feature = "desktop")]
@@ -2494,7 +2499,7 @@ impl eframe::App for SkewPlay {
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
         #[cfg(feature = "desktop")]
-        let asked = self.practice || self.timers || self.tap.is_some() || self.smart.editing();
+        let asked = self.practice || self.timers || self.tap.is_some() || self.smart.editing() || self.songedit.is_some();
         #[cfg(not(feature = "desktop"))]
         let asked = false;
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !asked {
@@ -2543,7 +2548,7 @@ impl eframe::App for SkewPlay {
             self.playlist_dialog(ctx);
             self.ask_dialog(ctx);
             #[cfg(feature = "desktop")]
-            { self.transfer_dialog(ctx); self.smart_dialog(ctx); }
+            { self.transfer_dialog(ctx); self.smart_dialog(ctx); self.song_dialog(ctx); }
         }
         #[cfg(feature = "desktop")]
         self.stats_frame(ctx, frame);

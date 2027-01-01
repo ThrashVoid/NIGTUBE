@@ -109,6 +109,13 @@ impl Nav {
             for shelf in &mut view.shelves { shelf.tracks.retain(&keep); }
         }
     }
+    /// Lets `change` change every song, on pages behind and ahead as well.
+    pub fn each(&mut self, change: impl Fn(&mut Track)) {
+        for view in self.back.iter_mut().chain(&mut self.forward).chain([&mut self.view]) {
+            view.tracks.iter_mut().for_each(&change);
+            for shelf in &mut view.shelves { shelf.tracks.iter_mut().for_each(&change); }
+        }
+    }
     pub fn can_back(&self) -> bool { !self.back.is_empty() }
     pub fn can_forward(&self) -> bool { !self.forward.is_empty() }
     pub fn back(&mut self) -> bool {

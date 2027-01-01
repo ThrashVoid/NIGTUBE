@@ -13,6 +13,8 @@ pub mod transfer;
 #[cfg(feature = "desktop")]
 pub mod smart;
 #[cfg(feature = "desktop")]
+pub mod songedit;
+#[cfg(feature = "desktop")]
 pub mod headphones;
 #[cfg(feature = "desktop")]
 pub mod lights;
