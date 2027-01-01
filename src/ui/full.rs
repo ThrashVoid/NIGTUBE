@@ -75,7 +75,7 @@ impl SkewPlay {
                             }
                             buttons::menu_separator(ui);
                             let into = crate::translate::name(&self.translate_to).unwrap_or_default();
-                            let (mut on, mut censor) = (self.translate, self.censor);
+                            let (mut on, mut censor, mut roman) = (self.translate, self.censor, self.romanize);
                             let before = (self.deep_lyrics, self.glow_lyrics, self.living_cover, self.edge_light);
                             ui.columns(2, |sides| {
                                 let row = |ui: &mut egui::Ui, on: &mut bool, label: &str| ui.horizontal(|ui| { ui.add_space(space::S); buttons::switch(ui, on, label) }).inner;
@@ -84,10 +84,12 @@ impl SkewPlay {
                                 row(left, &mut self.deep_lyrics, "3D letters");
                                 row(left, &mut self.living_cover, "Living cover").tip("The album cover opens to the whole screen behind the lyrics and moves with the song.");
                                 row(left, &mut censor, "Censor swear words");
+                                row(right, &mut roman, "Show in Latin letters").tip("Writes Hindi, Korean, Japanese and other lyrics the way they sound, under each line.");
                                 row(right, &mut self.follow, "Follow playback");
                                 row(right, &mut self.glow_lyrics, "Glow");
                                 row(right, &mut self.edge_light, "Light around the edge");
                             });
+                            if roman != self.romanize { self.set_romanize(roman); }
                             if on != self.translate { self.set_translation(on, None); }
                             if before != (self.deep_lyrics, self.glow_lyrics, self.living_cover, self.edge_light) { self.save_preferences(); }
                             if censor != self.censor { self.set_censor(censor); }
@@ -303,7 +305,7 @@ impl SkewPlay {
             if !self.lyrics_style.moves() { return; }
             let Some(lyrics) = self.lyrics.as_ref().filter(|l| l.synced) else { return };
             let now = lyrics::active_index(&lyrics.lines, self.lyrics_time());
-            let meant = now.and_then(|i| self.translation()?.line(i)).map(|w| (w.to_owned(), color::TEXT));
+            let meant = now.and_then(|i| self.under(i)).map(|w| (w.replace('\n', "  ·  "), color::TEXT));
             let next = lyrics.lines.get(now.map_or(0, |i| i + 1)).filter(|l| !l.text.trim().is_empty()).map(|l| (l.text.clone(), color::TEXT_3));
             if let Some((words, tone)) = meant.or(next) {
                 let fresh = icons::fresh(ctx, egui::Id::new("stage-next"), &words);
