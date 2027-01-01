@@ -1,0 +1,82 @@
+name: Make lyric cards on Windows
+# The cards, their videos and the visualizer are drawn by the computer's own OpenGL, and the
+# videos made by Windows' own encoder.
+on:
+  push:
+    paths: [".github/workflows/cards.yml", "src/cards.rs", "src/cards/**", "src/ui/cards.rs", "src/visual.rs", "src/visual/**"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          printf '#!/bin/sh\nexec x86_64-w64-mingw32-windres -O coff -o "$3" "$4"\n' | sudo tee /usr/local/bin/rc.exe >/dev/null
+          sudo chmod +x /usr/local/bin/rc.exe
+          cargo build --release --target x86_64-pc-windows-gnu
+          mkdir out
+          cp "$(find ~/.cargo/registry/src -path '*webview2-com-sys-*/x64/WebView2Loader.dll' | head -1)" out/
+          cp target/x86_64-pc-windows-gnu/release/skewplay.exe out/
+          cp -r tests/fixtures out/fixtures
+          python3 - <<'P'
+          import json
+          base = json.loads(open("tests/fixtures/preview-thread.json").read().replace("__PORT__", "8123"))
+          def write(name, **more): json.dump({**base, **more}, open(f"out/{name}.json", "w"))
+          for d in ["poster", "print", "glow", "page", "record", "film"]: write("card-" + d, card={"design": d, "form": "post", "tint": 0, "lines": [5, 7], "save": d + ".png"})
+          write("film", card={"design": "record", "form": "story", "tint": 0, "lines": [5, 6], "save": "film.mp4"})
+          write("editor", card={"design": "print", "form": "story", "tint": 0, "lines": [5, 7]})
+          for v in ["mercury", "horizon", "silk", "paper", "lamps"]: write("visual-" + v, visual=v, visual_at=9.3)
+          P
+      - uses: actions/upload-artifact@v4
+        with: { name: cards-app, path: out }
+  make:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: cards-app }
+      - name: Software OpenGL (this machine has no graphics card)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --output mesa.7z
+          7z x mesa.7z -omesa x64/opengl32.dll x64/libgallium_wgl.dll | Select-Object -Last 3
+          Copy-Item mesa\x64\*.dll .
+      - shell: pwsh
+        run: |
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $art = Start-Process python -ArgumentList "-m http.server 8123 --bind 127.0.0.1 --directory fixtures" -PassThru -WindowStyle Hidden
+          foreach ($f in Get-ChildItem card-*.json, film.json, editor.json, visual-*.json) {
+            $t = Get-Date
+            $app = Start-Process .\skewplay.exe -ArgumentList "--render-preview window-$($f.BaseName).png --preview-size 1200x800 --preview-fixture $($f.Name) --preview-lyrics" -PassThru
+            if (!$app.WaitForExit(420000)) { $app.Kill(); Write-Host "$($f.BaseName) never ended" }
+            "$($f.BaseName): $([int]((Get-Date) - $t).TotalSeconds) s"
+          }
+          $art.Kill()
+          Get-ChildItem *.png, *.mp4 | Format-Table Name, Length
+          foreach ($want in "poster.png", "print.png", "glow.png", "page.png", "record.png", "film.png", "film.mp4", "window-editor.png", "window-visual-mercury.png") { if (!(Test-Path $want)) { throw "$want is missing" } }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cards-made
+          path: |
+            *.png
+            *.mp4
+  look:
+    needs: make
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: cards-made }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick
+          ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames,duration -of compact film.mp4
+          ffmpeg -v error -i film.mp4 -vf "select=not(mod(n\,40)),scale=150:-1,tile=8x1" -fps_mode passthrough -frames:v 1 -q:v 5 clip.jpg
+          montage poster.png print.png glow.png page.png record.png film.png -resize 220x -tile 6x -geometry +4+4 -quality 70 cards.jpg
+          montage window-editor.png window-visual-*.png -resize 440x -tile 3x -geometry +4+4 -quality 70 windows.jpg
+          for p in clip cards windows; do echo "PICTURE $p"; base64 -w 1000 $p.jpg; echo "END $p"; done

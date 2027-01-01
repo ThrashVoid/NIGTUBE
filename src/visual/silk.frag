@@ -11,7 +11,8 @@ void main() {
     float f = float(i);
     float pitch = 0.07 + 0.145 * f;
     float ago = side * 0.85;
-    float loud = heard(pitch, ago) * 0.34 + (heard(pitch + 0.05, ago + 0.03) + heard(pitch - 0.03, ago - 0.03) + heard(pitch, ago + 0.06)) * 0.22;
+    // Wide enough that a single loud pitch is a fold and not a crease.
+    float loud = heard(pitch, ago) * 0.26 + (heard(pitch + 0.025, ago) + heard(pitch - 0.025, ago)) * 0.19 + (heard(pitch + 0.05, ago + 0.03) + heard(pitch - 0.05, ago - 0.03)) * 0.11 + heard(pitch, ago + 0.06) * 0.14;
     float tail = smoothstep(aspect * 0.60, aspect * 0.18, side);
     float s = p.x * (1.15 + 0.16 * f) + f * 1.9;
     // Where its middle hangs, and how far it is turned towards the eye.

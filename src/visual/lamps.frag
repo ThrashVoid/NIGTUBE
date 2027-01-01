@@ -43,7 +43,8 @@ void main() {
   vec3 light = dye * power * bulb * (1.25 - 0.55 * smoothstep(0.0, size, d));
   // A small spot where the glass mirrors the room, and the light between the lamps.
   light += vec3(0.05) * smoothstep(0.07, 0.02, length(in_cell - vec2(-0.09, 0.10))) * bulb;
-  light += dye * power * 0.13 * exp(-d * 3.2);
+  vec2 rest = abs(in_cell);
+  light += dye * power * 0.20 * exp(-d * 3.2) * smoothstep(0.50, 0.20, max(rest.x, rest.y));
   light += tone(u_second, 0.0035) * (1.0 - bulb);
   light *= 1.0 - 0.45 * smoothstep(0.35, 1.0, length(p * vec2(0.72, 1.0)));
   show(light * 1.9);

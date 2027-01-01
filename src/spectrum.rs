@@ -295,5 +295,18 @@ mod tests {
             std::fs::write(std::path::Path::new(&to).join(format!("{i}.f32")), out.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
             println!("{at}: {:?} {} {}", w.bands, w.beat, w.full);
         }
+        // As many seconds of it as SPECTRUM_SECONDS says, 30 moments each, and its sound.
+        let Some(long) = std::env::var("SPECTRUM_SECONDS").ok().and_then(|s| s.parse::<f32>().ok()) else { return };
+        let (rate, pace) = (48_000f32, 60f32);
+        let sound: Vec<f32> = (0..(long * rate) as usize).map(|i| sample_music(i as f32 / rate)).collect();
+        let bytes = |v: &[f32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        std::fs::write(std::path::Path::new(&to).join("sound.f32"), bytes(&sound)).unwrap();
+        let (mut w, mut out) = (Watcher::default(), Vec::new());
+        for frame in 1..=(long * pace) as usize {
+            let now = (frame as f32 / pace * rate) as usize;
+            w.step(1. / pace, rate, &|back| if back > now { 0. } else { sound.get(now - back).copied().unwrap_or(0.) });
+            if frame % 2 == 0 { out.extend(bytes(&[w.head, w.low, w.mid, w.high, w.full, w.beat, frame as f32 / pace, 0.])); out.extend(bytes(&w.rows)); }
+        }
+        std::fs::write(std::path::Path::new(&to).join("all.f32"), out).unwrap();
     }
 }

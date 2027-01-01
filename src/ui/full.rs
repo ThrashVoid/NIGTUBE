@@ -57,6 +57,11 @@ impl SkewPlay {
                         let tall = (ctx.content_rect().bottom() - below - space::L).max(160.);
                         egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
                             ui.set_width(500.);
+                            // While the visualizer has the stage, its looks come first.
+                            #[cfg(feature = "desktop")]
+                            let visual = self.visual_wanted(ctx);
+                            #[cfg(feature = "desktop")]
+                            if visual { self.visual_menu(ui); buttons::menu_separator(ui); }
                             buttons::menu_heading(ui, "Lyrics style");
                             let styles: Vec<Style> = Style::all().collect();
                             ui.columns(3, |sides| for (side, styles) in sides.iter_mut().zip(styles.chunks(styles.len().div_ceil(3))) {
@@ -104,7 +109,7 @@ impl SkewPlay {
                                 if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 300.) { self.set_sound_delay((delay / 10.).round() * 10.); }
                             }).response.tip("For wireless headphones and speakers, which play a moment late: raise it until the words match. Remembered for this output.");
                             #[cfg(feature = "desktop")]
-                            self.visual_menu(ui);
+                            if !visual { self.visual_menu(ui); }
                             buttons::menu_separator(ui);
                             #[cfg(feature = "desktop")]
                             if self.snapshot.current.is_some() && buttons::menu_item(ui, Some(Icon::Edit), "Time the words yourself…").clicked() { ui.close(); self.start_tapping(); }
