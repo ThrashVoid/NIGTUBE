@@ -291,6 +291,9 @@ impl Tray {
     /// Whether there is an icon to come back by.
     pub fn there(&self) -> bool { self.0.look.borrow().added }
     pub fn hide(&self) { self.0.hide(); }
+    /// Brings the window up, from wherever it is. The app that had the keyboard allows that only
+    /// to the one whose shortcut was pressed.
+    pub fn open(&self) { unsafe { let _ = PostMessageW(Some(self.0.hwnd), show_message(), WPARAM(0), LPARAM(0)); } }
     /// Says once where the window went.
     pub fn explain(&self) {
         self.say("SkewPlay is still here", "Click this icon to open it again, or right-click it to quit. Settings has a switch for this.");

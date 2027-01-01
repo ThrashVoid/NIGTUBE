@@ -65,7 +65,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
 }
 
 /// The room that what scrolls leaves for its bar.
-const SCROLL: f32 = 16.;
+pub(super) const SCROLL: f32 = 16.;
 
 /// The layer of the list under the search field.
 pub(super) const SUGGESTIONS: &str = "search-suggestions";
@@ -393,6 +393,11 @@ impl SkewPlay {
             ui.label(text(if status.active.is_empty() { "No active output".to_string() } else { format!("Active output: {}", status.active) }, Type::Caption));
             if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
             if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
+            #[cfg(feature = "desktop")]
+            {
+                ui.add_space(space::L);
+                self.headphone_row(ui);
+            }
             ui.add_space(space::XL);
             ui.horizontal(|ui| {
                 self.speed_slider(ui, 340.);

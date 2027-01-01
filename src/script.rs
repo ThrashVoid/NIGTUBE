@@ -253,7 +253,7 @@ pub fn fallbacks() -> Vec<(String, &'static [u8])> {
 }
 
 #[cfg(feature = "desktop")]
-pub use shaper::warm;
+pub use shaper::{stamps, warm, Letters};
 
 #[cfg(feature = "desktop")]
 mod shaper {
@@ -300,6 +300,11 @@ mod shaper {
     }
     static FONTS: Mutex<Option<Fonts>> = Mutex::new(None);
     static ATLAS: Mutex<Option<Atlas>> = Mutex::new(None);
+    /// The letters of another egui context: textures belong to the one they were made for, so
+    /// its own are put in place while it draws, and taken out again after.
+    #[derive(Default)]
+    pub struct Letters(Option<Atlas>);
+    impl Letters { pub fn swap(&mut self) { std::mem::swap(&mut self.0, &mut ATLAS.lock().unwrap_or_else(|e| e.into_inner())); } }
 
     fn fonts<R>(use_them: impl FnOnce(&mut Fonts) -> R) -> R {
         let mut fonts = FONTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -314,6 +319,39 @@ mod shaper {
     pub fn warm(text: &str) {
         if !super::needs(text) { return; }
         fonts(|f| { shape(f, text, 48., true, f32::INFINITY); });
+    }
+
+    /// A text as pictures of its letters, in the middle of rows of at most `width`, and its size. For what is
+    /// drawn without the interface.
+    pub fn stamps(text: &str, size: f32, width: f32) -> (Vec<crate::overlay::Stamp>, [f32; 2]) {
+        static OWN: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        fonts(|f| {
+            OWN.get_or_init(|| f.system.db_mut().load_font_data(include_bytes!("../assets/fonts/Figtree-Bold.ttf").to_vec()));
+            let plain = !super::needs(text);
+            let mut buffer = if plain {
+                let mut b = Buffer::new(&mut f.system, Metrics::new(size, size * 1.3));
+                b.set_wrap(Wrap::WordOrGlyph);
+                b.set_size(Some(width), None);
+                b.set_text(text, &Attrs::new().weight(Weight::BOLD).family(Family::Name("Figtree")), Shaping::Advanced, None);
+                b.shape_until_scroll(&mut f.system, false);
+                b
+            } else { shape(f, text, size, true, width) };
+            let wide = buffer.layout_runs().map(|r| r.line_w).fold(0., f32::max);
+            for line in &mut buffer.lines { line.set_align(None); }
+            let (mut out, mut tall) = (Vec::new(), 0f32);
+            let runs: Vec<_> = buffer.layout_runs().map(|r| (r.line_y, r.line_top + r.line_height, (wide - r.line_w) * 0.5, r.glyphs.to_vec())).collect();
+            for (y, foot, x, glyphs) in runs {
+                tall = tall.max(foot);
+                for g in glyphs {
+                    let at = g.physical((x, y), 1.);
+                    let Some(image) = f.swash.get_image_uncached(&mut f.system, at.cache_key) else { continue };
+                    if image.placement.width == 0 { continue; }
+                    let painted = image.content != SwashContent::Mask;
+                    out.push(crate::overlay::Stamp { letter: text.get(..g.start).map_or(0, |t| t.chars().count()), at: [at.x + image.placement.left, at.y - image.placement.top], size: [image.placement.width as usize, image.placement.height as usize], cover: image.data, painted });
+                }
+            }
+            (out, [wide, tall])
+        })
     }
 
     /// The font for a text, by the script most telling of its language.

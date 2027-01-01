@@ -6,6 +6,12 @@ mod buttons;
 mod cover_loader;
 mod glass;
 mod living;
+#[cfg(feature = "desktop")]
+mod fourier;
+#[cfg(feature = "desktop")]
+mod karaoke;
+#[cfg(feature = "desktop")]
+mod hotkeys;
 mod hold;
 mod icons;
 mod lyrics;
@@ -34,7 +40,10 @@ mod translate;
 mod wheel;
 mod window;
 mod emphasis;
+#[cfg(feature = "desktop")]
+mod overlay;
 mod palette;
+mod romanize;
 mod presentation;
 mod queue;
 mod suggestions;
@@ -72,11 +81,23 @@ mod discord;
 #[cfg(feature="desktop")]
 mod lastfm;
 #[cfg(feature="desktop")]
+mod remote;
+#[cfg(feature="desktop")]
 mod spotify;
 #[cfg(feature="desktop")]
 mod transfer;
 #[cfg(feature="desktop")]
 mod releases;
+#[cfg(feature="desktop")]
+#[allow(dead_code)]
+mod studio;
+#[cfg(feature="desktop")]
+#[allow(dead_code)]
+mod video;
+#[cfg(feature="desktop")]
+mod presets;
+#[cfg(feature="desktop")]
+mod lights;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
@@ -142,6 +163,9 @@ fn main() {
     });
 }
 enum Message {
+    /// A shortcut pressed in any app.
+    #[cfg(all(windows,feature="desktop"))]
+    Anywhere(hotkeys::Act),
     /// What to show in the view with this id (see `nav`), then further parts of its list.
     Page(u64, Result<Page, String>),
     More(u64, Result<Page, String>),
@@ -152,6 +176,8 @@ enum Message {
     SpotifySignedIn(Result<(), String>),
     Lyrics(String, Result<lyrics::Lyrics, String>),
     /// A song's words in another language, by track id and language.
+    #[cfg(feature = "desktop")]
+    Romanized(String, Result<Vec<String>, String>),
     #[cfg(feature = "desktop")]
     Translated(String, String, Result<translate::Translation, String>),
     /// A cover's colours and backdrop, by track id; `None` if the picture can't be read.
@@ -182,6 +208,9 @@ enum Message {
     /// A folder with the person's own music, chosen in the system picker.
     #[cfg(feature = "desktop")]
     MusicFolder(Option<std::path::PathBuf>),
+    /// A paired phone asks for something.
+    #[cfg(feature = "desktop")]
+    Remote(remote::Ask),
     /// The update installer is running: close so it can replace SkewPlay.
     UpdateInstalling,
 }
@@ -217,7 +246,14 @@ struct SkewPlay {
     #[cfg(feature = "desktop")]
     transfer_busy: bool,
     #[cfg(feature = "desktop")]
+    headphones: presets::Headphones,
+    #[cfg(feature = "desktop")]
+    lights: lights::Lights,
+    #[cfg(feature = "desktop")]
     services: ui::services::Services,
+    /// What paired phones were last told.
+    #[cfg(feature = "desktop")]
+    remote: ui::remote::Told,
     /// What Spotify's player was last told of the queue.
     #[cfg(feature = "desktop")]
     spotify_plan: u64,
@@ -261,6 +297,10 @@ struct SkewPlay {
     song_look: Option<(String, Arc<vibe::Look>)>,
     /// The translation is shown under the lyrics, in this language.
     translate: bool,
+    /// Lyrics in other writing are shown in Latin letters too.
+    romanize: bool,
+    /// The song whose lines are being read, or couldn't be.
+    romanizing: String,
     translate_to: String,
     /// The song and language being translated or last tried, and what went wrong.
     translating: Option<(String, String)>,
@@ -279,6 +319,24 @@ struct SkewPlay {
     lock_lyrics: bool,
     #[cfg_attr(not(all(windows,feature="desktop")),allow(dead_code))]
     lock_told: String,
+    /// Lyrics on the desktop: whether they show, where, whether they are being moved, and what
+    /// they were last told.
+    #[cfg(all(windows,feature="desktop"))]
+    overlay: Option<overlay::Overlay>,
+    #[cfg(all(windows,feature="desktop"))]
+    overlay_told: String,
+    desktop_lyrics: bool,
+    desktop_moving: bool,
+    #[cfg(feature="desktop")]
+    desktop_place: overlay::Place,
+    /// Shortcuts that work in any app, and the one whose keys are being picked.
+    #[cfg(all(windows,feature="desktop"))]
+    hotkeys: Option<hotkeys::Hotkeys>,
+    hotkeys_on: bool,
+    #[cfg(feature="desktop")]
+    hotkey_table: hotkeys::Table,
+    #[cfg(feature="desktop")]
+    picking: Option<hotkeys::Act>,
     #[cfg(all(windows,feature="desktop"))]
     tray: Option<tray::Tray>,
     /// Started without a window, which goes away once eframe has shown it (see `main`).
@@ -487,6 +545,17 @@ impl SkewPlay {
         };
         #[cfg(all(windows,feature="desktop"))]
         let lock_screen = desktop.as_ref().map(|d| lockscreen::LockScreen::new(d.window()));
+        #[cfg(all(windows,feature="desktop"))]
+        let overlay = desktop.as_ref().map(|d| overlay::Overlay::new(d.window()));
+        #[cfg(feature="desktop")]
+        let (hotkeys_on, hotkey_table) = (preferences["hotkeys"].as_bool().unwrap_or(false), hotkeys::Table::load(&preferences["hotkeyKeys"]));
+        #[cfg(all(windows,feature="desktop"))]
+        let hotkeys = desktop.as_ref().and_then(|_| {
+            let tx=tx.clone();let ctx=cc.egui_ctx.clone();
+            let h = hotkeys::Hotkeys::new(move |act| {let _=tx.send(Message::Anywhere(act));ctx.request_repaint();})?;
+            if hotkeys_on { h.set(Some(hotkey_table.clone())); }
+            Some(h)
+        });
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
         let place=window::Place::load(&preferences);
         #[cfg(all(windows,feature="desktop"))]
@@ -526,17 +595,27 @@ impl SkewPlay {
         let restored = queue::Queue::default();
         #[cfg(feature = "desktop")]
         if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") {
-            lastfm::start();
             let ctx = cc.egui_ctx.clone();
             releases::start(move || ctx.request_repaint());
+            let tx = tx.clone();
+            remote::start(move |ask| { let _ = tx.send(Message::Remote(ask)); });
         }
+        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") { lastfm::start(); }
+        #[cfg(feature = "desktop")]
+        let plain = launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check");
         Self {
             #[cfg(feature = "desktop")]
             transfer: None,
             #[cfg(feature = "desktop")]
             transfer_busy: false,
             #[cfg(feature = "desktop")]
+            headphones: presets::Headphones::load(!plain),
+            #[cfg(feature = "desktop")]
+            lights: lights::Lights::load(!plain),
+            #[cfg(feature = "desktop")]
             services: ui::services::Services::load(&preferences),
+            #[cfg(feature = "desktop")]
+            remote: Default::default(),
             #[cfg(feature = "desktop")]
             spotify_plan: 0,
             sleep: None,
@@ -574,6 +653,8 @@ impl SkewPlay {
             translate: preferences["translate"].as_bool().unwrap_or(false),
             translate_to: preferences["translateTo"].as_str().filter(|c| translate::name(c).is_some()).unwrap_or("en").into(),
             translating: None,
+            romanize: preferences["romanize"].as_bool().unwrap_or(false),
+            romanizing: String::new(),
             translate_error: String::new(),
             thread_springs: Vec::new(),
             thread_scroll: 0.,
@@ -587,6 +668,24 @@ impl SkewPlay {
             lock_screen,
             lock_lyrics: preferences["lockLyrics"].as_bool().unwrap_or(true),
             lock_told: String::new(),
+            #[cfg(all(windows,feature="desktop"))]
+            overlay,
+            #[cfg(all(windows,feature="desktop"))]
+            overlay_told: String::new(),
+            desktop_lyrics: preferences["desktopLyrics"].as_bool().unwrap_or(false),
+            desktop_moving: false,
+            #[cfg(feature="desktop")]
+            desktop_place: serde_json::from_value(preferences["desktopPlace"].clone()).unwrap_or_default(),
+            #[cfg(all(windows,feature="desktop"))]
+            hotkeys,
+            #[cfg(feature="desktop")]
+            hotkeys_on,
+            #[cfg(not(feature="desktop"))]
+            hotkeys_on: false,
+            #[cfg(feature="desktop")]
+            hotkey_table,
+            #[cfg(feature="desktop")]
+            picking: None,
             hide_first,
             place,
             place_again: false,
@@ -1205,6 +1304,25 @@ impl SkewPlay {
             });
         }
     }
+    /// Has the current lyrics written in Latin letters, once, when that is wanted.
+    fn romanize_lyrics(&mut self) {
+        #[cfg(feature = "desktop")]
+        {
+            if !self.romanize || self.preview_path.is_some() { return; }
+            let Some(lyrics) = self.lyrics.as_ref().filter(|l| !l.instrumental && l.roman.is_empty()) else { return };
+            let lines: Vec<String> = lyrics.shown_lines().into_iter().map(str::to_owned).collect();
+            if self.romanizing == self.lyrics_key || !lines.iter().any(|l| romanize::needs(l)) { return; }
+            self.romanizing = self.lyrics_key.clone();
+            let (tx, id) = (self.tx.clone(), self.lyrics_key.clone());
+            std::thread::spawn(move || { let _ = tx.send(Message::Romanized(id, romanize::lines(&lines))); });
+        }
+    }
+    /// What stands under a line: how it is read, and what it means.
+    pub(crate) fn under(&self, line: usize) -> Option<String> {
+        let read = self.lyrics.as_ref().filter(|_| self.romanize).and_then(|l| l.roman.get(line)).filter(|r| !r.is_empty());
+        let means = self.translation().and_then(|t| t.line(line));
+        match (read, means) { (Some(r), Some(m)) => Some(format!("{r}\n{m}")), (Some(r), None) => Some(r.clone()), (None, m) => m.map(str::to_owned) }
+    }
     /// The translation to show under the lyrics.
     pub(crate) fn translation(&self) -> Option<&translate::Translation> {
         self.lyrics.as_ref()?.translation.as_ref().filter(|t| self.translate && t.to == self.translate_to)
@@ -1241,6 +1359,8 @@ impl SkewPlay {
         while let Ok(message) = self.rx.try_recv() {
             match message {
                 Message::Suggestions(generation,result)=>self.suggestions.receive(generation,result),
+                #[cfg(feature = "desktop")]
+                Message::Remote(ask) => self.remote_asks(ask),
                 #[cfg(all(windows,feature="desktop"))]
                 // Opened while it was still starting out of sight: then it stays.
                 Message::Tray(tray::Event::Opened) => self.hide_first = false,
@@ -1256,6 +1376,8 @@ impl SkewPlay {
                     desktop::Action::Seek(position)=>self.seek(position),
                     desktop::Action::SeekBy(delta)=>self.seek(self.position()+delta),
                 },
+                #[cfg(all(windows,feature="desktop"))]
+                Message::Anywhere(act) => self.anywhere(ctx, act),
                 Message::Home(epoch, result, done) => {
                     // Messages from a superseded load (older epoch) are ignored.
                     if epoch == self.home_epoch {
@@ -1402,6 +1524,17 @@ impl SkewPlay {
                     },
                     Err(e) => if self.translating.as_ref().is_some_and(|t| *t == (id, to)) { self.translate_error = e; },
                 },
+                #[cfg(feature = "desktop")]
+                Message::Romanized(id, result) => if id == self.lyrics_key {
+                    match result {
+                        Ok(roman) => if let Some(shown) = self.lyrics.as_mut().filter(|l| l.shown_lines().len() == roman.len()) {
+                            shown.roman = roman.clone();
+                            if let Some(whole) = lyrics::kept(&id).filter(|l| l.shown_lines().len() == roman.len()) { lyrics::store::save(&id, &lyrics::Lyrics { roman, ..whole }); }
+                            self.romanizing.clear();
+                        },
+                        Err(e) => self.show_notice(&e, None),
+                    }
+                },
                 Message::UpdateInstalling => {
                     self.quit(ctx);
                 }
@@ -1452,7 +1585,7 @@ impl SkewPlay {
         #[cfg(all(windows,feature="desktop"))]
         if let Some(desktop)=&mut self.desktop {desktop.update(&self.snapshot);}
         #[cfg(all(windows,feature="desktop"))]
-        self.tell_lock_screen();
+        { self.tell_lock_screen(); self.tell_overlay(); }
         #[cfg(feature = "desktop")]
         self.tell_others();
         if self.snapshot.connected != self.home_connected {
@@ -1518,9 +1651,11 @@ impl SkewPlay {
             self.fetch_lyrics(false);
         }
         self.translate_lyrics();
+        self.romanize_lyrics();
         #[cfg(feature = "desktop")]
         {
             self.tell_services();
+            self.tell_phones();
             self.tell_releases(ctx);
             self.transfer_news();
         }
@@ -1535,6 +1670,8 @@ impl SkewPlay {
             self.accent[i] += (self.target_accent[i] - self.accent[i]) * blend;
             self.secondary[i] += (self.target_secondary[i] - self.secondary[i]) * blend;
         }
+        #[cfg(feature = "desktop")]
+        self.follow_sound(ctx);
         // Nothing below shows, and the icon by the clock keeps the time (see `tray`).
         if self.hidden() { return; }
         self.update_backdrop(ctx);
@@ -1867,7 +2004,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"romanize":self.romanize,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2163,10 +2300,19 @@ impl eframe::App for SkewPlay {
             }
             self.lyrics=serde_json::from_value(fixture["lyrics"].clone()).ok();
             if let Some(to)=self.lyrics.as_ref().and_then(|l|l.translation.as_ref()).map(|t|t.to.clone()){self.translate=true;self.translate_to=to;}
+            if self.lyrics.as_ref().is_some_and(|l|!l.roman.is_empty()){self.romanize=true;}
             self.library=fixture["library"].as_bool().unwrap_or(false);
             if fixture["own"].as_bool()==Some(true){self.nav.view.own=true;for (i,t) in self.nav.view.tracks.iter_mut().enumerate(){t.entry=i.to_string();}}
             if let Some(on)=fixture["keep"].as_bool(){self.nav.view.keep=Some(Keep{id:self.nav.view.focus.as_ref().map(|f|f.id.trim_start_matches("browse:").to_owned()).unwrap_or_default(),on});}
             if fixture["ask"].as_str()==Some("rename")&&self.ask.is_none(){self.ask=Some(ui::library::Ask::Rename{id:String::new(),name:self.nav.view.title.clone()});}
+            #[cfg(feature="desktop")]
+            if let Some(wish)=fixture["headphones"].as_str().filter(|_|!self.preview_requested){
+                self.headphones.follow(&self.snapshot.audio.active);
+                if let Some(q)=wish.strip_prefix("ask:"){if self.headphones.picker.is_none(){self.headphones.ask();if let Some(p)=&mut self.headphones.picker{p.question=q.into();}}}
+                else if self.headphones.choice().is_none(){self.headphones.choose(presets::find(wish,1).0.first().copied());}
+            }
+            #[cfg(feature="desktop")]
+            if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
@@ -2252,6 +2398,8 @@ impl eframe::App for SkewPlay {
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
+        #[cfg(feature = "desktop")]
+        self.headphone_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]
         self.sign_in_frame(ctx, frame);
         #[cfg(not(all(windows,feature="desktop")))]
@@ -2286,7 +2434,7 @@ impl eframe::App for SkewPlay {
         self.save_preferences();
         self.save_session(true);
         #[cfg(feature = "desktop")]
-        spotify::quit();
+        { spotify::quit(); self.lights.end(); }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(tray)=&self.tray{tray.remove();}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {

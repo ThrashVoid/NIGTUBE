@@ -40,6 +40,9 @@ pub struct Lyrics {
     /// The words in the language they were last wanted in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub translation: Option<crate::translate::Translation>,
+    /// The lines in Latin letters, where they are in others.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roman: Vec<String>,
 }
 impl Lyrics {
     /// The lines as they are shown, which a translation follows.

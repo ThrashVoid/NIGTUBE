@@ -89,6 +89,20 @@ mod service {
         static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
         CLIENT.get_or_init(|| reqwest::blocking::Client::builder().user_agent("SkewPlay").timeout(std::time::Duration::from_secs(12)).build().unwrap_or_default())
     }
+    /// How lines are read, in Latin letters.
+    pub fn read_aloud(lines: &[&str]) -> Result<Vec<String>, String> { ask_reading("https://translate.googleapis.com/translate_a/single", lines) }
+    pub(super) fn ask_reading(api: &str, lines: &[&str]) -> Result<Vec<String>, String> {
+        let all = lines.join("\n");
+        let answer = client().post(api).query(&[("client", "gtx"), ("sl", "auto"), ("tl", "en"), ("dt", "rm")]).form(&[("q", all.as_str())]).send().map_err(|_| "Couldn't reach Google Translate.")?;
+        let code = answer.status().as_u16();
+        if matches!(code, 403 | 429) { return Err("Google Translate is taking a break. Try again later.".into()); }
+        if code != 200 { return Err(format!("Google Translate has a problem (HTTP {code}).")); }
+        let answer: Value = answer.json().unwrap_or_default();
+        let read: String = answer[0].as_array().into_iter().flatten().filter_map(|p| p[3].as_str()).collect();
+        // Nothing to read: it was in Latin letters already.
+        if read.trim().is_empty() { return Ok(vec![String::new(); lines.len()]); }
+        Ok(read.split('\n').map(|l| l.trim().to_owned()).collect())
+    }
     /// Answers with a pair for each line: its translation, and the language it was in.
     pub(super) fn ask_free(api: &str, words: &[&str], to: &str) -> Result<Vec<String>, String> {
         let fields: Vec<(&str, &str)> = words.iter().map(|w| ("q", *w)).collect();

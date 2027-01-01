@@ -8,7 +8,7 @@ serde_json = "1"
 
 [features]
 default = ["desktop"]
-desktop = [ "dep:cosmic-text", "dep:memmap2", "dep:reqwest", "dep:dirs", "dep:keyring", "dep:webbrowser", "dep:tiny_http", "dep:sha2", "dep:base64", "dep:rand", "dep:rodio", "dep:sha1", "dep:shlex", "dep:stream-download", "dep:tokio", "dep:souvlaki", "dep:raw-window-handle", "dep:windows", "dep:symphonia", "dep:wry", "dep:ring", "dep:zip", "dep:md-5", "dep:tungstenite"]
+desktop = [ "dep:cosmic-text", "dep:memmap2", "dep:reqwest", "dep:dirs", "dep:keyring", "dep:webbrowser", "dep:tiny_http", "dep:sha2", "dep:base64", "dep:rand", "dep:rodio", "dep:sha1", "dep:shlex", "dep:stream-download", "dep:tokio", "dep:souvlaki", "dep:raw-window-handle", "dep:windows", "dep:symphonia", "dep:wry", "dep:ring", "dep:zip", "dep:md-5", "dep:tungstenite", "dep:if-addrs", "dep:qrcodegen"]
 web = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:web-sys"]
 
 [dependencies]
@@ -45,12 +45,14 @@ serde_yaml_ng = "0.10.0"
 roxmltree = "0.21.3"
 cosmic-text = { version = "0.19.0", default-features = false, features = ["std", "swash"], optional = true }
 memmap2 = { version = "0.9", optional = true }
+if-addrs = { version = "0.16", optional = true }
+qrcodegen = { version = "1.8", optional = true }
 
 [target.'cfg(windows)'.dependencies]
 wry = { version = "0.57.2", optional = true }
 souvlaki = { version = "0.8.3", optional = true }
 raw-window-handle = { version = "0.6", optional = true }
-windows = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_StationsAndDesktops", "Win32_System_WinRT", "Win32_System_RemoteDesktop", "Media"] }
+windows = { version = "0.61", optional = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_Controls", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_StationsAndDesktops", "Win32_System_WinRT", "Win32_System_RemoteDesktop", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input", "Win32_Media_MediaFoundation", "Win32_System_LibraryLoader", "Media", "Devices_Lights", "Devices_Enumeration", "Foundation_Collections", "Foundation_Numerics", "UI"] }
 
 
 [profile.release]

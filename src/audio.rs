@@ -168,16 +168,19 @@ pub struct Shape {
     pub keep_pitch: bool,
     /// Loud and quiet songs are brought to the same volume.
     pub even: bool,
+    /// How far the singer is turned down, from 0 to 1. Every start begins without.
+    #[serde(skip_deserializing)]
+    pub karaoke: f32,
 }
 impl Default for Shape {
-    fn default() -> Self { Self { speed: 1., keep_pitch: true, even: true } }
+    fn default() -> Self { Self { speed: 1., keep_pitch: true, even: true, karaoke: 0. } }
 }
 /// The slowest and fastest speed offered.
 pub const SPEEDS: std::ops::RangeInclusive<f32> = 0.5..=2.;
 impl Shape {
     /// The speed as people write it: 1×, 1.25×.
     pub fn speed_label(speed: f32) -> String { format!("{}×", (speed * 100.).round() / 100.) }
-    pub fn sanitize(&mut self) { self.speed = if self.speed.is_finite() { self.speed.clamp(*SPEEDS.start(), *SPEEDS.end()) } else { 1. }; }
+    pub fn sanitize(&mut self) { self.speed = if self.speed.is_finite() { self.speed.clamp(*SPEEDS.start(), *SPEEDS.end()) } else { 1. }; self.karaoke = if self.karaoke.is_finite() { self.karaoke.clamp(0., 1.) } else { 0. }; }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -431,6 +434,8 @@ mod dsp {
         settings: Effects,
         processor: Processor,
         ear: crate::stress::Listener,
+        /// Evens out the headphones in use.
+        headphones: crate::presets::Stage,
         pending: Vec<f32>,
         index: usize,
         frames: u32,
@@ -441,8 +446,10 @@ mod dsp {
             let processor = Processor::new(source.sample_rate(), &settings);
             let channels = source.channels() as usize;
             let ear = crate::stress::Listener::new(source.sample_rate());
+            let headphones = crate::presets::Stage::new(source.sample_rate());
             Self {
                 ear,
+                headphones,
                 source,
                 shared,
                 settings,
@@ -474,7 +481,7 @@ mod dsp {
                     *self.pending.get(1).unwrap_or(&self.pending[0]),
                 ];
                 self.ear.hear(input);
-                let output = self.processor.frame(input);
+                let output = self.processor.frame(self.headphones.frame(input));
                 self.pending[0] = output[0];
                 if self.pending.len() > 1 {
                     self.pending[1] = output[1];
@@ -505,6 +512,7 @@ mod dsp {
             self.source.try_seek(pos)?;
             self.index = self.pending.len();
             self.processor.reset();
+            self.headphones.reset();
             Ok(())
         }
     }

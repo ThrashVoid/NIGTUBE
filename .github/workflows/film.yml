@@ -1,0 +1,41 @@
+name: Make a film on Windows
+# SkewPlay makes its videos with Windows' own encoder, which only a real Windows has.
+on:
+  push:
+    paths: [".github/workflows/film.yml", "src/video.rs"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          printf '#!/bin/sh\nexec x86_64-w64-mingw32-windres -O coff -o "$3" "$4"\n' | sudo tee /usr/local/bin/rc.exe >/dev/null
+          sudo chmod +x /usr/local/bin/rc.exe
+          cargo test --no-run --target x86_64-pc-windows-gnu
+          mkdir out
+          cp "$(find target/x86_64-pc-windows-gnu/debug -name 'skewplay-*.exe' -printf '%s %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" out/test.exe
+          cp "$(find ~/.cargo/registry/src -path '*webview2-com-sys-*/x64/WebView2Loader.dll' | head -1)" out/
+          x86_64-w64-mingw32-strip out/test.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: test, path: out }
+  film:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { on: [windows-latest, windows-11-arm] }
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: test }
+      - shell: pwsh
+        run: |
+          $env:SKEWPLAY_TEST_FILM = "$pwd\film.mp4"
+          .\test.exe video:: --include-ignored --nocapture
+          if ($LASTEXITCODE) { throw "It failed: $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with: { name: "film-${{ matrix.on }}", path: film.mp4 }

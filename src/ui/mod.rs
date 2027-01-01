@@ -8,6 +8,12 @@ pub mod files;
 pub mod releases;
 #[cfg(feature = "desktop")]
 pub mod transfer;
+#[cfg(feature = "desktop")]
+pub mod headphones;
+#[cfg(feature = "desktop")]
+pub mod lights;
+#[cfg(feature = "desktop")]
+pub mod anywhere;
 pub mod float_lyrics;
 pub mod full;
 pub mod home;
@@ -20,6 +26,8 @@ pub mod look;
 pub mod lists;
 pub mod mini;
 pub mod overlays;
+#[cfg(feature = "desktop")]
+pub mod remote;
 #[cfg(feature = "desktop")]
 pub mod services;
 pub mod settings;

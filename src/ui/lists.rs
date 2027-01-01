@@ -557,7 +557,7 @@ impl SkewPlay {
                 let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
                 if focused && can_follow { response.scroll_to_me(Some(Align::Center)); }
                 if response.clicked() { to = Some(line.time); }
-                if let Some(words) = self.translation().and_then(|t| t.line(index)) { crate::script::label(ui, words, &egui::FontId::proportional(size * 0.55), theme::mix(base, color::TEXT_2, amount), egui::Sense::hover()); }
+                if let Some(words) = self.under(index) { crate::script::label(ui, &words, &egui::FontId::proportional(size * 0.55), theme::mix(base, color::TEXT_2, amount), egui::Sense::hover()); }
                 ui.add_space(if immersive { 18. } else { 12. });
             }
             if let Some(to) = to { self.seek_to_words(to); }
@@ -569,11 +569,11 @@ impl SkewPlay {
                 if !crate::script::needs(words) { ui.label(text(words, Type::Title).family(egui::FontFamily::Proportional).color(paints.text).line_height(Some(30.))); return; }
                 for line in words.lines() { crate::script::label(ui, line, &egui::FontId::proportional(font(Type::Title).size), paints.text, egui::Sense::hover()); }
             };
-            match self.translation().filter(|t| !t.nothing_new()) {
-                None => words(ui, &lyrics.plain),
-                Some(translation) => for (index, line) in lyrics.plain.lines().enumerate() {
+            match (0..lyrics.plain.lines().count()).any(|i| self.under(i).is_some()) {
+                false => words(ui, &lyrics.plain),
+                true => for (index, line) in lyrics.plain.lines().enumerate() {
                     words(ui, line);
-                    if let Some(under) = translation.line(index) { crate::script::label(ui, under, &font(Type::Label), color::TEXT_2, egui::Sense::hover()); ui.add_space(space::XS); }
+                    if let Some(under) = self.under(index) { crate::script::label(ui, &under, &font(Type::Label), color::TEXT_2, egui::Sense::hover()); ui.add_space(space::XS); }
                 },
             }
         } else {

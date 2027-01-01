@@ -61,6 +61,8 @@ impl SkewPlay {
         ui.add_space(space::M);
         if buttons::switch(ui, &mut self.lock_lyrics, "Lyrics on the lock screen").changed() { self.save_preferences(); }
         note(ui, "While the PC is locked, the player on the lock screen shows the line being sung as it is sung. Songs without timed lyrics show their name.");
+        #[cfg(feature = "desktop")]
+        { ui.add_space(space::M); self.desktop_lyrics_settings(ui); }
 
         ui.add_space(space::M);
         let deep = self.deep_lyrics;
@@ -101,6 +103,12 @@ impl SkewPlay {
             buttons::disclosure(ui, ui.id().with("translation-key"), "Use your own Google key", |ui| self.translation_key(ui));
         }
 
+        ui.add_space(space::M);
+        let mut roman = self.romanize;
+        buttons::switch(ui, &mut roman, "Show lyrics in Latin letters");
+        if roman != self.romanize { self.set_romanize(roman); }
+        note(ui, "Writes Hindi, Telugu, Tamil, Korean, Japanese, Russian and other lyrics the way they sound, under each line, so that you can sing along. Chinese, kanji, Arabic, Hebrew and Thai are read by Google Translate, which is sent those lines.");
+
         section(ui, "Playback");
         let mut clean = self.clean;
         buttons::switch(ui, &mut clean, "Hide explicit songs");
@@ -127,6 +135,14 @@ impl SkewPlay {
         let mut even = self.snapshot.audio.shape.even;
         if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
         note(ui, "Turns loud songs down, and quiet ones up a little, so you needn't reach for the volume at every song. Off, each song plays as loud as it was released.");
+
+        #[cfg(feature = "desktop")]
+        {
+            ui.add_space(space::M);
+            self.headphone_row(ui);
+            section(ui, "Lights");
+            self.lights_settings(ui);
+        }
 
         #[cfg(feature = "desktop")]
         {
@@ -185,12 +201,17 @@ impl SkewPlay {
 
         #[cfg(feature = "desktop")]
         {
+            section(ui, "Phone remote");
+            self.remote_section(ui);
+
             section(ui, "Discord and Last.fm");
             self.services_section(ui);
         }
 
         section(ui, "Keyboard shortcuts");
         super::keys::list(ui);
+        #[cfg(feature = "desktop")]
+        { ui.add_space(space::L); self.hotkey_settings(ui); }
 
         #[cfg(feature = "desktop")]
         self.updates_section(ui);
@@ -261,6 +282,8 @@ impl SkewPlay {
         std::thread::spawn(move || { if crate::update::install(release) { let _ = tx.send(crate::Message::UpdateInstalling); } });
     }
 
+    pub(crate) fn set_romanize(&mut self, on: bool) { self.romanize = on; self.romanizing.clear(); self.save_preferences(); }
+
     /// Turns the lyrics' translation on or off, or picks its language; also tries again after an error.
     pub(crate) fn set_translation(&mut self, on: bool, language: Option<&str>) {
         self.translate = on;
@@ -286,7 +309,7 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(space::S);
 }
 
-fn note(ui: &mut egui::Ui, words: &str) {
+pub(crate) fn note(ui: &mut egui::Ui, words: &str) {
     ui.add_space(space::XXS);
     ui.add(egui::Label::new(text(words, Type::Caption)).wrap());
 }
