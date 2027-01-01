@@ -178,7 +178,7 @@ impl Ear {
             let (ma, mb) = (self.chroma.iter().sum::<f64>() / 12., key.iter().sum::<f64>() / 12.);
             let (mut ab, mut aa, mut bb) = (0., 1e-9, 1e-9);
             for i in 0..12 { let (a, b) = (self.chroma[(i + turn) % 12] - ma, key[i] - mb); ab += a * b; aa += a * a; bb += b * b; }
-            ab / (aa * bb as f64).sqrt()
+            ab / (aa * bb).sqrt()
         };
         let best = |key| (0..12).map(|t| alike(key, t)).fold(-1., f64::max);
         let key = ((best(&MAJOR) - best(&MINOR)) / 0.2).clamp(-1., 1.);

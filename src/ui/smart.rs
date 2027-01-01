@@ -101,6 +101,7 @@ fn stack(ui: &egui::Ui, foot: Pos2, side: f32, songs: &[Track], open: f32) {
         if i > 0 { ui.painter().rect_filled(r, round, Color32::from_black_alpha(46 * i as u8)); }
     }
 }
+fn pictured(songs: &[Track]) -> bool { songs.iter().any(|t| !t.image.is_empty()) }
 fn songs(n: usize) -> String { if n == 1 { "1 song".into() } else { format!("{n} songs") } }
 fn long(tracks: &[Track]) -> Option<String> {
     let all: u32 = tracks.iter().map(|t| t.seconds).sum();
@@ -251,7 +252,7 @@ impl SkewPlay {
         buttons::focus_ring(ui, &response, r, radius::XL);
         let side = 92.;
         let wide = r.width() > 250.;
-        if let Some((tracks, _)) = found.filter(|f| !f.0.is_empty()) { stack(ui, r.max - Vec2::splat(16.), side, tracks, hover); }
+        if let Some((tracks, _)) = found.filter(|f| pictured(&f.0)) { stack(ui, r.max - Vec2::splat(16.), side, tracks, hover); }
         else { icons::paint(ui.painter(), Rect::from_center_size(r.max - Vec2::splat(44.), Vec2::splat(34.)), sign(list), Color32::from_white_alpha(70)); }
         let x = r.left() + 18.;
         let p = ui.painter();
@@ -305,7 +306,7 @@ impl SkewPlay {
         let art = Rect::from_min_size(head.min, Vec2::splat(side));
         theme::art_shadow(ui.painter(), art, radius::XL, 16.);
         wash(ui, art, radius::XL, colours(&list), 0.);
-        if count > 0 { stack(ui, art.center() + Vec2::new(side * 0.38, side * 0.25), side * 0.5, self.nav.view.songs(), 1.); }
+        if pictured(self.nav.view.songs()) { stack(ui, art.center() + Vec2::new(side * 0.38, side * 0.25), side * 0.5, self.nav.view.songs(), 1.); }
         else { icons::paint(ui.painter(), Rect::from_center_size(art.center(), Vec2::splat(side * 0.3)), sign(&list), Color32::from_white_alpha(120)); }
         let info = Rect::from_min_max(Pos2::new(art.right() + space::XL, head.top()), head.max);
         let mut child = ui.new_child(egui::UiBuilder::new().id_salt("smart-head").max_rect(info).layout(Layout::bottom_up(Align::Min)));
