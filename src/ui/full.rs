@@ -173,7 +173,12 @@ impl SkewPlay {
             if visual < 1. { self.living_cover(ctx, screen, match self.lyrics_style { Style::Wall => Blur::All, s if s.moves() => Blur::Some, _ => Blur::Calm }); }
             #[cfg(feature = "desktop")]
             if visual > 0. { self.visual_view(ctx, screen); }
-            self.lyrics_stage(ctx, screen, &shell, away);
+            // As a wallpaper it has the taskbar or a dock over its foot.
+            #[cfg(feature = "desktop")]
+            let foot = if crate::saver::desk().is_some() { (screen.height() * 0.2).min(100.) } else { 0. };
+            #[cfg(not(feature = "desktop"))]
+            let foot = 0.;
+            self.lyrics_stage(ctx, Rect::from_min_max(screen.min, screen.max - Vec2::new(0., foot)), &shell, away);
             // A click on a line of a list goes there, so in the window it doesn't pause as well.
             if self.lyrics_style.moves() || fullscreen { self.tap_on(ctx, screen, &floats); }
             self.tap_sign(ctx, screen.center());
