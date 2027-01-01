@@ -1768,6 +1768,11 @@ impl SkewPlay {
             self.lyrics_key.clear();
             if let Some(track) = self.snapshot.current.clone() { self.select_art(&track); self.fetch_lyrics(false); }
         }
+        // The player found better words, or how they sound, since.
+        let when = lyrics::store::file(&self.lyrics_key).and_then(|f| std::fs::metadata(f).ok()?.modified().ok());
+        if when.is_some() && self.saver.as_mut().is_some_and(|s| s.newer(when)) {
+            if let Some(l) = lyrics::kept(&self.lyrics_key) { self.lyrics = Some(self.shown(l)); self.lyrics_loading = false; self.lyrics_error.clear(); }
+        }
         self.lyrics_offset = self.saver_shift + self.sound_delay() as f64 / 1000. * self.snapshot.speed() as f64;
         let easing = self.ease_colours(ctx);
         self.update_backdrop(ctx);
@@ -2578,7 +2583,11 @@ impl eframe::App for SkewPlay {
         self.save_preferences();
         self.save_session(true);
         #[cfg(feature = "desktop")]
-        { self.keep_listening(); spotify::quit(); self.lights.end(); }
+        {
+            self.keep_listening(); spotify::quit(); self.lights.end();
+            // Nothing plays any more, for the screen saver and others that look.
+            if !self.alone() { self.snapshot.current = None; self.snapshot.playing = false; self.tell_others(); }
+        }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(tray)=&self.tray{tray.remove();}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {
