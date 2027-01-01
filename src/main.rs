@@ -1332,6 +1332,7 @@ impl SkewPlay {
     fn shown(&self, mut lyrics: lyrics::Lyrics) -> lyrics::Lyrics {
         if !self.native_lyrics { romanize::lyrics(&mut lyrics); }
         if self.censor { censor::lyrics(&mut lyrics); }
+        singing::learn(&mut lyrics.lines);
         lyrics
     }
     pub(crate) fn set_censor(&mut self, on: bool) {

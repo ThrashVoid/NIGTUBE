@@ -9,6 +9,9 @@ pub struct Line {
     /// When each word or syllable is sung, where that is known. Together they spell the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub words: Vec<Word>,
+    /// How slowly the song is sung, where the words have no times (see `singing::learn`).
+    #[serde(skip)]
+    pub pace: f32,
 }
 #[derive(Clone, Default, Debug, Serialize, Deserialize)]
 pub struct Word {

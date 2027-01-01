@@ -528,7 +528,7 @@ mod tests {
     }
     #[test]
     fn known_times_are_kept() {
-        let l = Line { time: 5., text: "hold on".into(), end: Some(8.), words: vec![Timed { time: 5., end: 6.5, text: "hold ".into() }, Timed { time: 6.5, end: 8., text: "on".into() }] };
+        let l = Line { pace: 0., time: 5., text: "hold on".into(), end: Some(8.), words: vec![Timed { time: 5., end: 6.5, text: "hold ".into() }, Timed { time: 6.5, end: 8., text: "on".into() }] };
         let (words, _) = time(&[l], None, true);
         assert!((words[1].from - LEAD - 1.5).abs() < 0.02 && (words[1].to - LEAD - 3.).abs() < 0.05, "{words:?}");
     }

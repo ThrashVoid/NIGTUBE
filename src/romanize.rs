@@ -323,16 +323,16 @@ mod tests {
     fn sung_words_keep_their_time_in_other_letters() {
         use crate::lyrics::{Line, Word};
         let word = |time: f64, end: f64, text: &str| Word { time, end, text: text.into() };
-        let line = Line { time: 1., text: "तुम ही हो".into(), words: vec![word(1., 2., "तुम "), word(2., 2.5, "ही "), word(3., 5., "हो")], end: Some(5.) };
+        let line = Line { pace: 0., time: 1., text: "तुम ही हो".into(), words: vec![word(1., 2., "तुम "), word(2., 2.5, "ही "), word(3., 5., "हो")], end: Some(5.) };
         let said = spoken(&line, "Tum hi ho");
         assert_eq!(said.words.iter().map(|w| (w.time, w.end, w.text.as_str())).collect::<Vec<_>>(), [(1., 2., "Tum "), (2., 2.5, "hi "), (3., 5., "ho")]);
         // Syllables stay syllables.
-        let line = Line { time: 0., text: "사랑해".into(), words: vec![word(0., 1., "사"), word(1., 2., "랑"), word(2., 4., "해")], end: None };
+        let line = Line { pace: 0., time: 0., text: "사랑해".into(), words: vec![word(0., 1., "사"), word(1., 2., "랑"), word(2., 4., "해")], end: None };
         let said = spoken(&line, "Saranghae");
         assert_eq!(said.words.iter().map(|w| w.text.as_str()).collect::<String>(), "Saranghae");
         assert_eq!(said.words.iter().map(|w| w.time).collect::<Vec<_>>(), [0., 1., 2.]);
         // Writing without spaces goes by how far along the line a word is.
-        let line = Line { time: 0., text: "我爱你".into(), words: vec![word(0., 1., "我"), word(1., 2., "爱"), word(2., 4., "你")], end: None };
+        let line = Line { pace: 0., time: 0., text: "我爱你".into(), words: vec![word(0., 1., "我"), word(1., 2., "爱"), word(2., 4., "你")], end: None };
         let said = spoken(&line, "Wo ai ni");
         assert_eq!(said.words.iter().map(|w| w.time).collect::<Vec<_>>(), [0., 1., 2.]);
         for l in [said, spoken(&line, "Woaini a b c d")] { assert_eq!(l.words.iter().map(|w| w.text.as_str()).collect::<String>(), l.text); assert!(l.words.windows(2).all(|w| w[0].time <= w[1].time) && l.words.iter().all(|w| w.end >= w.time && w.end <= 4.)); }

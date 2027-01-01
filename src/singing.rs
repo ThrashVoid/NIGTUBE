@@ -13,6 +13,63 @@ pub fn sung_for(start: f64, next: Option<f64>, chars: usize) -> f64 {
     next.map_or(paced, |n| { let gap = n - start; if gap < paced { gap * 0.96 } else if gap > paced * 2.5 { paced * 1.2 } else { (gap * 0.72).max(paced) } }).max(0.3)
 }
 
+/// Words that are sung in passing.
+const PASSING: &str = " a an the to of in on at and or but i i'm you my me your it is it's be for with that as so we he she they if am are was do can i'll i've don't ";
+
+/// How long a word takes to sing beside others, and how long the voice rests after it. The numbers
+/// here and in `lasts` were fitted to 70 songs that came with a time for every word, and checked
+/// with 69 others.
+fn weight(word: &[char], last: bool) -> (f32, f32) {
+    let letters: Vec<char> = word.iter().copied().filter(|c| c.is_alphanumeric()).collect();
+    let (mut parts, mut inside) = (0, false);
+    for c in &letters {
+        // Where a sign is a syllable, each counts.
+        let sounds = vowel(*c) || !c.is_ascii() && crate::script::needs(c.encode_utf8(&mut [0; 4]));
+        if sounds && (!inside || !vowel(*c)) { parts += 1; }
+        inside = sounds;
+    }
+    let low: String = word.iter().collect::<String>().to_lowercase().replace('’', "'");
+    let bare = low.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+    if parts > 1 && (bare.ends_with('e') && !bare.ends_with("le") && !bare.ends_with("ee") || bare.ends_with("ed") && !bare.ends_with("ted") && !bare.ends_with("ded")) { parts -= 1; }
+    let passing = PASSING.contains(&format!(" {bare} "));
+    let own = (0.05 + 0.08 * parts.max(1) as f32 + 0.02 * letters.len() as f32 - if passing { 0.026 } else { 0. }).max(0.05);
+    let rest = if word.last().is_some_and(|c| ",;.!?—…)".contains(*c)) { 0.163 } else { 0. };
+    (own, rest + if last { 0.1 } else { 0. })
+}
+/// The words of a text as from..to of its letters, with their weights.
+fn weights(text: &[char]) -> Vec<(usize, usize, f32, f32)> {
+    let mut out: Vec<(usize, usize, f32, f32)> = Vec::new();
+    let mut from = 0;
+    while from < text.len() {
+        if text[from].is_whitespace() { from += 1; continue; }
+        let to = (from..text.len()).find(|&i| text[i].is_whitespace()).unwrap_or(text.len());
+        let (own, rest) = weight(&text[from..to], text[to..].iter().all(|c| c.is_whitespace()));
+        out.push((from, to, own, rest));
+        from = to;
+    }
+    out
+}
+/// Finds out how fast a song is sung, from how quickly its lines follow each other, and notes it
+/// with its lines. Lines whose words have no times of their own are spread by it.
+pub fn learn(lines: &mut [Line]) {
+    let mut each: Vec<f32> = lines.windows(2).filter(|l| !l[0].text.trim().is_empty() && l[1].time > l[0].time).map(|l| {
+        let text: Vec<char> = l[0].text.chars().collect();
+        ((l[1].time - l[0].time) as f32) / weights(&text).iter().map(|w| w.2 + w.3).sum::<f32>().max(0.05)
+    }).collect();
+    let pace = if each.len() < 6 { 0. } else { each.sort_by(f32::total_cmp); each[(each.len() as f32 * 0.35) as usize].clamp(0.6, 1.6) };
+    for l in lines { l.pace = pace; }
+}
+/// How long a line is sung when it would take `usual` at the song's pace and the next one comes
+/// after `gap`.
+fn lasts(usual: f32, gap: Option<f32>) -> f32 {
+    match gap {
+        None => usual,
+        Some(gap) if gap < usual * 1.122 => gap * 0.924,
+        Some(gap) if gap > usual * 2.586 => usual * 1.1,
+        Some(gap) => usual + (gap - usual * 1.122) * 0.45,
+    }.max(0.3)
+}
+
 /// A word of a line, as letters from..to of its text, held for longer than it needs.
 #[derive(Clone, Debug)]
 struct Held { from: usize, to: usize, begin: f32, end: f32, wide: f32 }
@@ -49,9 +106,17 @@ impl Singing {
                 for i in 0..n { spans.push(((from + long * i as f32 / n as f32).max(floor), (from + long * (i + 1) as f32 / n as f32).max(floor))); }
             }
         } else {
-            let length = match line.end { Some(end) if end - line.time > 0.3 => { let known = end - line.time; known.min(sung_for(line.time, None, text.len()) * 2.5) * 0.97 } _ => sung_for(line.time, next, text.len()) };
-            let each = length / (text.len() + 1).max(1) as f64;
-            for (i, _) in text.iter().enumerate().filter(|(_, c)| !c.is_whitespace()) { spans.push(((i as f64 * each) as f32, ((i + 1) as f64 * each) as f32)); }
+            let mut words = weights(&text);
+            // Where the end is known, the voice goes on until then.
+            if line.end.is_some_and(|e| e - line.time > 0.3) && let Some(last) = words.last_mut() { last.3 = 0.; }
+            let whole = words.iter().map(|w| w.2 + w.3).sum::<f32>().max(0.05);
+            let length = match line.end { Some(end) if end - line.time > 0.3 => { let known = end - line.time; known.min(sung_for(line.time, None, text.len()) * 2.5) * 0.97 } _ if line.pace > 0. => lasts(whole * line.pace, next.map(|n| (n - line.time) as f32)) as f64, _ => sung_for(line.time, next, text.len()) };
+            let (each, mut begin) = (length as f32 / whole, 0.);
+            for (from, to, own, rest) in words {
+                let n = (to - from) as f32;
+                for i in 0..to - from { spans.push((begin + own * each * i as f32 / n, begin + own * each * (i + 1) as f32 / n)); }
+                begin += (own + rest) * each;
+            }
         }
         let mut spans_left = spans.iter().copied();
         let (mut at, mut last) = (Vec::with_capacity(text.len() + 1), 0.);
@@ -175,7 +240,7 @@ mod tests {
     use super::*;
     use crate::lyrics::Word;
     fn line(words: &[(&str, f64, f64)]) -> Line {
-        Line { time: 10., text: words.iter().map(|w| w.0).collect::<String>().trim().into(), words: words.iter().map(|w| Word { text: w.0.into(), time: w.1, end: w.2 }).collect(), end: None }
+        Line { time: 10., text: words.iter().map(|w| w.0).collect::<String>().trim().into(), words: words.iter().map(|w| Word { text: w.0.into(), time: w.1, end: w.2 }).collect(), end: None, pace: 0. }
     }
     #[test]
     fn letters_follow_their_words() {
@@ -206,6 +271,40 @@ mod tests {
         l.text = "Hold on tight".into();
         assert!(Singing::of(&l, Some(14.)).length > 1.6);
         assert!(Singing::of(&Line::default(), None).reached(0.1) <= 1.);
+    }
+    /// Against the real times of the words, which are taken away first.
+    #[test]
+    #[ignore = "reads the .ttml files in the folder SKEWPLAY_TTMLS"]
+    fn guesses_come_close_to_real_times() {
+        let (mut plain, mut paced) = (Vec::new(), Vec::new());
+        for f in std::fs::read_dir(std::env::var("SKEWPLAY_TTMLS").unwrap()).unwrap().flatten() {
+            let real = crate::timing::ttml(&std::fs::read_to_string(f.path()).unwrap());
+            let mut bare: Vec<Line> = real.iter().map(|l| Line { time: l.time, text: l.text.clone(), ..Default::default() }).collect();
+            for out in [&mut plain, &mut paced] {
+                for (i, l) in real.iter().enumerate().filter(|(_, l)| l.text.is_ascii() && l.words.len() > 2) {
+                    let next = bare.get(i + 1).map(|n| n.time);
+                    let (known, guess) = (Singing::of(l, next), Singing::of(&bare[i], next));
+                    if !known.timed { continue; }
+                    for (at, _) in l.text.char_indices().filter(|(at, c)| *c != ' ' && *at > 0 && l.text.as_bytes()[at - 1] == b' ') { out.push((known.begin(at) - guess.begin(at)).abs()); }
+                }
+                learn(&mut bare);
+            }
+        }
+        for (name, mut all) in [("without the song's pace", plain), ("with it", paced)] {
+            all.sort_by(f32::total_cmp);
+            println!("{name}: {} words, half within {:.3} s, {:.1} % within 0.15 s", all.len(), all[all.len() / 2], all.iter().filter(|e| **e < 0.15).count() as f32 * 100. / all.len() as f32);
+        }
+    }
+    #[test]
+    fn a_line_without_word_times_is_spread_by_what_it_says() {
+        let mut lines: Vec<Line> = (0..10).map(|i| Line { time: i as f64 * 2., text: "I can remember, the night".into(), ..Default::default() }).collect();
+        learn(&mut lines);
+        assert!(lines[0].pace > 0.);
+        let s = Singing::of(&lines[0], Some(2.));
+        let word = |a: usize, b: usize| s.begin(b) - s.begin(a);
+        assert!(word(6, 16) > 2. * word(2, 6) && s.length < 2. && s.length > 1.2, "{s:?}");
+        // A long rest after the line is not sung through.
+        assert!(Singing::of(&lines[0], Some(20.)).length < 3.5);
     }
     #[test]
     fn long_gaps_are_not_all_singing() {

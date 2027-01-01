@@ -44,7 +44,7 @@ pub fn lyricsfile(yaml: &str) -> Vec<Line> {
             let end = seconds(&w["end_ms"]).or_else(|| begins.get(i + 1).copied().flatten()).or(end).unwrap_or(time + 0.4);
             Some(Word { time, end, text: w["text"].as_str()?.to_owned() })
         }).collect();
-        Some(Line { time, end, text: l["text"].as_str().unwrap_or("").trim().to_owned(), words })
+        Some(Line { time, end, text: l["text"].as_str().unwrap_or("").trim().to_owned(), words, pace: 0. })
     }).collect();
     tidy(lines)
 }
@@ -71,7 +71,7 @@ pub fn ttml(xml: &str) -> Vec<Line> {
         }
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         let time = at(&p, "begin").or(words.first().map(|w| w.time))?;
-        (!text.is_empty()).then_some(Line { time, end: at(&p, "end"), text, words })
+        (!text.is_empty()).then_some(Line { time, end: at(&p, "end"), text, words, pace: 0. })
     }).collect();
     let mut lines = tidy(lines);
     unglue(&mut lines);
@@ -114,7 +114,7 @@ pub fn cues(page: &serde_json::Value) -> Vec<Line> {
     tidy(data(page).into_iter().flatten().filter_map(|l| {
         let cue = &l["cueRange"];
         let text = l["lyricLine"].as_str()?.trim().trim_matches('♪').trim().to_owned();
-        Some(Line { time: ms(&cue["startTimeMilliseconds"])?, end: ms(&cue["endTimeMilliseconds"]).filter(|_| !text.is_empty()), text, words: Vec::new() })
+        Some(Line { time: ms(&cue["startTimeMilliseconds"])?, end: ms(&cue["endTimeMilliseconds"]).filter(|_| !text.is_empty()), text, words: Vec::new(), pace: 0. })
     }).collect())
 }
 
