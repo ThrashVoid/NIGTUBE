@@ -4,6 +4,10 @@
 pub mod spotify;
 #[cfg(feature = "desktop")]
 pub mod files;
+#[cfg(feature = "desktop")]
+pub mod headphones;
+#[cfg(feature = "desktop")]
+pub mod lights;
 pub mod float_lyrics;
 pub mod full;
 pub mod home;

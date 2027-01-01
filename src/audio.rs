@@ -431,6 +431,8 @@ mod dsp {
         settings: Effects,
         processor: Processor,
         ear: crate::stress::Listener,
+        /// Evens out the headphones in use.
+        headphones: crate::presets::Stage,
         pending: Vec<f32>,
         index: usize,
         frames: u32,
@@ -441,8 +443,10 @@ mod dsp {
             let processor = Processor::new(source.sample_rate(), &settings);
             let channels = source.channels() as usize;
             let ear = crate::stress::Listener::new(source.sample_rate());
+            let headphones = crate::presets::Stage::new(source.sample_rate());
             Self {
                 ear,
+                headphones,
                 source,
                 shared,
                 settings,
@@ -474,7 +478,7 @@ mod dsp {
                     *self.pending.get(1).unwrap_or(&self.pending[0]),
                 ];
                 self.ear.hear(input);
-                let output = self.processor.frame(input);
+                let output = self.processor.frame(self.headphones.frame(input));
                 self.pending[0] = output[0];
                 if self.pending.len() > 1 {
                     self.pending[1] = output[1];
@@ -505,6 +509,7 @@ mod dsp {
             self.source.try_seek(pos)?;
             self.index = self.pending.len();
             self.processor.reset();
+            self.headphones.reset();
             Ok(())
         }
     }

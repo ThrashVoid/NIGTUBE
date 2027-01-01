@@ -130,6 +130,14 @@ impl SkewPlay {
 
         #[cfg(feature = "desktop")]
         {
+            ui.add_space(space::M);
+            self.headphone_row(ui);
+            section(ui, "Lights");
+            self.lights_settings(ui);
+        }
+
+        #[cfg(feature = "desktop")]
+        {
             section(ui, "Spotify");
             self.spotify_settings(ui);
         }
