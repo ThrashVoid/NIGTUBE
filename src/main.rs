@@ -2441,6 +2441,9 @@ impl eframe::App for SkewPlay {
             if let Ok(r)=serde_json::from_value::<update::Release>(fixture["update"].clone()){update::set(match fixture["update_at"].as_f64(){Some(p) if p<0.=>update::State::Stopped(r,"Download failed".into()),Some(p)=>update::State::Downloading(r,p as f32),None=>update::State::Available(r)});}
             #[cfg(feature="desktop")]
             if fixture["tap"].as_bool()==Some(true)&&self.tap.is_none(){self.start_tapping();}
+            if let Some(style)=fixture["style"].as_str().and_then(ui::kinetic::Style::from_key){self.lyrics_style=style;}
+            // Halfway from one lyrics style to another: the one before, and the seconds since.
+            if let Some((from,ago))=fixture["style_from"].as_str().and_then(ui::kinetic::Style::from_key).zip(fixture["style_ago"].as_f64()){let now=(self.lyrics_style,from,ctx.input(|i|i.time)-ago);ctx.data_mut(|d|d.insert_temp(egui::Id::new("lyrics-style-shown"),now));}
             if let Some(on)=fixture["timers"].as_bool(){self.timers=on;}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}

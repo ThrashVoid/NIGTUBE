@@ -196,13 +196,37 @@ impl SkewPlay {
         });
     }
 
-    /// The lyrics in the style that is chosen, in `words`.
+    /// The lyrics in the style that is chosen, in `words`. The last style goes over into a new
+    /// one: its words rise and fade while the new ones come up under them.
     fn lyrics_in(&mut self, ctx: &egui::Context, words: Rect) {
-        match self.lyrics_style {
-            Style::Thread => Self::region(ctx, "thread-lyrics", words, egui::Margin::ZERO, |ui| { self.thread_lyrics(ui, words, false); }),
-            Style::Floating => Self::region(ctx, "immersive-lyrics", words, egui::Margin::ZERO, |ui| { self.floating_lyrics(ui, words); }),
-            style => Self::region(ctx, "moving-lyrics", words, egui::Margin::ZERO, |ui| { self.moving_lyrics(ui, words, style); }),
-        }
+        const LONG: f32 = 0.6;
+        let time = ctx.input(|i| i.time);
+        let id = egui::Id::new("lyrics-style-shown");
+        // The style that shows, the one before it, and when that began to go.
+        let (mut now, mut old, mut at) = ctx.data(|d| d.get_temp::<(Style, Style, f64)>(id)).unwrap_or((self.lyrics_style, self.lyrics_style, -9.));
+        if now != self.lyrics_style { (old, now, at) = (now, self.lyrics_style, time); }
+        ctx.data_mut(|d| d.insert_temp(id, (now, old, at)));
+        let t = if self.live && old != now { ((time - at) as f32 / LONG).clamp(0., 1.) } else { 1. };
+        if t >= 1. { self.lyrics_as(ctx, words, now, false, 1., 0.); return; }
+        ctx.request_repaint();
+        let soft = |t: f32| { let t = t.clamp(0., 1.); t * t * (3. - 2. * t) };
+        let (gone, here) = (soft(t / 0.75), soft((t - 0.12) / 0.8));
+        let rise = (words.height() * 0.035).min(30.);
+        self.lyrics_as(ctx, words, old, true, 1. - gone, -rise * gone);
+        self.lyrics_as(ctx, words, now, false, here, rise * (1. - here));
+    }
+    fn lyrics_as(&mut self, ctx: &egui::Context, words: Rect, style: Style, leaving: bool, shown: f32, lower: f32) {
+        if shown <= 0.004 { return; }
+        let words = words.translate(Vec2::new(0., lower));
+        let name = match (style, leaving) { (Style::Thread, _) => "thread-lyrics", (Style::Floating, _) => "immersive-lyrics", (_, false) => "moving-lyrics", (_, true) => "moving-lyrics-before" };
+        Self::region(ctx, name, words, egui::Margin::ZERO, |ui| {
+            ui.set_opacity(shown);
+            match style {
+                Style::Thread => self.thread_lyrics(ui, words, false),
+                Style::Floating => self.floating_lyrics(ui, words),
+                style => self.moving_lyrics(ui, words, style),
+            };
+        });
     }
 
     /// The cover with the song under it at the left, and the lyrics beside them.
