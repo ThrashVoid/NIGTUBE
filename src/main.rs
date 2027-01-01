@@ -52,6 +52,8 @@ mod suggestions;
 #[cfg(feature = "desktop")]
 mod tags;
 #[cfg(feature = "desktop")]
+mod tapsync;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod lockscreen;
 #[cfg(feature = "desktop")]
@@ -277,6 +279,9 @@ struct SkewPlay {
     looped_at: f64,
     /// Which small windows are open.
     practice: bool,
+    /// The words being timed by hand.
+    #[cfg(feature = "desktop")]
+    tap: Option<tapsync::Tap>,
     timers: bool,
     /// The volume, in percent, to go back to after muting.
     unmuted: f32,
@@ -654,6 +659,8 @@ impl SkewPlay {
             #[cfg(feature = "desktop")]
             looped_at: 0.,
             practice: false,
+            #[cfg(feature = "desktop")]
+            tap: None,
             timers: false,
             unmuted: 50.,
             mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
@@ -2352,6 +2359,8 @@ impl eframe::App for SkewPlay {
             #[cfg(feature="desktop")]
             if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
             if let Some(on)=fixture["practice"].as_bool(){self.practice=on;}
+            #[cfg(feature="desktop")]
+            if fixture["tap"].as_bool()==Some(true)&&self.tap.is_none(){self.start_tapping();}
             if let Some(on)=fixture["timers"].as_bool(){self.timers=on;}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
@@ -2391,7 +2400,11 @@ impl eframe::App for SkewPlay {
         }
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        #[cfg(feature = "desktop")]
+        let asked = self.practice || self.timers || self.tap.is_some();
+        #[cfg(not(feature = "desktop"))]
+        let asked = false;
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !asked {
             if self.mini.is_some() { self.toggle_mini(ctx); }
             else if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
             else if self.full_player { self.close_full_player(ctx); }
@@ -2439,7 +2452,7 @@ impl eframe::App for SkewPlay {
             self.audio_panel(ctx);
         }
         #[cfg(feature = "desktop")]
-        { self.practice_dialog(ctx); self.timer_dialog(ctx); }
+        { self.practice_dialog(ctx); self.timer_dialog(ctx); self.tap_dialog(ctx); }
         #[cfg(feature = "desktop")]
         self.headphone_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]

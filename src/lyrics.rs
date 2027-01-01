@@ -236,7 +236,7 @@ pub fn fetch(track: crate::model::Track, duration: f64, callback: impl FnOnce(Re
         // A lookup that finds less than the last one did, or nothing at all, changes nothing.
         #[cfg(feature = "desktop")]
         let found = match (found, store::kept(&track.id)) {
-            (Ok(new), Some(old)) if !new.synced && !new.instrumental && old.synced => { let old = Lyrics { revision: REVISION, ..old }; store::save(&track.id, &old); Ok(old) }
+            (Ok(new), Some(old)) if !new.synced && !new.instrumental && old.synced && old.source != crate::tapsync::SOURCE => { let old = Lyrics { revision: REVISION, ..old }; store::save(&track.id, &old); Ok(old) }
             (Ok(new), _) => { store::save(&track.id, &new); Ok(new) }
             (Err(_), Some(old)) => Ok(old),
             (error, None) => error,
@@ -284,6 +284,8 @@ pub mod store {
     }
     pub fn load(id: &str) -> Option<Lyrics> {
         if let Some(lyrics) = MEMORY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(id)) { return Some(lyrics.clone()); }
+        // Words timed by hand are the person's own, and stay.
+        if let Some(lyrics) = mine(id) { remember(id, &lyrics); return Some(lyrics); }
         if let Some(lyrics) = beside(id) { remember(id, &lyrics); return Some(lyrics); }
         let path = file(id)?;
         let lyrics = kept(id).filter(|l| l.revision >= super::REVISION)?;
@@ -293,6 +295,8 @@ pub mod store {
         remember(id, &lyrics);
         Some(lyrics)
     }
+    fn read(path: &Path) -> Option<Lyrics> { serde_json::from_slice(&std::fs::read(path).ok()?).ok() }
+    fn mine(id: &str) -> Option<Lyrics> { read(&file(id)?).filter(|l| l.source == crate::tapsync::SOURCE) }
     /// What is on disk, however old.
     pub fn kept(id: &str) -> Option<Lyrics> { serde_json::from_slice(&std::fs::read(file(id)?).ok()?).ok().or_else(|| beside(id)) }
     /// The words in a file next to a song of one's own, as other players keep them: "Song.lrc" for
@@ -329,7 +333,7 @@ pub mod store {
         let mut files: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")).map(|p| (age(&p), p)).collect();
         if files.len() <= KEEP { return; }
         files.sort();
-        for (_, path) in files.drain(KEEP * 3 / 4..) { let _ = std::fs::remove_file(path); }
+        for (_, path) in files.drain(KEEP * 3 / 4..) { if read(&path).is_some_and(|l| l.source == crate::tapsync::SOURCE) { continue; } let _ = std::fs::remove_file(path); }
     }
     #[cfg(test)]
     mod tests {
@@ -362,8 +366,13 @@ pub mod store {
             save(id, &Lyrics { revision: 0, ..lyrics });
             *MEMORY.lock().unwrap() = None;
             assert!(load(id).is_none() && kept(id).is_some());
+            // Those timed by hand are good for ever.
+            save(id, &Lyrics { revision: 0, source: crate::tapsync::SOURCE.into(), ..load_kept(id) });
+            *MEMORY.lock().unwrap() = None;
+            assert!(load(id).is_some());
             std::fs::remove_dir_all(dir()).unwrap();
         }
+        fn load_kept(id: &str) -> Lyrics { kept(id).unwrap() }
     }
 }
 

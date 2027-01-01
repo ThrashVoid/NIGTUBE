@@ -104,7 +104,13 @@ impl SkewPlay {
                                 if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 300.) { self.set_sound_delay((delay / 10.).round() * 10.); }
                             }).response.tip("For wireless headphones and speakers, which play a moment late: raise it until the words match. Remembered for this output.");
                             buttons::menu_separator(ui);
-                            if buttons::menu_item(ui, Some(Icon::Refresh), "Refresh lyrics").clicked() { self.fetch_lyrics(true); ui.close(); }
+                            #[cfg(feature = "desktop")]
+                            if self.snapshot.current.is_some() && buttons::menu_item(ui, Some(Icon::Edit), "Time the words yourself…").clicked() { ui.close(); self.start_tapping(); }
+                            #[cfg(feature = "desktop")]
+                            let again = if self.timed_here() { "Look for other lyrics instead" } else { "Refresh lyrics" };
+                            #[cfg(not(feature = "desktop"))]
+                            let again = "Refresh lyrics";
+                            if buttons::menu_item(ui, Some(Icon::Refresh), again).clicked() { self.fetch_lyrics(true); ui.close(); }
                         });
                     });
                     if let Some(note) = self.translation_note() {

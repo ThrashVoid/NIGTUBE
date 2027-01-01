@@ -507,7 +507,7 @@ impl SkewPlay {
         };
         if self.snapshot.current.is_none() { note(ui, "Nothing playing", "Play a song to see its lyrics."); }
         else if self.lyrics_loading { note(ui, "Finding the right words…", ""); }
-        else if !self.lyrics_error.is_empty() { note(ui, "No lyrics for this one", &self.lyrics_error); }
+        else if !self.lyrics_error.is_empty() { note(ui, "No lyrics for this one", &format!("{} You can also add the words yourself, in the lyrics settings.", self.lyrics_error)); }
         else if self.lyrics.as_ref().is_some_and(|l| l.instrumental) { note(ui, "Instrumental", "Let the music speak."); }
         else if self.lyrics.is_none() { note(ui, "No lyrics yet", "They show up here as soon as they are found."); }
         else { return false; }
