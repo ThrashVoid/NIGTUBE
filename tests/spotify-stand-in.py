@@ -125,6 +125,7 @@ class Web(BaseHTTPRequestHandler):
         if path == "/me/library/contains": return self.answer([False])
         if path == "/search": return self.answer({"tracks": {"items": [song(i) for i in range(10)], "next": None}} if "type=track" in query else {"playlists": {"items": [None, card("playlist", 1)], "next": None}})
         if path == "/playlists/pl1/items": return self.answer({"error": {"status": 403, "message": "Forbidden"}}, 403)
+        if path.endswith("/items") and "limit=1" in query.split("&"): return self.answer({"items": [], "next": None, "total": 12})
         if path.endswith("/items"): return page([{"item": song(i)} for i in range(12)])
         if path.startswith("/playlists/"): return self.answer({**card("playlist", 0), "items": {"total": 12}})
         if path.startswith("/albums/"): return self.answer({**card("album", 0), "tracks": {"items": [{k: v for k, v in song(i).items() if k != "album"} for i in range(9)], "next": None}})

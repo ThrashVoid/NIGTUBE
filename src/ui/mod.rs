@@ -4,6 +4,10 @@
 pub mod spotify;
 #[cfg(feature = "desktop")]
 pub mod files;
+#[cfg(feature = "desktop")]
+pub mod releases;
+#[cfg(feature = "desktop")]
+pub mod transfer;
 pub mod float_lyrics;
 pub mod full;
 pub mod home;
@@ -128,6 +132,8 @@ impl SkewPlay {
                         "files" => self.files_page(ui),
                         #[cfg(feature = "desktop")]
                         "spotify" => self.spotify_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "releases" => self.releases_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });

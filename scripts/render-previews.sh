@@ -61,6 +61,8 @@ render search preview-search.json 1460x960
 render search-results preview-search-results.json 1460x960
 render audio preview-home.json 1460x960 --preview-audio
 render collection preview-collection.json 1460x960
+render transfer preview-transfer.json 1460x960
+render releases preview-releases.json 1460x960
 render downloads preview-downloads.json 1460x960
 render home-disconnected preview-disconnected.json 1460x960
 render connect preview-disconnected.json 1460x960 --connect-music

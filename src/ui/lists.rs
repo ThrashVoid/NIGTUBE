@@ -93,6 +93,14 @@ impl SkewPlay {
             if buttons::pill(ui, Some(Icon::Folder), "Music on this PC", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_files(); }
             if !self.recent.is_empty() && buttons::pill(ui, Some(Icon::Refresh), "Listening history", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_history(); }
         });
+        #[cfg(feature = "desktop")]
+        ui.add_space(space::S);
+        #[cfg(feature = "desktop")]
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            self.releases_button(ui);
+            if buttons::pill(ui, Some(Icon::Shuffle), "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::YouTube); }
+        });
         if let Some(k) = pick.filter(|k| *k != kind) { self.open_library(k); return; }
         if self.nav.view.page != "library" { return; }
         ui.add_space(space::L);

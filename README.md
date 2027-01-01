@@ -125,6 +125,12 @@ All three are off until you turn them on in Settings. Discord and Last.fm each n
 - **Discord** (`src/discord.rs`) shows the song, artist, cover and time as "Listening to". It talks to the Discord app over its local pipe and needs an application ID from https://discord.com/developers/applications. Builds made with `SKEWPLAY_DISCORD_APP_ID` set have it built in.
 - **Last.fm** (`src/lastfm.rs`) gets the playing song, and adds songs of more than 30 seconds to your history after half their length or four minutes of real listening. Songs heard offline wait in `lastfm-waiting.json` for up to two weeks. It needs an API key and shared secret from https://www.last.fm/api/account/create, kept in Windows Credential Manager with the session. Builds made with `SKEWPLAY_LASTFM_KEY` and `SKEWPLAY_LASTFM_SECRET` set have them built in.
 
+## Moving playlists and new releases
+
+"Move a playlist" (Library, Settings, or a playlist's own menu) copies a playlist or your liked songs between Spotify and YouTube Music; the original stays. Songs are matched by title, artist, version and length. Doubtful matches are only added if you tick them, and songs that weren't found are listed. A move that fails partway can go on without adding songs twice. Spotify's developer policy only allows moving a person's own playlists, so playlists you merely follow there aren't offered.
+
+While SkewPlay runs, it looks about once a day for new albums and singles of the artists you follow on either service, and lists them under Library, New releases. YouTube Music's artist pages only give the year, so the first look at an artist there just remembers what is already out. What was found is kept in `releases.json` in the data folder. The code is in `src/transfer.rs` and `src/releases.rs`.
+
 ## Listening, downloads and upkeep
 
 Search, Home, artists, albums, playlists and radio work without an account; likes and changing playlists need the YouTube Music sign-in. The queue, the song and the place in it are kept in `queue.json` and `last-played.json` in the app's data folder and come back paused at the next start. When the queue runs out, similar songs follow (Settings > Playback, or the switch in the queue). Crossfade is set there too. The player's More menu holds the sleep timer and the mini player (Ctrl+M). Settings lists every keyboard shortcut (`src/ui/keys.rs`).

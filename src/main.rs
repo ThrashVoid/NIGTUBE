@@ -73,6 +73,10 @@ mod discord;
 mod lastfm;
 #[cfg(feature="desktop")]
 mod spotify;
+#[cfg(feature="desktop")]
+mod transfer;
+#[cfg(feature="desktop")]
+mod releases;
 use hold::Hold;
 use eframe::egui::{self, Pos2, Rect, Vec2};
 use model::*;
@@ -193,7 +197,7 @@ impl Tx {
 }
 /// What a notification's button opens.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NoticeAction { Queue, Downloads }
+pub(crate) enum NoticeAction { Queue, Downloads, Releases, Transfer }
 /// When playback stops by itself.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Sleep { At(std::time::Instant), EndOfSong }
@@ -207,6 +211,11 @@ pub(crate) struct PlaylistPicker {
     pub error: String,
 }
 struct SkewPlay {
+    /// The window that moves a playlist, and whether a move was under way a frame ago.
+    #[cfg(feature = "desktop")]
+    transfer: Option<ui::transfer::Window>,
+    #[cfg(feature = "desktop")]
+    transfer_busy: bool,
     #[cfg(feature = "desktop")]
     services: ui::services::Services,
     /// What Spotify's player was last told of the queue.
@@ -516,8 +525,16 @@ impl SkewPlay {
         #[cfg(not(feature = "desktop"))]
         let restored = queue::Queue::default();
         #[cfg(feature = "desktop")]
-        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") { lastfm::start(); }
+        if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") {
+            lastfm::start();
+            let ctx = cc.egui_ctx.clone();
+            releases::start(move || ctx.request_repaint());
+        }
         Self {
+            #[cfg(feature = "desktop")]
+            transfer: None,
+            #[cfg(feature = "desktop")]
+            transfer_busy: false,
             #[cfg(feature = "desktop")]
             services: ui::services::Services::load(&preferences),
             #[cfg(feature = "desktop")]
@@ -1230,6 +1247,8 @@ impl SkewPlay {
                 #[cfg(all(windows,feature="desktop"))]
                 Message::Tray(tray::Event::Quit) => self.quit(ctx),
                 #[cfg(all(windows,feature="desktop"))]
+                Message::Tray(tray::Event::News) => self.open_releases(),
+                #[cfg(all(windows,feature="desktop"))]
                 Message::Media(event) | Message::Tray(tray::Event::Media(event)) => match event {
                     desktop::Action::Next=>self.skip(1),desktop::Action::Previous=>self.skip(-1),
                     desktop::Action::Toggle=>native::toggle(),desktop::Action::Play=>native::set_playing(true),
@@ -1500,7 +1519,11 @@ impl SkewPlay {
         }
         self.translate_lyrics();
         #[cfg(feature = "desktop")]
-        self.tell_services();
+        {
+            self.tell_services();
+            self.tell_releases(ctx);
+            self.transfer_news();
+        }
         let blend = if self.live {
             1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
         } else {
@@ -2223,6 +2246,8 @@ impl eframe::App for SkewPlay {
             self.connect_dialog(ctx);
             self.playlist_dialog(ctx);
             self.ask_dialog(ctx);
+            #[cfg(feature = "desktop")]
+            self.transfer_dialog(ctx);
         }
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);

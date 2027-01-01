@@ -961,7 +961,7 @@ pub fn like(video_id: &str, on: bool) -> Result<(), String> {
 /// Makes a private playlist with these songs and returns its id.
 #[cfg(feature = "desktop")]
 pub fn create_playlist(title: &str, songs: &[String]) -> Result<String, String> {
-    if songs.first().is_some_and(|s| crate::spotify::is(s)) { return crate::spotify::web::create_playlist(title, songs).map(|()| String::new()); }
+    if songs.first().is_some_and(|s| crate::spotify::is(s)) { return crate::spotify::web::create_playlist(title, songs).map_err(|e| e.message); }
     let made = request_with("playlist/create", json!({"title": title, "privacyStatus": "PRIVATE", "videoIds": songs}), None)?;
     made["playlistId"].as_str().map(str::to_owned).ok_or("YouTube Music did not create the playlist.".into())
 }

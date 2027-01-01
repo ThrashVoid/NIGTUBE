@@ -134,6 +134,16 @@ impl SkewPlay {
             self.spotify_settings(ui);
         }
 
+        #[cfg(feature = "desktop")]
+        {
+            section(ui, "Playlists and artists");
+            if buttons::pill(ui, None, "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.open_transfer(crate::transfer::Side::Spotify); }
+            note(ui, "Copies a playlist or your liked songs from Spotify to YouTube Music, or back. The original stays as it is.");
+            ui.add_space(space::M);
+            super::releases::releases_switch(ui);
+            note(ui, "Once a day, SkewPlay looks for new albums and singles of the artists you follow on YouTube Music and Spotify. You find them under Library, New releases.");
+        }
+
         section(ui, "Downloads");
         ui.label(text("Save downloads to", Type::BodyStrong));
         ui.add_space(space::XXS);
