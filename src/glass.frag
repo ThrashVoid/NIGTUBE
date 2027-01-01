@@ -44,10 +44,10 @@ uniform float u_scale;
 uniform vec4 u_melt;
 
 // Contrast caps (relative luminance). Text is drawn on top of this pass, so capping the
-// backdrop keeps every text colour at WCAG AA: TEXT_3 (L 0.35) on 0.030 is 5.0:1 and on a
-// pane at 0.031 is 4.9:1; TEXT_2 (L 0.50) is 6.4:1 or more everywhere.
-const float FIELD_CAP = 0.030;
-const float PANE_CAP = 0.031;
+// backdrop keeps every text colour at WCAG AA: TEXT_3 (L 0.35) on 0.014 is 6.2:1 and on a
+// pane at 0.022 is 5.5:1; TEXT_2 (L 0.50) is 7.6:1 or more everywhere.
+const float FIELD_CAP = 0.014;
+const float PANE_CAP = 0.022;
 
 float sdRound(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r; }
 vec3 field(vec2 q);

@@ -88,18 +88,21 @@ impl SkewPlay {
 
 /// The shortcuts in as many columns as fit.
 pub(crate) fn list(ui: &mut egui::Ui) {
-    let columns = if ui.available_width() > 620. { 2 } else { 1 };
+    let words = SHORTCUTS.map(|s| s.0).join(" ") + " keyboard shortcuts keys";
+    super::rows::block(ui, &words, |ui| {
+    let columns = if ui.available_width() > 560. { 2 } else { 1 };
     let width = (ui.available_width() - space::XXL * (columns - 1) as f32) / columns as f32;
     let rows = SHORTCUTS.len().div_ceil(columns);
     let (area, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), rows as f32 * size::HIT), egui::Sense::hover());
     for (i, (what, keys)) in SHORTCUTS.iter().enumerate() {
         let at = area.min + Vec2::new((i / rows) as f32 * (width + space::XXL), (i % rows) as f32 * size::HIT);
         let row = egui::Rect::from_min_size(at, Vec2::new(width, size::HIT));
-        crate::theme::paint_line(ui.painter(), row.left_center(), egui::Align2::LEFT_CENTER, what, font(Type::Body), color::TEXT_2, width - 110.);
+        crate::theme::paint_line(ui.painter(), row.left_center(), egui::Align2::LEFT_CENTER, what, font(Type::Body), color::TEXT, width - 110.);
         let mut end = ui.new_child(egui::UiBuilder::new().id_salt(("shortcut", i)).max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Center)));
         end.spacing_mut().item_spacing.x = space::XS;
         for part in keys.split(' ').rev() { buttons::keycap(&mut end, part); }
     }
+    });
 }
 
 #[cfg(test)]

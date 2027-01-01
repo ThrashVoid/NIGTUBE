@@ -7,7 +7,7 @@ use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use super::look::Look;
 use super::shell::Shell;
-use crate::{lyrics, presentation, SkewPlay};
+use crate::{living::Blur, lyrics, presentation, SkewPlay};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
 /// The two ends of the top row: the way back, and the lyrics' tools. In Mosaic the pill is in the
@@ -170,7 +170,7 @@ impl SkewPlay {
         // Buttons take clicks a little beside them too.
         let floats = if away > 0.5 { [Rect::NOTHING; 3] } else { [ends.0.union(ends.1).expand(4.).union(shell.head), shell.dock, if tabbed { tabs } else { Rect::NOTHING }].map(|r| if r.is_positive() { r.expand(8.) } else { r }) };
         if self.on_stage(ctx) {
-            if visual < 1. { self.living_cover(ctx, screen, self.lyrics_style == Style::Wall); }
+            if visual < 1. { self.living_cover(ctx, screen, match self.lyrics_style { Style::Wall => Blur::All, s if s.moves() => Blur::Some, _ => Blur::Calm }); }
             #[cfg(feature = "desktop")]
             if visual > 0. { self.visual_view(ctx, screen); }
             self.lyrics_stage(ctx, screen, &shell, away);

@@ -73,6 +73,11 @@ impl SkewPlay {
         if buttons::pill(ui, Some(Icon::Disc), &label, if new > 0 { Kind::Primary } else { Kind::Secondary }, Vec2::new(0., size::HIT)).clicked() { self.open_releases(); }
     }
 }
+/// The same for Settings.
+pub(crate) fn releases_row(ui: &mut egui::Ui) {
+    let mut on = releases::on();
+    if super::rows::Row::new("Tell me about new releases", "Once a day, looks for new albums and singles of the artists you follow on YouTube Music and Spotify.").more("You find them under Library, New releases.").switch(ui, &mut on) { releases::set_on(on); }
+}
 pub(crate) fn releases_switch(ui: &mut egui::Ui) {
     let mut on = releases::on();
     if buttons::switch(ui, &mut on, "Tell me about new releases").changed() { releases::set_on(on); }

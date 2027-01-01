@@ -1984,6 +1984,8 @@ impl SkewPlay {
         let second = if self.second_accent() == theme::accent_from(self.secondary) { self.secondary } else { let [r, g, b, _] = self.second_accent().to_array(); [r, g, b].map(|c| c as f32 / 255.) };
         theme::paints(self.accent, second)
     }
+    /// The same for lines that are read one under the other.
+    pub(crate) fn line_paints(&self) -> theme::Paints { self.lyric_paints().for_lines() }
     /// The colours for one part of a song: as strong as its feeling asks for, and its chorus leads
     /// with the cover's other colour.
     pub(crate) fn part_paints(&self, look: &vibe::Look, line: usize) -> theme::Paints {
@@ -2326,12 +2328,12 @@ impl SkewPlay {
     }
     /// The cover opens to the whole window behind the lyrics and moves with the song, and light
     /// runs around the window's edge. `soft` leaves only its colours of it.
-    pub(crate) fn living_cover(&mut self, ctx: &egui::Context, screen: Rect, soft: bool) {
+    pub(crate) fn living_cover(&mut self, ctx: &egui::Context, screen: Rect, blur: living::Blur) {
         let Some(shader) = self.living_shader.clone().filter(|_| self.living_cover || self.edge_light) else { return };
         if let Some(track) = self.snapshot.current.clone().filter(|_| self.living_cover) { self.want_picture(ctx, &track); }
         let playing = self.snapshot.playing;
         let beat = if self.snapshot.spotify { 0. } else { stress::beat(self.sound_delay() / 1000.) };
-        self.living.step(ctx.input(|i| i.stable_dt).min(0.1), ctx.cumulative_pass_nr(), playing, beat, self.edge_light, soft, self.live);
+        self.living.step(ctx.input(|i| i.stable_dt).min(0.1), ctx.cumulative_pass_nr(), playing, beat, self.edge_light, blur, self.live);
         let frame = self.living.frame([screen.width(), screen.height()], self.accent, self.secondary, self.living_cover, 1.);
         ctx.layer_painter(egui::LayerId::background()).add(egui::PaintCallback {
             rect: screen,

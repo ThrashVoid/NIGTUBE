@@ -356,6 +356,19 @@ pub fn switch(ui: &mut egui::Ui, on: &mut bool, label: &str) -> egui::Response {
     if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response }
 }
 
+/// The switch at the right end of a row that `response` works as a whole. True when it was turned.
+pub fn switch_in(ui: &egui::Ui, response: &egui::Response, place: Rect, on: &mut bool, label: &str) -> bool {
+    let enabled = ui.is_enabled() && response.enabled();
+    let turned = enabled && response.clicked();
+    if turned { *on = !*on; }
+    let tr = Rect::from_min_size(Pos2::new(place.right() - 34., place.center().y - 10.), Vec2::new(34., 20.));
+    switch_track(ui, response, tr, *on, enabled);
+    focus_ring(ui, response, tr, 10.);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, *on, label));
+    if enabled && response.hovered() { ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand); }
+    turned
+}
+
 /// Paints a switch's track and knob in `tr` (34 × 20).
 fn switch_track(ui: &egui::Ui, response: &egui::Response, tr: Rect, on: bool, enabled: bool) {
     let track = tr.size();
@@ -465,13 +478,14 @@ pub fn select(ui: &mut egui::Ui, width: f32, selected: &str, label: &str, add_op
     let popup_id = egui::Popup::default_response_id(&response);
     let open = egui::Popup::is_id_open(ui.ctx(), popup_id);
     let (enabled, hover, _) = states(ui, &response);
-    ui.painter().rect_filled(r, radius::M, color::WELL.gamma_multiply(1. + hover));
-    let stroke = if open { color::TEXT_2 } else { icons::lerp(color::CONTROL, color::TEXT_2, hover) };
-    ui.painter().rect_stroke(r, radius::M, Stroke::new(1_f32, stroke), egui::StrokeKind::Inside);
+    let round = r.height() * 0.5;
+    ui.painter().rect_filled(r, round, Color32::from_white_alpha((20. + 14. * hover) as u8));
+    let stroke = if open { color::TEXT_2 } else { Color32::from_white_alpha((34. + 30. * hover) as u8) };
+    ui.painter().rect_stroke(r, round, Stroke::new(1_f32, stroke), egui::StrokeKind::Inside);
     let fg = if enabled { color::TEXT } else { color::TEXT_DISABLED };
-    crate::theme::paint_line(ui.painter(), Pos2::new(r.left() + space::M, r.center().y), egui::Align2::LEFT_CENTER, selected, font(Type::Body), fg, r.width() - space::M - 36.);
+    crate::theme::paint_line(ui.painter(), Pos2::new(r.left() + space::L, r.center().y), egui::Align2::LEFT_CENTER, selected, font(Type::Body), fg, r.width() - space::L - 36.);
     icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(r.right() - 18., r.center().y), Vec2::splat(14.)), if open { Icon::ChevronUp } else { Icon::ChevronDown }, if enabled { color::TEXT_2 } else { color::TEXT_DISABLED });
-    focus_ring(ui, &response, r, radius::M);
+    focus_ring(ui, &response, r, round);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
     egui::Popup::menu(&response).width(width).gap(space::XS).align(egui::RectAlign::BOTTOM_START).show(|ui| {
@@ -583,8 +597,9 @@ pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclu
 /// A key named in a hint ("Ctrl K", "Esc"): bolder text, with no box around it.
 pub fn keycap(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Overline), color::TEXT_2);
-    let (r, response) = ui.allocate_exact_size(Vec2::new(galley.size().x, 20.), egui::Sense::hover());
-    ui.painter().galley(r.center() - galley.size() * 0.5, galley, color::TEXT_3);
+    let (r, response) = ui.allocate_exact_size(Vec2::new((galley.size().x + 14.).max(24.), 24.), egui::Sense::hover());
+    ui.painter().rect_filled(r, 7., Color32::from_white_alpha(20));
+    ui.painter().galley(r.center() - galley.size() * 0.5, galley, color::TEXT_2);
     response
 }
 

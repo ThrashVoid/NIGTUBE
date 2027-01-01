@@ -22,6 +22,8 @@ uniform vec3 u_second;
 uniform float u_alpha;
 // How much of the picture runs into curtains of colour, beyond what always does.
 uniform float u_soft;
+// How far it steps back behind lines that are read: blurred all over, even and dark.
+uniform float u_calm;
 // 1 works out everything soft, for pictures a quarter as wide and high: what bends and blurs the
 // cover, the smoke and the glow. 0 draws the window, with those pictures if u_rough_on.
 uniform int u_rough;
@@ -92,7 +94,10 @@ void rough(vec2 q, vec2 c, out vec4 a, out vec4 b, out vec4 g) {
     g.a = u_mix >= 0.999 ? 1.0 : smoothstep(0.0, 0.35, u_mix * 1.35 - cloud(c * 2.3 + 3.0));
     for (int i = 0; i < 15; i++) {
       float d = (float(i) - 7.0) / 7.0;
-      b.rgb += look(st + vec2(d * 0.012 * sin(float(i) * 2.4), d * (0.30 + 0.25 * u_soft)) * a.z, 1.2 + a.z * 3.0 + u_soft * 0.8, g.a);
+      // Long streaks down the window, or a round blur for lines that are read.
+      vec2 streak = vec2(d * 0.012 * sin(float(i) * 2.4), d * (0.30 + 0.25 * u_soft));
+      float far = sqrt((float(i) + 0.5) / 15.0) * 0.20, turned = float(i) * 2.39996;
+      b.rgb += look(st + mix(streak, far * vec2(cos(turned), sin(turned)), u_calm) * a.z, 1.2 + a.z * 3.0 + u_soft * 0.8 + u_calm * 0.9, g.a);
     }
     b.rgb /= 15.0;
     // Smoke that the light falls through drifts over it.
@@ -104,6 +109,7 @@ void rough(vec2 q, vec2 c, out vec4 a, out vec4 b, out vec4 g) {
     dark *= 1.0 - 0.45 * smoothstep(0.14, 0.0, q.y);
     dark *= 1.0 - 0.22 * exp(-dot(c * vec2(0.9, 1.9), c * vec2(0.9, 1.9)) * 4.0);
     b.a = mix(1.0, dark, open);
+    b.a = mix(b.a, 0.42 * sqrt(dark), u_calm * open);
   }
   if (u_edge > 0.001) {
     vec2 near = near_edges(q);
@@ -146,6 +152,12 @@ void main() {
       lin *= (1.0 + 0.28 * u_beat * open) * exposed(g.a);
       float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
       lin /= 1.0 + max(l - 0.22, 0.0) / 0.40 * open;
+      // Behind lines no place is brighter than they can be read on.
+      // Opposite colours that blur into each other would be mud, so the whole leans to the song's.
+      float lit = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+      vec3 hue = pow(u_first, vec3(2.6)) + 0.02;
+      lin = mix(lin, hue * lit / dot(hue, vec3(0.2126, 0.7152, 0.0722)), 0.62 * u_calm);
+      lin /= 1.0 + max(lit - 0.06, 0.0) / 0.13 * u_calm;
       out_color = pow(max(lin * b.a, 0.0), vec3(1.0 / 2.2));
       float grain = hash(gl_FragCoord.xy + fract(u_time) * 61.0) - 0.5;
       out_color += grain * 0.010;

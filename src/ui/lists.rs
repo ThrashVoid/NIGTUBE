@@ -499,7 +499,7 @@ impl SkewPlay {
             }
             let size = if immersive { if ui.available_width() > 650. { 38. } else { 30. } } else { 26. };
             let mut to = None;
-            let paints = self.lyric_paints();
+            let paints = self.line_paints();
             for (index, line) in lyrics.lines.iter().enumerate() {
                 let focused = active == Some(index);
                 let past = active.is_some_and(|a| index < a);
@@ -518,7 +518,7 @@ impl SkewPlay {
         } else if !lyrics.plain.is_empty() {
             ui.label(text(format!("Timing is unavailable for this version{}.", if lyrics.source.is_empty() { String::new() } else { format!(" · lyrics from {}", lyrics.source) }), Type::Caption));
             ui.add_space(space::L);
-            let paints = self.lyric_paints();
+            let paints = self.line_paints();
             let words = |ui: &mut egui::Ui, words: &str| {
                 if !crate::script::needs(words) { ui.label(text(words, Type::Title).family(egui::FontFamily::Proportional).color(paints.text).line_height(Some(30.))); return; }
                 for line in words.lines() { crate::script::label(ui, line, &egui::FontId::proportional(font(Type::Title).size), paints.text, egui::Sense::hover()); }

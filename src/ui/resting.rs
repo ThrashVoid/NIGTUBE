@@ -1,6 +1,7 @@
 //! Lyrics on a PC that rests: the screen saver's view (see `saver`), and its settings.
-use crate::buttons::{self, Kind};
-use crate::theme::{self, color, size, space};
+use super::rows::Row;
+use crate::buttons::Kind;
+use crate::theme::{self, color};
 use crate::SkewPlay;
 use eframe::egui::{self, Align2, FontId, Pos2, Vec2};
 
@@ -42,13 +43,12 @@ impl SkewPlay {
         let mut on = crate::saver::is_ours();
         #[cfg(not(windows))]
         let mut on = false;
-        if buttons::switch(ui, &mut on, "Full-screen lyrics while the PC rests").changed() {
+        if Row::new("Full-screen lyrics while the PC rests", "After a few minutes without you the lyrics fill the screen, and the PC is locked when you come back.")
+            .more("This makes SkewPlay your screen saver. Switched off, the one you had returns. Windows lets no app draw on its own lock screen, where only the player's line can be.").switch(ui, &mut on) {
             #[cfg(windows)]
             { self.saver_before = crate::saver::set(on, &self.saver_before); self.save_preferences(); }
         }
-        super::settings::note(ui, "After a few minutes without you, the lyrics fill the screen, and the PC is locked when you come back. This makes SkewPlay your screen saver; switched off, the one you had returns. Windows lets no app draw on its own lock screen, so Win+L still shows that, with the song in its player.");
-        ui.add_space(space::S);
-        if buttons::pill(ui, None, "Lock now with lyrics", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.lock_with_lyrics(); }
+        if Row::new("Lock now with lyrics", "Also by Ctrl Alt O, if shortcuts in any app are on.").button(ui, "Lock now", Kind::Secondary) { self.lock_with_lyrics(); }
     }
     pub(crate) fn lock_with_lyrics(&mut self) {
         #[cfg(windows)]

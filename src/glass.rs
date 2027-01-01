@@ -32,10 +32,47 @@ impl Smudge {
         let y0 = y0 + (ch - side) / 2;
         let square = image::imageops::crop_imm(&rgb, x0, y0, side, side).to_image();
         let small = image::imageops::resize(&square, SMUDGE, SMUDGE, image::imageops::FilterType::Triangle);
-        let soft = image::imageops::blur(&small, 3.2);
+        let soft = image::imageops::blur(&one_light(small), 8.);
         let rgba = soft.pixels().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
         Self { id, rgba }
     }
+}
+
+/// The picture in the light of its strongest colour and that colour's neighbours: blurred together,
+/// opposite colours only make mud. A picture without colour stays as it is.
+fn one_light(mut picture: image::RgbImage) -> image::RgbImage {
+    // Hue from 0 to 6, how colourful, and how light.
+    let parts = |p: &image::Rgb<u8>| {
+        let [r, g, b] = p.0.map(|v| v as f32 / 255.);
+        let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+        let c = most - least;
+        let h = if c < 0.001 { 0. } else if most == r { ((g - b) / c).rem_euclid(6.) } else if most == g { (b - r) / c + 2. } else { (r - g) / c + 4. };
+        (h, c, (most + least) * 0.5)
+    };
+    let mut hues = [0f32; 24];
+    let (mut sum, mut all) = (0., 0.);
+    for p in picture.pixels() {
+        let (h, c, _) = parts(p);
+        hues[(h * 4.) as usize % 24] += c * c;
+        sum += c;
+        all += 1.;
+    }
+    if sum / all < 0.05 { return picture; }
+    let near = |n: usize| hues[(n + 23) % 24] * 0.6 + hues[n] + hues[(n + 1) % 24] * 0.6;
+    let lead = (0..24).max_by(|a, b| near(*a).total_cmp(&near(*b))).unwrap_or(0) as f32 / 4. + 0.125;
+    for p in picture.pixels_mut() {
+        let (h, c, l) = parts(p);
+        // How far round the circle it is from the leading colour, at most two thirds of a sixth.
+        let away = (h - lead + 3.).rem_euclid(6.) - 3.;
+        let kept = if away.abs() < 0.7 { c } else { c * 0.55 };
+        let (h, c) = ((lead + away.clamp(-0.6, 0.6)).rem_euclid(6.), kept.max(0.22 * (1. - (2. * l - 1.).abs())));
+        let x = c * (1. - (h % 2. - 1.).abs());
+        let rgb = match h as u8 { 0 => [c, x, 0.], 1 => [x, c, 0.], 2 => [0., c, x], 3 => [0., x, c], 4 => [x, 0., c], _ => [c, 0., x] };
+        // Light parts of a cover are paper, not lamps.
+        let base = (l - c * 0.5).max(0.) * 0.55;
+        p.0 = rgb.map(|v| ((v + base).clamp(0., 1.) * 255.) as u8);
+    }
+    picture
 }
 
 /// Up to eight floating panes: `[x, y, width, height]` in points, and a corner radius each.

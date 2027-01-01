@@ -1,7 +1,8 @@
 //! The phone remote: its part of Settings, what phones are told, and doing what they ask.
 use crate::buttons::{self, Kind};
+use super::rows::{self, Row};
 use crate::remote::{self, Ask, Command};
-use crate::theme::{self, color, radius, size, space, text, Type};
+use crate::theme::{self, color, radius, space, text, Type};
 use crate::{lyrics, native, presentation, spotify, SkewPlay};
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 use serde_json::json;
@@ -114,18 +115,18 @@ impl SkewPlay {
         // Pictures of Settings show it open, with nothing behind it.
         let preview = self.preview_path.is_some();
         let mut on = remote::on() || preview;
-        if buttons::switch(ui, &mut on, "Control SkewPlay from your phone").changed() && !preview { self.remote.error = remote::set(on).err().unwrap_or_default(); }
-        note(ui, "Opens a remote in your phone's browser: what plays, lyrics, the queue and search. It works only on your home network, and nothing has to be installed.");
-        if !self.remote.error.is_empty() { ui.add(egui::Label::new(text(self.remote.error.clone(), Type::Caption).color(color::DANGER)).wrap()); }
+        if Row::new("Control SkewPlay from your phone", "Opens a remote in your phone's browser: what plays, lyrics, the queue and search.").more("It works only on your home network, and nothing has to be installed.").switch(ui, &mut on) && !preview { self.remote.error = remote::set(on).err().unwrap_or_default(); }
+        if !self.remote.error.is_empty() { let words = self.remote.error.clone(); rows::block(ui, "phone remote", |ui| rows::problem(ui, &words)); }
         let door = if preview { Some(remote::Door { addresses: vec!["http://192.168.1.20:47860".into()], code: "481502".into() }) } else { remote::door() };
         let Some(door) = door else { return };
         // The code goes when Settings does, so it has to be seen to be shown.
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
-        ui.add_space(space::L);
         let Some(address) = door.addresses.first() else {
-            note(ui, "This PC isn't on a home network right now. Connect it to the same Wi-Fi as your phone.");
+            rows::block(ui, "phone remote", |ui| note(ui, "This PC isn't on a home network right now. Connect it to the same Wi-Fi as your phone."));
             return;
         };
+        rows::block(ui, "phone remote scan code camera address", |ui| {
+        ui.add_space(space::XS);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = space::XL;
             qr(ui, &format!("{address}/#{}", door.code));
@@ -147,19 +148,10 @@ impl SkewPlay {
             note(ui, "Guest Wi-Fi often keeps devices apart, and a VPN on the phone or the PC can too.");
             if door.addresses.len() > 1 { note(ui, &format!("This PC has other addresses as well: {}", door.addresses[1..].join(", "))); }
         });
+        });
         let phones = if preview { vec![remote::Listed { name: "iPhone".into(), key: String::new(), here: true }, remote::Listed { name: "Android phone".into(), key: "a".into(), here: false }] } else { remote::phones() };
-        if phones.is_empty() { return; }
-        ui.add_space(space::M);
-        ui.label(text("Paired phones", Type::BodyStrong));
         for phone in phones {
-            ui.push_id(&phone.key, |ui| ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = space::M;
-                let (dot, _) = ui.allocate_exact_size(Vec2::new(8., size::HIT), egui::Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4., if phone.here { theme::accent(ui.ctx()) } else { color::TEXT_3 });
-                ui.label(text(&phone.name, Type::Body));
-                ui.label(text(if phone.here { "Connected" } else { "Not connected" }, Type::Caption));
-                if buttons::pill(ui, None, "Remove", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { remote::forget(&phone.key); }
-            }));
+            ui.push_id(&phone.key, |ui| if Row::new(&phone.name, if phone.here { "Connected" } else { "Not connected" }).tone(if phone.here { color::SUCCESS } else { color::TEXT_3 }).button(ui, "Remove", Kind::Ghost) { remote::forget(&phone.key); });
         }
     }
 }

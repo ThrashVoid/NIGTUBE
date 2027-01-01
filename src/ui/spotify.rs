@@ -1,5 +1,6 @@
 //! The Spotify page: setting it up step by step, then the account's music, apart from the rest.
 use crate::buttons::{self, Kind};
+use super::rows::Row;
 use crate::icons::Icon;
 use crate::model::{Kind as Of, Track};
 use crate::spotify::{self, auth, Status};
@@ -182,18 +183,18 @@ impl SkewPlay {
     /// Spotify's part of Settings.
     pub(crate) fn spotify_settings(&mut self, ui: &mut egui::Ui) {
         if !auth::signed_in() {
-            note(ui, "Play your Spotify library here, up to lossless. It needs Premium.");
-            ui.add_space(space::S);
-            if buttons::pill(ui, None, "Set up Spotify", Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.open_spotify("home"); }
+            if Row::new("Spotify", "Play your Spotify library here, up to lossless. It needs Premium.").button(ui, "Set up Spotify", Kind::Secondary) { self.open_spotify("home"); }
             return;
         }
-        spotify_quality(ui);
-        ui.add_space(space::M);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S;
-            if buttons::pill(ui, None, "Open Spotify", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { self.open_spotify("home"); }
-            if spotify::has_key() && buttons::pill(ui, None, "Remove the player's key", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { if let Err(e) = spotify::set_key("") { self.error = e; } }
-            if buttons::pill(ui, None, "Sign out", Kind::Ghost, Vec2::new(0., size::HIT_L)).clicked() { crate::native::leave_spotify(); auth::sign_out(); spotify::quit(); spotify::web::forget(); self.liked.clear(); }
+        let now = spotify::settings();
+        let label = spotify::QUALITIES.iter().find(|(q, _)| *q == now.quality).map_or("Lossless", |(_, l)| l);
+        Row::new("Spotify's sound quality", "Lossless needs a plan that includes it.").more("Songs that have no lossless version play at the best quality they have. A change interrupts the song for a moment.").select(ui, label, |ui| for (quality, label) in spotify::QUALITIES {
+            if buttons::select_option(ui, quality == now.quality, label).clicked() { spotify::set_settings(spotify::Settings { quality, ..now.clone() }); }
+        });
+        let name = spotify::web::account_name().unwrap_or_default();
+        Row::new("Spotify account", &if name.is_empty() { "Signed in".to_owned() } else { format!("Signed in as {name}") }).show(ui, 360., |ui| {
+            if buttons::pill(ui, None, "Sign out", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { crate::native::leave_spotify(); auth::sign_out(); spotify::quit(); spotify::web::forget(); self.liked.clear(); }
+            if spotify::has_key() && buttons::pill(ui, None, "Remove the player's key", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { if let Err(e) = spotify::set_key("") { self.error = e; } }
         });
     }
 }

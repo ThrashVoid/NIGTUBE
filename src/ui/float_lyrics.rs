@@ -132,7 +132,7 @@ impl SkewPlay {
 
         // Draw.
         let painter = ui.painter_at(area);
-        let paints = self.lyric_paints();
+        let paints = self.line_paints();
         self.feel(&lines, active, position, dt);
         if self.stressed.any() { moving = true; }
         // Lines that read from the right stand at the right.
@@ -220,16 +220,16 @@ impl SkewPlay {
                     let voice = reached.min(line.text.chars().count() as f32);
                     let near = |l: f32| if l > voice { (voice + 1.5 - l) / 1.5 } else { (l - voice + 9.) / 9. };
                     let light = Laid::light(&painter, &line.text, &font, inner.width());
-                    script::paint_rows(&painter, &light, at, &widths, inner.width() + 12., script::Swell { forces: &forces, most: 0.30 }, |l| super::solid::light(paints.first, 0.8 * fade * smoothstep(near(l))));
+                    script::paint_rows(&painter, &light, at, &widths, inner.width() + 12., script::Swell { forces: &forces, most: 0.30 }, |l| super::solid::light(paints.first, 0.5 * fade * smoothstep(near(l))));
                     moving = true;
                 }
                 if self.deep_lyrics {
                     let layers = 6;
                     for layer in (1..=layers).rev() {
                         let far = layer as f32 / layers as f32;
-                        let side = theme::mix(theme::mix(paints.first, paints.second, far * 0.6), Color32::BLACK, 0.38 + far * 0.38).gamma_multiply(edge);
+                        let side = theme::mix(theme::mix(paints.first, paints.second, far * 0.6), Color32::BLACK, 0.55 + far * 0.3).gamma_multiply(edge);
                         // Only what has been sung stands out.
-                        put(Vec2::new(0.045, 0.09) * size * far * lit, &|l| side.gamma_multiply(lit * smoothstep((reached - l) / FEATHER + 0.5)));
+                        put(Vec2::new(0.02, 0.055) * size * far * lit, &|l| side.gamma_multiply(lit * smoothstep((reached - l) / FEATHER + 0.5)));
                     }
                 }
                 put(Vec2::ZERO, &tone);

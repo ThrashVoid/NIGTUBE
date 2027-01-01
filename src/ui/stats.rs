@@ -432,16 +432,14 @@ impl SkewPlay {
 
     /// The switch in Settings.
     pub(crate) fn stats_setting(&mut self, ui: &mut egui::Ui) {
-        if buttons::switch(ui, &mut self.stats.on, "Keep listening stats").changed() {
+        use super::rows::Row;
+        if Row::new("Keep listening stats", "Counts your songs, artists and hours for Your stats and the yearly recap. They stay on this computer.").switch(ui, &mut self.stats.on) {
             stats::turn(self.stats.on);
             self.stats.follower = Default::default();
         }
-        ui.add(egui::Label::new(text("Counts your songs, artists and hours for Your stats in the Library, and for the yearly recap. They stay on this computer.", Type::Caption)).wrap());
-        ui.add_space(space::S);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = space::S;
-            if buttons::pill(ui, None, "Open stats", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_stats(); }
-            if buttons::pill(ui, Some(Icon::Trash), "Clear stats…", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.ask = Some(super::library::Ask::ClearStats); }
+        Row::new("Your stats", "Everything counted so far.").show(ui, 220., |ui| {
+            if buttons::pill(ui, None, "Open", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_stats(); }
+            if buttons::pill(ui, None, "Clear…", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.ask = Some(super::library::Ask::ClearStats); }
         });
     }
     pub(crate) fn clear_stats(&mut self) {
