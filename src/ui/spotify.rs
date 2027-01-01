@@ -18,7 +18,7 @@ impl SkewPlay {
     /// The page shown is Spotify's, so searching looks there.
     pub(crate) fn beside_spotify(&self) -> bool {
         let view = &self.nav.view;
-        view.page == "spotify" || view.spotify || (view.page == "collection" && view.focus.as_ref().is_some_and(Track::is_spotify))
+        view.page == "spotify" || view.page == "search" && view.search.place == crate::find::Place::Spotify || (view.page == "collection" && view.focus.as_ref().is_some_and(Track::is_spotify))
     }
     /// Whether this song can't join the queue: Spotify's stay apart from other music.
     pub(crate) fn queue_refuses(&self, track: &Track) -> bool {

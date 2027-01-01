@@ -139,7 +139,7 @@ impl SkewPlay {
         let spotify = self.beside_spotify() && page != "search";
         match id {
             "spotify" => spotify,
-            "library" => !spotify && ["library", "files", "history", "stats", "collection"].contains(&page),
+            "library" => !spotify && ["library", "files", "history", "stats", "collection", "smart", "smart-list"].contains(&page),
             _ => page == id,
         }
     }
@@ -149,6 +149,7 @@ impl SkewPlay {
         let ctx = ui.ctx().clone();
         let search_id = egui::Id::new("music-search");
         let mut submit = false;
+        let mut chosen = None;
         let beside_spotify = self.beside_spotify();
         if ctx.memory(|m| m.has_focus(search_id)) {
             if self.suggestions.open {
@@ -157,8 +158,8 @@ impl SkewPlay {
                 if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) { self.suggestions.open = false; }
             }
             if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
-                if self.suggestions.open { if let Some(value) = self.suggestions.chosen() { self.query = value; } }
-                submit = true;
+                if self.suggestions.open { if let Some(item) = self.suggestions.chosen() { chosen = Some(item); } }
+                submit = chosen.is_none();
             }
         }
         let field_response = ui.interact(field, ui.id().with("search-field"), egui::Sense::click());
@@ -173,7 +174,12 @@ impl SkewPlay {
         let hint_w = ui.painter().layout_no_wrap(hint.to_owned(), theme::font(Type::Body), color::TEXT_2).size().x;
         let show_hint = !focused && self.query.is_empty() && field.width() > 42. + hint_w + 76.;
         let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
-        let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
+        // Writing that the field itself can't set is laid out apart, over it.
+        let shaped = crate::script::needs(&self.query);
+        let marks = (ui.visuals().text_cursor.stroke, ui.visuals().selection.bg_fill);
+        if shaped { let v = ui.visuals_mut(); v.text_cursor.stroke = egui::Stroke::NONE; v.selection.bg_fill = egui::Color32::TRANSPARENT; }
+        let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(if shaped { egui::Color32::TRANSPARENT } else { color::TEXT }).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
+        if shaped { let v = ui.visuals_mut(); (v.text_cursor.stroke, v.selection.bg_fill) = marks; super::find::shaped_words(ui, input_rect, &self.query, search_id); }
         if show_hint {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 64., field.top()), Pos2::new(field.right() - 12., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
             buttons::keycap(&mut child, "Ctrl K");
@@ -182,24 +188,19 @@ impl SkewPlay {
         let focus_requested = self.search_focus;
         if focus_requested { input.request_focus(); self.search_focus = false; }
         if input.changed() || input.gained_focus() || focus_requested {
-            let local = self.suggestion_terms();
-            self.suggestions.edit(&self.query, local, std::time::Instant::now());
+            self.index_songs();
+            self.suggest();
         }
         // A click on a suggestion takes the focus away before it is one: it still counts.
-        let on_list = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.id == egui::Id::new(super::overlays::SUGGESTIONS));
+        let on_list = ctx.pointer_interact_pos().and_then(|p| ctx.layer_id_at(p)).is_some_and(|l| l.id == egui::Id::new(super::find::SUGGESTIONS));
         if input.lost_focus() && !on_list && !ui.input(|i| i.pointer.any_pressed()) && !submit { self.suggestions.open = false; }
         if let Some(wait) = self.suggestions.due(std::time::Instant::now()) { ctx.request_repaint_after(wait); }
         if submit { self.search(); ctx.memory_mut(|m| m.surrender_focus(search_id)); }
-        self.suggestions_popup(&ctx, field);
-        #[cfg(feature = "desktop")]
-        if let Some((generation, query)) = self.suggestions.request(std::time::Instant::now(), self.preview_path.is_none() && !self.beside_spotify()) {
-            let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                let result = crate::music::suggestions(&query);
-                let _ = tx.send(crate::Message::Suggestions(generation, result));
-                ctx.request_repaint();
-            });
+        if let Some(item) = self.suggestions_popup(&ctx, field).or(chosen) {
+            self.take_suggestion(item);
+            ctx.memory_mut(|m| m.surrender_focus(search_id));
         }
+        self.ask_suggestions();
     }
 
     /// How many downloads are under way or wait.
@@ -244,7 +245,7 @@ impl SkewPlay {
             if home {
                 let mut at = centred(ui, "head-refresh", Pos2::new(end, middle), size::HIT);
                 if self.home_refreshing() { at.put(Rect::from_center_size(Pos2::new(end, middle), Vec2::splat(18.)), egui::Spinner::new().size(18.).color(color::TEXT_2)); }
-                else if at.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); }
+                else if at.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); self.more_picks(); }
             }
             else { end += size::HIT + space::XS; }
             for (id, icon, label) in [("settings", Icon::Gear, "Settings (Ctrl ,)"), ("audio", Icon::Audio, "Audio & effects")] {

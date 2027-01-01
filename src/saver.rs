@@ -46,8 +46,8 @@ impl Told {
     }
 }
 
-pub struct Saver { began: Instant, pointer: Option<(f32, f32)>, told: Option<Told>, changed: Option<SystemTime>, looked: Option<Instant> }
-impl Default for Saver { fn default() -> Self { Self { began: Instant::now(), pointer: None, told: None, changed: None, looked: None } } }
+pub struct Saver { began: Instant, pointer: Option<(f32, f32)>, told: Option<Told>, changed: Option<SystemTime>, looked: Option<Instant>, words: Option<SystemTime> }
+impl Default for Saver { fn default() -> Self { Self { began: Instant::now(), pointer: None, told: None, changed: None, looked: None, words: None } } }
 impl Saver {
     /// What to show now, and how far the words are ahead of the song.
     pub fn snapshot(&mut self, file: &std::path::Path) -> (Snapshot, f64) {
@@ -65,6 +65,8 @@ impl Saver {
         shown.audio.shape.speed = told.speed as f32;
         (shown, told.shift)
     }
+    /// Whether the song's words were saved anew since this was asked last.
+    pub fn newer(&mut self, saved: Option<SystemTime>) -> bool { saved != std::mem::replace(&mut self.words, saved) }
     /// Whether someone is back: a key, a button, the wheel, or more than a nudge of the mouse.
     pub fn disturbed(&mut self, ctx: &eframe::egui::Context) -> bool {
         use eframe::egui::Event;

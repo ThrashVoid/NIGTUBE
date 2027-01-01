@@ -28,10 +28,14 @@ pub(crate) enum CardAction {
     Remove,
     /// Shows its file in the folder it is in.
     Reveal,
+    /// Changes what its file says about it.
+    EditInfo,
     Download,
     Radio,
     Like,
     AddToPlaylist,
+    /// Never suggests it again.
+    NotForMe,
 }
 
 impl SkewPlay {
@@ -171,6 +175,17 @@ impl SkewPlay {
         let Some((key, event)) = self.shelf_rows(ui, self.nav.view.id, &self.nav.view.shelves) else { return };
         let shelf = self.nav.view.shelves[key.1].clone();
         self.shelf_event(key, event, shelf);
+    }
+
+    /// The same for the rows of a search. Returns the one that is wanted whole.
+    pub(crate) fn found_rows(&mut self, ui: &mut egui::Ui) -> Option<String> {
+        if self.nav.view.shelves.is_empty() { return None; }
+        ui.add_space(space::SECTION);
+        let (key, event) = self.shelf_rows(ui, self.nav.view.id, &self.nav.view.shelves)?;
+        let shelf = self.nav.view.shelves[key.1].clone();
+        if matches!(event, ShelfEvent::ShowAll) { return Some(shelf.title); }
+        self.shelf_event(key, event, shelf);
+        None
     }
 
     /// Applies what was done to a row of cards, once everything is drawn.

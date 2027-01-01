@@ -34,8 +34,8 @@ pub struct View {
     pub keep: Option<Keep>,
     /// Its songs are still being fetched.
     pub loading: bool,
-    /// A search of Spotify's catalogue.
-    pub spotify: bool,
+    /// Where a search looks, and what has come back so far.
+    pub search: crate::find::Search,
     /// Set by `Nav` when the view is opened.
     pub id: u64,
 }
@@ -107,6 +107,13 @@ impl Nav {
         for view in self.back.iter_mut().chain(&mut self.forward).chain([&mut self.view]) {
             view.tracks.retain(&keep);
             for shelf in &mut view.shelves { shelf.tracks.retain(&keep); }
+        }
+    }
+    /// Lets `change` change every song, on pages behind and ahead as well.
+    pub fn each(&mut self, change: impl Fn(&mut Track)) {
+        for view in self.back.iter_mut().chain(&mut self.forward).chain([&mut self.view]) {
+            view.tracks.iter_mut().for_each(&change);
+            for shelf in &mut view.shelves { shelf.tracks.iter_mut().for_each(&change); }
         }
     }
     pub fn can_back(&self) -> bool { !self.back.is_empty() }

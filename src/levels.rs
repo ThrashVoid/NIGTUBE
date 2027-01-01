@@ -11,8 +11,9 @@ const TARGET: f32 = -14.;
 /// What an unknown song is taken for until it has been heard for a while: most releases of the
 /// last decades are about this loud.
 const ASSUMED: f32 = -10.;
-/// Quiet songs are raised at most this much, so noise and hiss stay where they are.
-const MAX_BOOST: f32 = 6.;
+/// Quiet songs are raised at most this much, so that noise and hiss don't come up: enough for
+/// music as quiet as broadcasts are (−23 LUFS). What peaks too high then is held down.
+const MAX_BOOST: f32 = 9.;
 const MAX_CUT: f32 = -24.;
 /// How many seconds of listening YouTube's own figure for a song is worth.
 const GIVEN: f32 = 150.;
@@ -27,6 +28,10 @@ impl Loudness {
     /// From how much louder than its own target YouTube says a song is.
     pub fn from_youtube(db: f32) -> Option<Self> {
         (db.is_finite() && (-40. ..=20.).contains(&db)).then_some(Self { lufs: TARGET + db, secs: GIVEN })
+    }
+    /// From the gain a file's tags ask for to be as loud as others (ReplayGain 2, which aims at −18 LUFS).
+    pub fn from_gain(db: f32) -> Option<Self> {
+        (db.is_finite() && (-24. ..=30.).contains(&db)).then_some(Self { lufs: -18. - db, secs: GIVEN })
     }
 }
 
@@ -111,6 +116,14 @@ impl Meter {
     }
 }
 
+/// Measures sound that isn't being played.
+pub struct Scale(Meter);
+impl Scale {
+    pub fn new(channels: usize, rate: u32) -> Self { Self(Meter::new(channels, rate)) }
+    pub fn push(&mut self, sound: &[f32]) { self.0.push(sound); }
+    pub fn loudness(&self) -> Option<Loudness> { self.0.measure().filter(|l| l.secs >= 3.) }
+}
+
 /// Frames that share one step of the peak limiter.
 const CHUNK: usize = 128;
 /// The highest peak a raised song may reach.
@@ -142,6 +155,13 @@ impl Level {
     }
     pub fn set(&mut self, even: bool) {
         if even != self.even { self.even = even; self.moved = true; }
+    }
+    /// The song's loudness has just been found out. At its very beginning (`early`) it is brought
+    /// to its level at once, before an ear has got used to the wrong one.
+    pub fn tell(&mut self, loudness: Loudness, early: bool) {
+        if self.known.is_some_and(|k| k.secs >= loudness.secs) { return; }
+        self.known = Some(loudness);
+        self.moved |= early;
     }
     /// What the song turned out to be, once enough of it was heard.
     pub fn heard(&self) -> Option<Loudness> { self.meter.latest.filter(|l| l.secs >= 30.) }
@@ -290,13 +310,13 @@ mod tests {
     }
     #[test]
     fn raising_a_quiet_song_never_overshoots() {
-        // Quiet, with sudden peaks that a raise of 6 dB would push far over the top.
+        // Quiet, with sudden peaks that a raise of 9 dB would push far over the top.
         let mut sound = tone(0.1, 8.);
         for at in [30_001, 200_000, 200_130, 500_501] { for k in 0..40 { sound[at + k] = if k % 2 == 0 { 0.95 } else { -0.95 }; } }
         let out = play(&mut Level::new(2, 48000, true, Some(Loudness { lufs: -23., secs: GIVEN })), &sound);
         assert_eq!(out.len(), sound.len());
         assert!(out.iter().all(|v| v.abs() <= CEILING + 1e-4), "peak {}", out.iter().fold(0f32, |m, v| m.max(v.abs())));
-        assert!((loudness(&out) - loudness(&sound) - MAX_BOOST).abs() < 0.3, "still raised in between");
+        assert!((loudness(&out) - loudness(&sound) - MAX_BOOST).abs() < 0.6, "raised again within a quarter second of each peak");
     }
     #[test]
     fn an_unknown_loud_song_is_turned_down_and_a_quiet_start_is_not_turned_up() {
@@ -309,6 +329,20 @@ mod tests {
         assert_eq!(level.heard(), None, "20 seconds are not enough to remember it by");
         play(&mut level, &tone(0.02, 20.));
         assert!(level.heard().is_some() && level.db > TARGET - ASSUMED);
+    }
+    #[test]
+    fn what_is_found_out_early_counts_at_once() {
+        let sound = tone(0.9, 1.);
+        let mut level = Level::new(2, 48000, true, None);
+        play(&mut level, &sound[..20_000]);
+        let found = Loudness { lufs: -20., secs: 12. };
+        level.tell(found, true);
+        play(&mut level, &tone(0.1, 0.5));
+        assert_eq!(level.db, 6., "there within half a second");
+        level.tell(Loudness { lufs: -5., secs: 3. }, true);
+        assert_eq!(level.known, Some(found), "the longer look counts");
+        assert_eq!(Loudness::from_gain(-7.5).unwrap().lufs, -10.5);
+        assert_eq!((Loudness::from_gain(f32::NAN), Loudness::from_gain(-60.)), (None, None));
     }
     #[test]
     fn off_is_exact_and_switching_is_smooth() {

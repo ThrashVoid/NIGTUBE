@@ -50,6 +50,12 @@ Presets: Flat, Music, Movie, Gaming, Communication, Smart (adaptive volume stabi
 
 These are SkewPlay's independently implemented Rust effects. They do not embed or control the proprietary Nahimic engine. Stereo width is a stereo effect, not a licensed Nahimic surround/HRTF implementation. Microphone noise suppression and game Sound Tracker are outside this music playback path. Downloaded MP3 files are not rewritten by playback effects.
 
+## Mixing and even volume
+
+Settings > Playback has Smooth mixing, off at first. SkewPlay listens to the last 45 seconds of a song and the first 32 of the next one before they meet (src/study.rs), finds their beats, bars, silences and fades (src/beats.rs), and plans how one goes over into the other (src/mix.rs). Songs whose tempos are within 8% of each other, also at half or double, are brought to the same beat for four to twelve seconds without changing their pitch; the bass goes over within one beat, and the new song glides back to its own tempo afterwards. Others fade on a bar, and songs of one album follow each other without a gap. Both songs are mixed in one place, to the sample, ahead of the headphone and effects stages. Crossfade uses the same way.
+
+Even volume brings songs to -14 LUFS, as YouTube and Spotify do. The loudness of a stream comes from YouTube; where YouTube doesn't say, and for your own files, SkewPlay uses the file's ReplayGain tag or measures the song ahead. What was found is kept in loudness.json and song-ends.json, so each song is listened to once. Spotify's player shares no sound, so SkewPlay can't mix its songs, or mix from them into other music. It is told to level the volume, to fade, and to mix playlists Spotify has prepared for that; the online player levels its own volume.
+
 ## Logo and startup
 
 The SkewPlay identity uses three white rounded sound bars that taper into a play silhouette on a black disc. The same Rust pixel generator supplies the native window icon and the seven-resolution Windows EXE icon resource (16–256 px). The editable vector master is assets/skewplay-logo.svg. The Windows build requires the Windows SDK resource compiler, rc.exe.
@@ -140,6 +146,12 @@ All three are off until you turn them on in Settings. Discord and Last.fm each n
 "Move a playlist" (Library, Settings, or a playlist's own menu) copies a playlist or your liked songs between Spotify and YouTube Music; the original stays. Songs are matched by title, artist, version and length. Doubtful matches are only added if you tick them, and songs that weren't found are listed. A move that fails partway can go on without adding songs twice. Spotify's developer policy only allows moving a person's own playlists, so playlists you merely follow there aren't offered.
 
 While SkewPlay runs, it looks about once a day for new albums and singles of the artists you follow on either service, and lists them under Library, New releases. YouTube Music's artist pages only give the year, so the first look at an artist there just remembers what is already out. What was found is kept in `releases.json` in the data folder. The code is in `src/transfer.rs` and `src/releases.rs`.
+
+## Smart playlists and song info
+
+Smart playlists (Library) fill themselves by mood, speed, how often a song is played and where it comes from. Eight are ready-made, and each can be changed or deleted. SkewPlay hears the speed and mood itself (`src/feel.rs`): files on this PC and downloads are listened to quietly in the background, streamed songs while they play, and the result is kept in `song-feel.json`. Spotify plays its songs outside SkewPlay, so those have neither. The rules are in `src/smart.rs`, the lists in `smart-playlists.json`, the pages in `src/ui/smart.rs`.
+
+"Edit song info…" in the menu of a song on this PC changes the title, artist, album, year, track, genre and cover inside the file (`src/ui/songedit.rs`, `src/songinfo.rs`). "Look it up" fills them in from YouTube Music, and nothing is written before Save. Saving works on a copy, which only takes the song's place once it is complete, so a save that fails leaves the song as it was.
 
 ## Listening, downloads and upkeep
 

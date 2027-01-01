@@ -157,6 +157,7 @@ pub struct Status {
     pub error: String,
     pub effects: Effects,
     pub crossfade: f32,
+    pub mixing: bool,
     pub shape: Shape,
 }
 /// How songs are played.
@@ -190,6 +191,8 @@ pub struct Settings {
     pub effects: Effects,
     /// Seconds one song takes to fade into the next; 0 plays them one after the other.
     pub crossfade: f32,
+    /// Songs go over into each other on the beat, as it suits the two of them.
+    pub mixing: bool,
     pub shape: Shape,
 }
 impl Default for Settings {
@@ -199,12 +202,15 @@ impl Default for Settings {
             volume: 0.8,
             effects: Effects::default(),
             crossfade: 0.,
+            mixing: false,
             shape: Shape::default(),
         }
     }
 }
 /// The longest crossfade offered.
 pub const MAX_CROSSFADE: f32 = 12.;
+/// How Spotify's own player goes over from song to song, for it mixes them itself: seconds, or 0.
+pub fn elsewhere(crossfade: f32, mixing: bool) -> f32 { if mixing && crossfade < 1. { 6. } else if crossfade < 1. { 0. } else { crossfade } }
 
 #[cfg(feature = "desktop")]
 mod dsp {
@@ -434,6 +440,8 @@ mod dsp {
         settings: Effects,
         processor: Processor,
         ear: crate::stress::Listener,
+        /// For the visualizer.
+        eye: crate::spectrum::Ear,
         /// Evens out the headphones in use.
         headphones: crate::presets::Stage,
         pending: Vec<f32>,
@@ -449,6 +457,7 @@ mod dsp {
             let headphones = crate::presets::Stage::new(source.sample_rate());
             Self {
                 ear,
+                eye: Default::default(),
                 headphones,
                 source,
                 shared,
@@ -481,6 +490,7 @@ mod dsp {
                     *self.pending.get(1).unwrap_or(&self.pending[0]),
                 ];
                 self.ear.hear(input);
+                self.eye.hear(input, self.source.sample_rate());
                 let output = self.processor.frame(self.headphones.frame(input));
                 self.pending[0] = output[0];
                 if self.pending.len() > 1 {

@@ -112,7 +112,7 @@ fn most(all: &[f64]) -> Option<usize> { all.iter().enumerate().filter(|(_, v)| *
 /// The artist a song counts for. A credit to several goes to the first ones of them who have
 /// songs under that name alone, as "Coldplay" of "Coldplay, Beyoncé" does; "Simon & Garfunkel" or
 /// "Tyler, The Creator" never have any under a part of their name, and stay whole.
-fn lead<'a>(credit: &'a str, known: &std::collections::HashSet<String>) -> &'a str {
+pub fn lead<'a>(credit: &'a str, known: &std::collections::HashSet<String>) -> &'a str {
     let mut ends: Vec<usize> = [", ", " & ", " feat. ", " ft. ", " x ", " and "].iter().flat_map(|s| credit.match_indices(s).map(|(i, _)| i)).collect();
     ends.sort_unstable();
     ends.into_iter().rev().map(|i| &credit[..i]).find(|name| known.contains(&name.to_lowercase())).unwrap_or(credit)

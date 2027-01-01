@@ -5,11 +5,21 @@ pub mod spotify;
 #[cfg(feature = "desktop")]
 pub mod files;
 #[cfg(feature = "desktop")]
+pub mod find;
+#[cfg(feature = "desktop")]
+pub mod foryou;
+#[cfg(feature = "desktop")]
 pub mod stats;
 #[cfg(feature = "desktop")]
 pub mod releases;
 #[cfg(feature = "desktop")]
+pub mod visual;
+#[cfg(feature = "desktop")]
 pub mod transfer;
+#[cfg(feature = "desktop")]
+pub mod smart;
+#[cfg(feature = "desktop")]
+pub mod songedit;
 #[cfg(feature = "desktop")]
 pub mod headphones;
 #[cfg(feature = "desktop")]
@@ -28,6 +38,8 @@ pub mod float_lyrics;
 pub mod full;
 pub mod home;
 pub mod keys;
+#[cfg(feature = "desktop")]
+pub mod cards;
 pub mod kinetic;
 mod solid;
 mod words_wall;
@@ -154,6 +166,10 @@ impl SkewPlay {
                         "spotify" => self.spotify_page(ui),
                         #[cfg(feature = "desktop")]
                         "releases" => self.releases_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "smart" => self.smart_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "smart-list" => self.smart_list_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });
@@ -173,7 +189,7 @@ pub(crate) fn page_header(ui: &mut egui::Ui, title: &str, caption: Option<&str>,
     });
     if let Some(caption) = caption {
         ui.add_space(space::XXS);
-        ui.label(text(caption, Type::Label));
+        if crate::script::needs(caption) { crate::script::label(ui, caption, &crate::theme::font(Type::Label), crate::theme::default_color(Type::Label), egui::Sense::hover()); } else { ui.label(text(caption, Type::Label)); }
     }
     ui.add_space(space::XL);
 }

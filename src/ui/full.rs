@@ -57,6 +57,11 @@ impl SkewPlay {
                         let tall = (ctx.content_rect().bottom() - below - space::L).max(160.);
                         egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
                             ui.set_width(500.);
+                            // While the visualizer has the stage, its looks come first.
+                            #[cfg(feature = "desktop")]
+                            let visual = self.visual_wanted(ctx);
+                            #[cfg(feature = "desktop")]
+                            if visual { self.visual_menu(ui); buttons::menu_separator(ui); }
                             buttons::menu_heading(ui, "Lyrics style");
                             let styles: Vec<Style> = Style::all().collect();
                             ui.columns(3, |sides| for (side, styles) in sides.iter_mut().zip(styles.chunks(styles.len().div_ceil(3))) {
@@ -103,6 +108,8 @@ impl SkewPlay {
                                 let mut delay = self.sound_delay();
                                 if buttons::value_slider(ui, "Sound delay", &mut delay, 0.0..=500.0, " ms", 300.) { self.set_sound_delay((delay / 10.).round() * 10.); }
                             }).response.tip("For wireless headphones and speakers, which play a moment late: raise it until the words match. Remembered for this output.");
+                            #[cfg(feature = "desktop")]
+                            if !visual { self.visual_menu(ui); }
                             buttons::menu_separator(ui);
                             #[cfg(feature = "desktop")]
                             if self.snapshot.current.is_some() && buttons::menu_item(ui, Some(Icon::Edit), "Time the words yourself…").clicked() { ui.close(); self.start_tapping(); }
@@ -113,6 +120,8 @@ impl SkewPlay {
                             if buttons::menu_item(ui, Some(Icon::Refresh), again).clicked() { self.fetch_lyrics(true); ui.close(); }
                         });
                     });
+                    #[cfg(feature = "desktop")]
+                    { self.visual_button(ctx, ui); self.cards_button(ctx, ui); }
                     if let Some(note) = self.translation_note() {
                         ui.add(egui::Label::new(text(note, Type::Caption)).truncate());
                         if !self.translate_error.is_empty() && buttons::pill(ui, None, "Try again", Kind::Ghost, Vec2::new(0., size::HIT)).clicked() { self.set_translation(true, None); }
@@ -148,7 +157,12 @@ impl SkewPlay {
         let resting = resting || self.alone_resting();
         let away = ctx.animate_bool_with_time(egui::Id::new("now-rest"), resting, if self.live { 0.45 } else { 0. });
         if fullscreen && away > 0.9 && resting { ctx.set_cursor_icon(egui::CursorIcon::None); }
-        self.background(ctx, screen, &[]);
+        #[cfg(feature = "desktop")]
+        let visual = self.visual_step(ctx);
+        #[cfg(not(feature = "desktop"))]
+        let visual = 0.;
+        // Nothing under it can be seen, so it isn't drawn.
+        if visual < 1. { self.background(ctx, screen, &[]); }
         let ends = tools_ends(self.look, &shell);
         // A click on these is for them and never for the song.
         let tabs = Rect::from_min_size(Pos2::new(shell.page.left() + shell.side, shell.head.bottom() + space::M), Vec2::new(210., 40.));
@@ -156,7 +170,9 @@ impl SkewPlay {
         // Buttons take clicks a little beside them too.
         let floats = if away > 0.5 { [Rect::NOTHING; 3] } else { [ends.0.union(ends.1).expand(4.).union(shell.head), shell.dock, if tabbed { tabs } else { Rect::NOTHING }].map(|r| if r.is_positive() { r.expand(8.) } else { r }) };
         if self.on_stage(ctx) {
-            self.living_cover(ctx, screen, self.lyrics_style == Style::Wall);
+            if visual < 1. { self.living_cover(ctx, screen, self.lyrics_style == Style::Wall); }
+            #[cfg(feature = "desktop")]
+            if visual > 0. { self.visual_view(ctx, screen); }
             self.lyrics_stage(ctx, screen, &shell, away);
             // A click on a line of a list goes there, so in the window it doesn't pause as well.
             if self.lyrics_style.moves() || fullscreen { self.tap_on(ctx, screen, &floats); }
@@ -216,7 +232,10 @@ impl SkewPlay {
         self.lyrics_as(ctx, words, now, false, here, rise * (1. - here));
     }
     fn lyrics_as(&mut self, ctx: &egui::Context, words: Rect, style: Style, leaving: bool, shown: f32, lower: f32) {
-        if shown <= 0.004 { return; }
+        // The visualizer has the stage instead, or is on its way there.
+        #[cfg(feature = "desktop")]
+        let shown = shown * (1. - self.visual.shown);
+        if shown <= 0.004 { self.light_sheet = false; return; }
         let words = words.translate(Vec2::new(0., lower));
         let name = match (style, leaving) { (Style::Thread, _) => "thread-lyrics", (Style::Floating, _) => "immersive-lyrics", (_, false) => "moving-lyrics", (_, true) => "moving-lyrics-before" };
         Self::region(ctx, name, words, egui::Margin::ZERO, |ui| {
@@ -334,6 +353,8 @@ impl SkewPlay {
             }
             // What the line means, or what is sung next. The lists show both themselves.
             if !self.lyrics_style.moves() { return; }
+            #[cfg(feature = "desktop")]
+            if self.visual.shown > 0.5 { return; }
             let Some(lyrics) = self.lyrics.as_ref().filter(|l| l.synced) else { return };
             let now = lyrics::active_index(&lyrics.lines, self.lyrics_time());
             let meant = now.and_then(|i| self.under(i)).map(|w| (w.replace('\n', "  ·  "), color::TEXT));

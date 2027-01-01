@@ -211,6 +211,7 @@ impl SkewPlay {
         self.together.asks.clear();
         self.together.starting = None;
         self.together.speed(None);
+        native::shared(false);
         let inside = joined.inside;
         let back = self.together.before.take();
         let own = back.as_ref().is_some_and(|b| !b.queue.tracks.is_empty());
@@ -291,8 +292,11 @@ impl SkewPlay {
         let (own, place) = (self.own_sound(), self.position());
         let fingerprint = self.queue.fingerprint();
         let s = &self.snapshot;
-        let coming = s.pending.as_ref().filter(|p| s.preparing && s.current.as_ref().is_none_or(|c| c.id != p.id));
+        // One that follows by itself is made ready while the song before still plays to its end.
+        let coming = s.pending.as_ref().filter(|p| s.preparing && !(self.auto_started && s.playing && !s.finished) && s.current.as_ref().is_none_or(|c| c.id != p.id));
         let song = coming.or(s.current.as_ref()).map(talk::song);
+        let early = s.playing && coming.is_none() && self.auto_started && self.queue.current().zip(s.current.as_ref()).is_some_and(|(next, now)| next.id != now.id);
+        let fingerprint = fingerprint ^ early as u64;
         let Some(j) = &mut self.together.room else { return };
         let moving = coming.is_none() && s.playing && !s.waiting && !s.preparing && !s.finished;
         let now = talk::now(Now {
@@ -304,6 +308,7 @@ impl SkewPlay {
             length: if coming.is_some() || s.duration <= 0. { song.as_ref().map_or(0., crate::presentation::seconds) } else { s.duration },
             song,
         });
+        native::shared(j.room.people().len() > 1);
         let same = |a: &Now, b: &Now| (a.song.as_ref().map(|t| &t.id), a.playing, a.moving, a.speed, a.length) == (b.song.as_ref().map(|t| &t.id), b.playing, b.moving, b.speed, b.length);
         let apart = (j.told.place(now.at) - now.position).abs();
         // Small steps of the place only now and then, so that friends aren't sent back and forth.
@@ -313,7 +318,7 @@ impl SkewPlay {
         }
         if j.told_queue != Some(fingerprint) {
             j.told_queue = Some(fingerprint);
-            let songs: Vec<_> = self.queue.ahead().into_iter().skip(1).take(talk::QUEUE).collect();
+            let songs: Vec<_> = self.queue.ahead().into_iter().skip(!early as usize).take(talk::QUEUE).collect();
             j.room.queued(songs);
         }
     }

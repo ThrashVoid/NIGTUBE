@@ -12,7 +12,7 @@ use crate::{hold::Hold, model::Track};
 use player::{Exit, Launch, Running};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{sync::{atomic::{AtomicBool, AtomicU64, Ordering::SeqCst}, mpsc, Mutex, OnceLock}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::{sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst}, mpsc, Mutex, OnceLock}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -156,7 +156,7 @@ impl Live {
         let p = self.position + self.at.filter(|_| on).map_or(0., |at| at.elapsed().as_secs_f64());
         if self.duration > 0. { p.min(self.duration) } else { p }
     }
-    fn near_end(&self) -> bool { self.duration > 0. && self.place() > self.duration - 3. }
+    fn near_end(&self, fade: f64) -> bool { self.duration > 0. && self.place() > self.duration - 3. - fade }
 
     /// Takes in one event of the player's. `now` is the time in milliseconds.
     fn hear(&mut self, event: &Value, now: i64, plan: &Plan) -> Then {
@@ -175,7 +175,7 @@ impl Live {
             if self.away { self.stop_here(); self.playing = false; }
         }
         let status = event["status"].as_str();
-        let ending = self.near_end();
+        let ending = self.near_end(0.);
         let mut then = Then::Show;
         if event["item"].is_object() { match self.item(&event["item"], status, plan) { Some(t) => then = t, None => return Then::Nothing } }
         // Words about the song before the one that was asked for.
@@ -225,7 +225,7 @@ impl Live {
             if length > 0. { self.duration = length; }
             return Some(Then::Show);
         }
-        let by_itself = self.near_end() && self.playing;
+        let by_itself = self.near_end(FADE.load(SeqCst) as f64) && self.playing;
         let track = read(item);
         if !by_itself {
             // Picked in another of Spotify's apps, if it plays.
@@ -470,6 +470,12 @@ fn tell(command: Value) {
     command["type"] = "command".into();
     if let Some(engine) = &*ENGINE.hold() { let _ = engine.send(Do::Tell(command)); }
 }
+/// Starts the player again with new settings, once they have been left alone for a moment.
+pub fn restart_soon() {
+    static ASKED: AtomicU32 = AtomicU32::new(0);
+    let asked = ASKED.fetch_add(1, SeqCst) + 1;
+    std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(700)); if ASKED.load(SeqCst) == asked { restart(); } });
+}
 pub fn restart() { if let Some(engine) = &*ENGINE.hold() { let _ = engine.send(Do::Restart); } }
 /// Closes the player.
 pub fn quit() { if let Some(engine) = &*ENGINE.hold() { let _ = engine.send(Do::Quit); } }
@@ -492,6 +498,13 @@ pub fn wake() {
     });
 }
 
+/// Seconds before a song's end at which the player now running begins the next one.
+static FADE: AtomicU32 = AtomicU32::new(0);
+fn fade(audio: &crate::audio::Status) -> f32 {
+    let fade = crate::audio::elsewhere(audio.crossfade, audio.mixing);
+    FADE.store(fade.ceil() as u32, SeqCst);
+    fade
+}
 /// Runs the player until it isn't needed, starting it again when it fails.
 fn run(rx: &mpsc::Receiver<Do>) -> Status {
     let (mut failures, mut renew) = (0, false);
@@ -502,7 +515,7 @@ fn run(rx: &mpsc::Receiver<Do>) -> Status {
         let Some(key) = secret("soloist") else { return Status::Off };
         let now = crate::native::snapshot();
         let began = Instant::now();
-        let end = Running::start(&exe, &Launch { name: name(), key: &key, volume: now.volume, quality: settings().quality, even: now.audio.shape.even }).and_then(|player| attend(player, rx));
+        let end = Running::start(&exe, &Launch { name: name(), key: &key, volume: now.volume, quality: settings().quality, even: now.audio.shape.even, fade: fade(&now.audio), mixing: now.audio.mixing }).and_then(|player| attend(player, rx));
         match end {
             Ok(Close::Rest) => return Status::Off,
             Ok(Close::Again) => {
