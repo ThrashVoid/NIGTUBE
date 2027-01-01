@@ -54,7 +54,12 @@ impl Default for State {
         Self { period: asked.unwrap_or(Period { year, month }), follower: Default::default(), on: stats::on(), asked: None, shown: None, hero: None, more: false, opening: false, playing: None, saving: None, music: true, saved: None, news: mpsc::channel() }
     }
 }
-impl State { pub fn covers_window(&self) -> bool { self.playing.is_some() } }
+impl State {
+    pub fn covers_window(&self) -> bool { self.playing.is_some() }
+    /// A video is being made, between the window's own pictures. It goes on behind other windows.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn saves(&self) -> bool { self.saving.is_some() }
+}
 
 /// Previews make the recap's video instead of a picture of the window: --preview-film <file>.
 fn film_asked() -> Option<PathBuf> { let mut args = std::env::args().skip_while(|a| a != "--preview-film"); args.next()?; args.next().map(Into::into) }
