@@ -53,6 +53,7 @@ pub mod services;
 #[cfg(feature = "desktop")]
 pub mod places;
 pub mod rows;
+pub(crate) mod equalizer;
 pub mod settings;
 pub mod shell;
 pub mod thread_lyrics;
@@ -175,6 +176,8 @@ impl SkewPlay {
                         "smart-list" => self.smart_list_page(ui),
                         _ => self.collection_page(ui),
                     }
+                    // The last of it comes to rest clear of the dock.
+                    ui.add_space(space::XXL);
                 });
             });
         });

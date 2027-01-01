@@ -558,42 +558,6 @@ pub fn value_slider_from(ui: &mut egui::Ui, label: &str, value: &mut f32, range:
     changed
 }
 
-/// Vertical, zero-centred equalizer band slider.
-pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f32>, height: f32, label: &str) -> egui::Response {
-    let (r, mut response) = ui.allocate_exact_size(Vec2::new(size::HIT, height), egui::Sense::click_and_drag());
-    let enabled = ui.is_enabled() && response.enabled();
-    let (lo, hi) = (*range.start(), *range.end());
-    let track = Rect::from_center_size(r.center(), Vec2::new(4., r.height() - 12.));
-    let to_y = |v: f32| track.bottom() - (v - lo) / (hi - lo) * track.height();
-    if enabled && (response.dragged() || response.clicked()) {
-        if let Some(p) = response.interact_pointer_pos() {
-            let v = lo + ((track.bottom() - p.y) / track.height()).clamp(0., 1.) * (hi - lo);
-            let v = (v * 2.).round() / 2.;
-            if (v - *value).abs() > f32::EPSILON { *value = v; response.mark_changed(); }
-        }
-    }
-    if enabled && response.double_clicked() { *value = 0.; response.mark_changed(); }
-    let hover = ui.ctx().animate_bool_with_time(response.id.with("eq-hover"), enabled && (response.hovered() || response.dragged()), ui.style().animation_time);
-    let p = ui.painter();
-    p.rect_filled(track, 2., if enabled { color::STROKE_STRONG } else { color::STROKE });
-    let zero = to_y(0.);
-    p.hline(Rect::from_center_size(Pos2::new(track.center().x, zero), Vec2::new(14., 1.)).x_range(), zero, Stroke::new(1_f32, color::CONTROL));
-    let y = to_y(*value);
-    let fill = if enabled { icons::lerp(Color32::from_gray(214), crate::theme::accent(ui.ctx()), 0.6 + 0.4 * hover) } else { color::TEXT_DISABLED };
-    p.rect_filled(Rect::from_min_max(Pos2::new(track.left(), y.min(zero)), Pos2::new(track.right(), y.max(zero))), 2., fill);
-    let knob = Pos2::new(track.center().x, y);
-    p.circle_filled(knob + Vec2::new(0., 1.), 7.5, Color32::from_black_alpha(80));
-    p.circle_filled(knob, 7. + hover, if enabled { Color32::WHITE } else { Color32::from_gray(120) });
-    if enabled && response.has_focus() {
-        let delta = ui.input(|i| (i.key_pressed(egui::Key::ArrowUp) as i32 - i.key_pressed(egui::Key::ArrowDown) as i32) as f32);
-        if delta != 0. { *value = (*value + delta * 0.5).clamp(lo, hi); response.mark_changed(); }
-        p.circle_stroke(knob, 7. + FOCUS_GAP + FOCUS_WIDTH, Stroke::new(FOCUS_WIDTH, color::FOCUS));
-    }
-    response.widget_info(|| egui::WidgetInfo::slider(enabled, *value as f64, label));
-    let response = response.tip(format!("{label}: {:+.1} dB · double-click to reset", *value));
-    if enabled { response.on_hover_cursor(egui::CursorIcon::ResizeVertical) } else { response }
-}
-
 /// A key named in a hint ("Ctrl K", "Esc"): bolder text, with no box around it.
 pub fn keycap(ui: &mut egui::Ui, label: &str) -> egui::Response {
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font(Type::Overline), color::TEXT_2);

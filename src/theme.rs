@@ -103,6 +103,8 @@ pub mod color {
     /// Cards on a glass pane: smoked glass, a 16 % dark film with a light rim instead of an
     /// opaque fill. It only darkens the pane, so text contrast rises.
     pub const GLASS_CARD: Color32 = Color32::from_rgba_premultiplied(2, 2, 3, 40);
+    /// Darkens the glass of menus and dialogs, so that words on it stay clear over any page.
+    pub const SMOKE: Color32 = Color32::from_rgba_premultiplied(11, 11, 13, 130);
     /// Light rim on glass cards, menus and dialogs.
     pub const GLASS_RIM: Color32 = Color32::from_rgba_premultiplied(36, 36, 38, 36);
 }
@@ -129,9 +131,8 @@ pub fn set_glass(ctx: &egui::Context, on: bool) {
     });
 }
 
-/// Fill for menus, dialogs, toasts and other floating panels. These float above text, and
-/// egui cannot blur what is beneath them, so a see-through fill would show the words behind
-/// through their own. They stay opaque in glass too and take the glass rim instead.
+/// Fill for menus, dialogs, toasts and other floating panels. With glass on, whatever is filled
+/// with it is turned into a pane that blurs what is under it once the frame is laid out.
 pub fn raised() -> Color32 { color::RAISED }
 /// Outline for floating panels.
 pub fn rim() -> Color32 { if glass() { color::GLASS_RIM } else { color::STROKE_STRONG } }

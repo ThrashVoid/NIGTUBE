@@ -12,7 +12,7 @@ pub enum Icon {
     /// The visualizer, and a picture of a line to share.
     Visual, Card,
     /// What was heard, and what was counted.
-    Clock, Bars,
+    Clock, Bars, Headphones,
 }
 pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
     let at = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
@@ -61,6 +61,11 @@ pub fn paint(p: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
         Icon::Clock => {
             arc(0.5, 0.5, 0.37, 0., std::f32::consts::TAU);
             poly(&[(0.5, 0.28), (0.5, 0.52), (0.66, 0.61)]);
+        }
+        Icon::Headphones => {
+            arc(0.5, 0.52, 0.36, std::f32::consts::PI, std::f32::consts::TAU);
+            for x in [0.14, 0.86] { line((x, 0.52), (x, 0.62)); }
+            for x in [0.2, 0.8] { line((x, 0.62), (x, 0.8)); }
         }
         Icon::Bars => for (x, top) in [(0.2, 0.55), (0.5, 0.2), (0.8, 0.4)] { line((x, 0.82), (x, top)); },
         Icon::Back => poly(&[(0.62, 0.18), (0.3, 0.5), (0.62, 0.82)]),

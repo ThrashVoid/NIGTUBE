@@ -1,9 +1,8 @@
-//! The headphones in use: their row in Settings and in Audio & effects, and the window to
-//! choose them in.
+//! The headphones in use: following the output they are on, and the window to choose them in.
 use super::overlays::{dialog_frame, dialog_title, SCROLL};
-use crate::buttons::{self, Kind};
+use crate::buttons;
 use crate::presets::{self, Entry};
-use crate::theme::{self, color, font, radius, size, space, text, Type};
+use crate::theme::{self, color, font, radius, space, text, Type};
 use crate::SkewPlay;
 use eframe::egui::{self, Color32, Pos2, Vec2};
 
@@ -22,48 +21,6 @@ impl SkewPlay {
         // Spotify's player keeps its sound to itself, so there are no beats to follow.
         self.lights.follow(colors, playing, !self.snapshot.spotify, delay);
         if let Some(rest) = self.lights.lingers() { ctx.request_repaint_after(rest + std::time::Duration::from_millis(50)); }
-    }
-    pub(crate) fn headphone_row(&mut self, ui: &mut egui::Ui) {
-        let h = &mut self.headphones;
-        ui.label(text("Headphones", Type::BodyStrong));
-        ui.add_space(space::S);
-        if h.output().is_empty() {
-            note(ui, "Play a song first. Then choose your model here, and its sound is evened out.");
-            return;
-        }
-        let choice = h.choice().cloned();
-        let (mut on, mut ask, mut remove) = (choice.as_ref().is_some_and(|c| c.on), false, false);
-        let before = on;
-        match &choice {
-            None => {
-                ask = buttons::pill(ui, None, "Choose your headphones", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked();
-                note(ui, "Ready equalizer settings that even out how your model sounds, remembered for each output.");
-            }
-            Some(c) => {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::L;
-                    if let Some(curve) = &h.curve { graph(ui, curve, on); }
-                    ui.vertical(|ui| {
-                        ui.add(egui::Label::new(text(&c.model, Type::Body)).truncate());
-                        if !c.variant.is_empty() { ui.label(text(&c.variant, Type::Caption)); }
-                        ui.label(text(format!("By {}", h.credit), Type::Caption));
-                        ui.add_space(space::S);
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = space::S;
-                            let word = if on { "On" } else { "Off" };
-                            buttons::switch(ui, &mut on, word);
-                            ui.add_space(space::S);
-                            ask = buttons::pill(ui, None, "Change", Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
-                            remove = buttons::pill(ui, None, "Remove", Kind::Ghost, Vec2::new(0., size::HIT)).clicked();
-                        });
-                    });
-                });
-                note(ui, &format!("For {}. Songs play a little quieter with it, so that nothing distorts.", h.output()));
-            }
-        }
-        if on != before { h.turn(on); }
-        if remove { h.choose(None); }
-        if ask { h.ask(); }
     }
     pub(crate) fn headphone_dialog(&mut self, ctx: &egui::Context) {
         let Some(picker) = &mut self.headphones.picker else { return };
@@ -121,20 +78,6 @@ fn model(ui: &mut egui::Ui, e: Entry) -> bool {
     theme::paint_line(p, Pos2::new(r.left() + 12., r.top() + 35.), egui::Align2::LEFT_CENTER, &format!("By {}", e.credit()), font(Type::Caption), color::TEXT_2, r.width() - 24.);
     buttons::focus_ring(ui, &response, r, radius::M);
     response.clicked()
-}
-/// What the settings raise and lower, from the lowest pitch to the highest.
-fn graph(ui: &mut egui::Ui, curve: &presets::Curve, on: bool) {
-    let (r, _) = ui.allocate_exact_size(Vec2::new(170., 84.), egui::Sense::hover());
-    let p = ui.painter();
-    p.rect(r, radius::M, theme::card().0, egui::Stroke::new(1_f32, theme::card().1), egui::StrokeKind::Inside);
-    let inner = r.shrink(10.);
-    // The middle of the picture is the curve's own, as the whole sits lower to leave room.
-    let all: Vec<f32> = (0..=60).map(|i| curve.response(20. * 1000f32.powf(i as f32 / 60.))).collect();
-    let (low, high) = all.iter().fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(*v), b.max(*v)));
-    let (middle, span) = ((low + high) * 0.5, (high - low).max(12.));
-    let points: Vec<Pos2> = all.iter().enumerate().map(|(i, v)| Pos2::new(egui::lerp(inner.x_range(), i as f32 / 60.), inner.center().y - (v - middle) / span * inner.height())).collect();
-    for x in [1. / 3., 2. / 3.] { let x = egui::lerp(inner.x_range(), x); p.line_segment([Pos2::new(x, inner.top()), Pos2::new(x, inner.bottom())], egui::Stroke::new(1_f32, color::STROKE)); }
-    p.line(points, egui::Stroke::new(2_f32, if on { theme::accent(ui.ctx()) } else { color::TEXT_3 }));
 }
 fn logo(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::new("opra-logo");

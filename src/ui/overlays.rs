@@ -58,12 +58,6 @@ fn queue_heading(ui: &mut egui::Ui, title: &str, gap: bool) {
     ui.add_space(space::XS);
 }
 
-fn section(ui: &mut egui::Ui, title: &str) {
-    ui.add_space(space::S);
-    ui.label(text(title, Type::Subhead));
-    ui.add_space(space::S);
-}
-
 /// The room that what scrolls leaves for its bar.
 pub(super) const SCROLL: f32 = 16.;
 
@@ -186,6 +180,9 @@ impl SkewPlay {
                     let played = cursor.is_some_and(|c| index < c);
                     let dragged = *queue_drag == Some(index);
                     let (r, response) = ui.allocate_exact_size(Vec2::new(ui.available_width(), size::ROW), egui::Sense::click_and_drag());
+                    // The rows go out towards the foot of the list, where more of them follow.
+                    let last = index + 1 == tracks.len();
+                    ui.set_opacity(if last { 1. } else { ((ui.clip_rect().bottom() - r.center().y) / size::ROW + 0.1).clamp(0., 1.) });
                     let pointer_in = ui.rect_contains_pointer(r);
                     buttons::surface(ui, r, &response, current || dragged, radius::M);
                     if response.drag_started() { *queue_drag = Some(index); }
@@ -265,168 +262,6 @@ impl SkewPlay {
         if buttons::value_slider_from(ui, "Speed", &mut speed, audio::SPEEDS, "×", width, Some(1.)) {
             let speed = (speed * 20.).round() / 20.;
             if speed != self.snapshot.audio.shape.speed { self.reshape(|s| s.speed = speed); }
-        }
-    }
-
-    pub(crate) fn audio_panel(&mut self, ctx: &egui::Context) {
-        #[cfg(all(windows, feature = "desktop"))]
-        if embedded::active() {
-            let mut open = self.audio_settings;
-            let anchor = if self.full_player { egui::Align2::RIGHT_TOP } else { egui::Align2::LEFT_TOP };
-            let offset = if self.full_player { [-28., 88.] } else { [(ctx.content_rect().width() * 0.16).clamp(212., 248.) + 24., 88.] };
-            egui::Window::new("Online audio").order(egui::Order::Foreground).title_bar(false).anchor(anchor, offset).default_width(360.).resizable(false).collapsible(false).show(ctx, |ui| {
-                dialog_title(ui, "Online audio", "Streaming uses the embedded player", &mut open);
-                ui.label("Streaming uses your browser player and its Windows sound output.");
-                ui.add_space(space::S);
-                ui.label(text("SkewPlay's equalizer and device selector remain available for downloaded songs.", Type::Label));
-                ui.add_space(space::M);
-                self.speed_slider(ui, 320.);
-                ui.add_space(space::L);
-                if buttons::pill(ui, None, "Windows sound settings ↗", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
-            });
-            self.audio_settings = open;
-            return;
-        }
-        let mut open = self.audio_settings;
-        #[cfg(feature = "desktop")]
-        if self.snapshot.spotify {
-            let modal = egui::Modal::new(egui::Id::new("spotify-audio")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-                ui.set_width(440.);
-                dialog_title(ui, "Audio & effects", "Spotify plays through its own player", &mut open);
-                super::spotify::spotify_quality(ui);
-                ui.add_space(space::L);
-                let mut even = self.snapshot.audio.shape.even;
-                if buttons::switch(ui, &mut even, "Even volume between songs").changed() { self.reshape(|s| s.even = even); }
-                ui.add_space(space::L);
-                ui.add(egui::Label::new(text("The equalizer and speed work for all other music. Spotify's player fades its songs itself, as Settings say. Its sound goes to the output Windows uses.", Type::Label)).wrap());
-                ui.add_space(space::M);
-                if buttons::pill(ui, None, "Windows sound settings", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() { let _ = webbrowser::open("ms-settings:sound"); }
-            });
-            self.audio_settings = open && !modal.should_close();
-            return;
-        }
-        let mut changed = false;
-        let modal = egui::Modal::new(egui::Id::new("audio-effects")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-            ui.set_width(580. + SCROLL);
-            #[cfg(feature = "desktop")]
-            native::devices_shown();
-            // A dialog is offered 400 points of height unless told otherwise.
-            ui.set_max_height(ctx.content_rect().height() - 60.);
-            dialog_title(ui, "Audio & effects", "Output device and playback effects", &mut open);
-            // Scrolls when the window is too short for all of it.
-            egui::ScrollArea::vertical().auto_shrink([false, true]).max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
-            // The bar at the side stands beside what scrolls, not on it.
-            ui.set_max_width(ui.available_width() - SCROLL);
-            section(ui, "Output");
-            let status = self.snapshot.audio.clone();
-            let mut selected = status.selected.clone();
-            let default = status.devices.iter().find(|d| d.is_default).map(|d| d.name.as_str()).unwrap_or("No device");
-            let selected_name = if selected.is_empty() { format!("System default · {default}") } else { status.devices.iter().find(|d| d.id == selected).map(|d| d.name.clone()).unwrap_or("Disconnected output".into()) };
-            ui.horizontal(|ui| {
-                buttons::select(ui, 360., &selected_name, "Output device", |ui| {
-                    if buttons::select_option(ui, selected.is_empty(), &format!("System default · {default}")).clicked() { selected = String::new(); }
-                    for device in &status.devices {
-                        if buttons::select_option(ui, selected == device.id, &device.name).clicked() { selected = device.id.clone(); }
-                    }
-                });
-                if icons::button(ui, Icon::Refresh, "Refresh devices").clicked() {
-                    #[cfg(feature = "desktop")] native::refresh_outputs();
-                }
-                if buttons::link(ui, "Windows settings ↗").clicked() {
-                    #[cfg(feature = "desktop")] let _ = webbrowser::open("ms-settings:sound");
-                }
-            });
-            if selected != status.selected {
-                #[cfg(feature = "desktop")] native::output(selected);
-            }
-            ui.add_space(space::XS);
-            ui.label(text(if status.active.is_empty() { "No active output".to_string() } else { format!("Active output: {}", status.active) }, Type::Caption));
-            if !status.format.is_empty() { ui.label(text(&status.format, Type::Caption)); }
-            if !status.error.is_empty() { ui.label(text(&status.error, Type::Label).color(color::DANGER)); }
-            #[cfg(feature = "desktop")]
-            {
-                ui.add_space(space::L);
-                self.headphone_row(ui);
-            }
-            ui.add_space(space::XL);
-            ui.horizontal(|ui| {
-                self.speed_slider(ui, 340.);
-                ui.add_space(space::L);
-                let mut keep = self.snapshot.audio.shape.keep_pitch;
-                if buttons::switch(ui, &mut keep, "Keep the pitch").tip("Off, voices and instruments get higher when faster and lower when slower, like on a record player.").changed() { self.reshape(|s| s.keep_pitch = keep); }
-            });
-            ui.add_space(space::L);
-            ui.horizontal(|ui| {
-                ui.label(text("Effects", Type::Subhead));
-                ui.add_space(space::M);
-                let label = if self.audio_form.enabled { "On" } else { "Off" };
-                changed |= buttons::switch(ui, &mut self.audio_form.enabled, label).changed();
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if buttons::link(ui, "Reset").clicked() { self.audio_form = audio::Effects::default(); changed = true; }
-                    let preset = self.audio_form.preset.clone();
-                    let mut pick = None;
-                    buttons::select(ui, 170., &preset, "Preset", |ui| {
-                        for name in audio::PRESETS { if buttons::select_option(ui, preset == name, name).clicked() { pick = Some(name); } }
-                    });
-                    if let Some(name) = pick { self.audio_form = audio::Effects::preset(name); changed = true; }
-                    ui.label(text("Preset", Type::Caption));
-                });
-            });
-            ui.add_space(space::M);
-            ui.add_enabled_ui(self.audio_form.enabled, |ui| {
-                egui::Frame::NONE.fill(theme::card().0).stroke(egui::Stroke::new(1_f32, theme::card().1)).corner_radius(radius::L).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
-                    let inner = ui.available_width();
-                    ui.set_width(inner);
-                    changed |= buttons::value_slider_from(ui, "Preamp", &mut self.audio_form.preamp, -18.0..=6.0, " dB", inner, Some(0.));
-                    ui.add_space(space::S);
-                    ui.horizontal(|ui| {
-                        let band_w = inner / 10.;
-                        ui.spacing_mut().item_spacing.x = 0.;
-                        for (i, label) in ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"].iter().enumerate() {
-                            ui.allocate_ui_with_layout(Vec2::new(band_w, 156.), Layout::top_down(Align::Center), |ui| {
-                                ui.set_width(band_w);
-                                ui.spacing_mut().item_spacing.y = space::XS;
-                                ui.label(text(format!("{:+.1}", self.audio_form.bands[i]), Type::Caption));
-                                changed |= buttons::eq_slider(ui, &mut self.audio_form.bands[i], -12.0..=12.0, 112., &format!("{label} Hz")).changed();
-                                ui.label(text(*label, Type::Caption).color(color::TEXT_2));
-                            });
-                        }
-                    });
-                });
-                ui.add_space(space::M);
-                let col = (ui.available_width() - space::XL) * 0.5;
-                egui::Grid::new("effects_knobs").num_columns(2).spacing([space::XL, space::XS]).show(ui, |ui| {
-                    changed |= buttons::value_slider(ui, "Bass", &mut self.audio_form.bass, 0.0..=12.0, " dB", col);
-                    changed |= buttons::value_slider(ui, "Treble", &mut self.audio_form.treble, 0.0..=12.0, " dB", col);
-                    ui.end_row();
-                    changed |= buttons::value_slider(ui, "Voice clarity", &mut self.audio_form.voice, 0.0..=6.0, " dB", col);
-                    changed |= buttons::value_slider(ui, "Stereo width", &mut self.audio_form.width, 0.0..=1.0, "", col);
-                    ui.end_row();
-                    changed |= buttons::value_slider(ui, "Reverb", &mut self.audio_form.reverb, 0.0..=0.5, "", col);
-                    ui.end_row();
-                });
-                ui.add_space(space::S);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = space::XL;
-                    changed |= buttons::switch(ui, &mut self.audio_form.stabilizer, "Stabilize volume").changed();
-                    changed |= buttons::switch(ui, &mut self.audio_form.night, "Night mode").changed();
-                    changed |= buttons::switch(ui, &mut self.audio_form.limiter, "Peak limiter").changed();
-                });
-            });
-            ui.add_space(space::M);
-            ui.add(egui::Label::new(text("These apply to streamed songs and downloads. A song that only plays in the online player uses the Windows sound output instead.", Type::Caption)).wrap());
-            });
-        });
-        if modal.should_close() { open = false; }
-        self.audio_settings = open;
-        if changed {
-            if audio::PRESETS.contains(&self.audio_form.preset.as_str()) {
-                let mut preset = audio::Effects::preset(&self.audio_form.preset);
-                preset.enabled = self.audio_form.enabled;
-                if preset != self.audio_form { self.audio_form.preset = "Custom".into(); }
-            }
-            #[cfg(feature = "desktop")]
-            native::effects(self.audio_form.clone());
         }
     }
 

@@ -54,7 +54,7 @@ impl SkewPlay {
         if let Some(key) = pick.filter(|k| *k != tab) { self.open_spotify(key); return; }
         if tab == "playlists" {
             ui.add_space(space::M);
-            if buttons::pill(ui, Some(Icon::Shuffle), "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::Spotify); }
+            if buttons::pill(ui, None, "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::Spotify); }
         }
         ui.add_space(space::L);
         let view = &self.nav.view;

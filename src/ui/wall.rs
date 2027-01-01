@@ -209,7 +209,6 @@ impl SkewPlay {
     /// Title, artist, place in the song and the transport, from the foot of `r` upwards.
     fn big_controls(&mut self, ui: &mut egui::Ui, r: Rect, track: &Track, title: f32, play: f32, all: bool) {
         let ctx = ui.ctx().clone();
-        let accent = theme::accent(&ctx);
         let has_track = self.snapshot.current.is_some();
         let has_queue = has_track || !self.queue.tracks.is_empty();
         let row = r.bottom() - play * 0.5;
@@ -226,7 +225,7 @@ impl SkewPlay {
         if transport(&mut centred(ui, "large-previous", Pos2::new(x, y), size::HIT_L), -1, has_track, self.snapshot.playing).clicked() { self.skip(-1); }
         x += step * 0.65 + play * 0.5;
         let c = Pos2::new(x, y);
-        if play_button(&mut centred(ui, "large-play", c, play), play, accent, color::ON_PRIMARY, self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
+        if play_button(&mut centred(ui, "large-play", c, play), play, Color32::WHITE, theme::ink(&ctx), self.featured().is_some(), self.snapshot.playing).clicked() { self.play_pause(); }
         if self.loading() { loading_ring(ui, c, play * 0.5); }
         x += step * 0.65 + play * 0.5;
         if transport(&mut centred(ui, "large-next", Pos2::new(x, y), size::HIT_L), 1, has_track, self.snapshot.playing).clicked() { self.skip(1); }

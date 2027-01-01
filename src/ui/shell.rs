@@ -139,13 +139,13 @@ impl SkewPlay {
         let spotify = self.beside_spotify() && page != "search";
         match id {
             "spotify" => spotify,
-            "library" => !spotify && ["library", "files", "history", "stats", "collection", "smart", "smart-list"].contains(&page),
+            "library" => !spotify && ["library", "files", "history", "stats", "collection", "smart", "smart-list", "releases"].contains(&page),
             _ => page == id,
         }
     }
 
     /// The search field, with its suggestions under it.
-    fn search_field(&mut self, ui: &mut egui::Ui, field: Rect) {
+    pub(crate) fn search_field(&mut self, ui: &mut egui::Ui, field: Rect) {
         let ctx = ui.ctx().clone();
         let search_id = egui::Id::new("music-search");
         let mut submit = false;
@@ -168,12 +168,12 @@ impl SkewPlay {
         let round = field.height() * 0.5;
         ui.painter().rect_filled(field, round, egui::Color32::from_white_alpha((26. + 12. * hover) as u8));
         if focused { ui.painter().rect_stroke(field, round, egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(150)), egui::StrokeKind::Inside); }
-        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 22., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
+        icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + field.height() * 0.5, field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
         let hint = if beside_spotify { "Search Spotify" } else if field.width() > 240. { "Songs, artists, albums" } else { "Search" };
         // The key is named only where the hint is still seen whole.
         let hint_w = ui.painter().layout_no_wrap(hint.to_owned(), theme::font(Type::Body), color::TEXT_2).size().x;
         let show_hint = !focused && self.query.is_empty() && field.width() > 42. + hint_w + 76.;
-        let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
+        let input_rect = Rect::from_min_max(Pos2::new(field.left() + field.height() * 0.5 + 20., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
         // Writing that the field itself can't set is laid out apart, over it.
         let shaped = crate::script::needs(&self.query);
         let marks = (ui.visuals().text_cursor.stroke, ui.visuals().selection.bg_fill);
@@ -230,19 +230,21 @@ impl SkewPlay {
             }
             let hello = ctx.animate_bool_with_time(egui::Id::new("head-hello"), home, ui.style().animation_time * 2.5);
             if hello > 0.01 {
-                let font = egui::FontId::new(if rect.width() > 1000. { 34. } else { 28. }, theme::strong());
-                theme::paint_line(ui.painter(), Pos2::new(logo.right() + space::L + 8. * (1. - hello), middle), egui::Align2::LEFT_CENTER, greeting(hour()), font, color::TEXT.gamma_multiply(hello), rect.width() * 0.4);
+                let font = egui::FontId::new(if rect.width() > 1000. { 30. } else { 26. }, theme::strong());
+                let said = theme::paint_line(ui.painter(), Pos2::new(logo.right() + space::L + 8. * (1. - hello), middle), egui::Align2::LEFT_CENTER, greeting(hour()), font, color::TEXT.gamma_multiply(hello), rect.width() * 0.4);
+                // Beside the greeting, so that the search field stands at one place on every page.
+                if home && !self.welcomes() {
+                    let c = Pos2::new(said.right() + space::M + 18., middle + 2.);
+                    let mut at = centred(ui, "head-refresh", c, size::HIT);
+                    at.set_opacity(hello);
+                    if self.home_refreshing() { at.put(Rect::from_center_size(c, Vec2::splat(18.)), egui::Spinner::new().size(18.).color(color::TEXT_2)); }
+                    else if at.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "New suggestions")).inner.clicked() { self.refresh_home(); self.more_picks(); }
+                }
             }
-            // From the right: account, refresh, an update if there is one, then search.
+            // From the right: account, an update if there is one, then search.
             let mut end = rect.right() - size::HIT * 0.5;
             self.account_button(&mut centred(ui, "head-account", Pos2::new(end, middle), size::HIT));
-            end -= size::HIT + space::S;
-            if home {
-                let mut at = centred(ui, "head-refresh", Pos2::new(end, middle), size::HIT);
-                if self.home_refreshing() { at.put(Rect::from_center_size(Pos2::new(end, middle), Vec2::splat(18.)), egui::Spinner::new().size(18.).color(color::TEXT_2)); }
-                else if at.add_enabled_ui(!self.home_loading, |ui| icons::button(ui, Icon::Refresh, "Refresh your recommendations")).inner.clicked() { self.refresh_home(); self.more_picks(); }
-            }
-            else { end += size::HIT + space::XS; }
+            end -= space::XS;
             for (id, icon, label) in [("settings", Icon::Gear, "Settings (Ctrl ,)"), ("audio", Icon::Audio, "Audio & effects")] {
                 end -= size::HIT + space::XS;
                 if icons::toggle(&mut centred(ui, ("head-place", id), Pos2::new(end, middle), size::HIT), icon, label, self.at_place(id)).clicked() { self.go_to(ctx, id); }
@@ -255,7 +257,8 @@ impl SkewPlay {
                 end -= w + space::M;
             }
             let width = (rect.width() * 0.3).clamp(220., 340.);
-            self.search_field(ui, Rect::from_min_max(Pos2::new(end - width, rect.top()), Pos2::new(end, rect.bottom())));
+            // A new person has it large on the page itself.
+            if !self.welcomes() { self.search_field(ui, Rect::from_min_max(Pos2::new(end - width, rect.top()), Pos2::new(end, rect.bottom()))); }
         });
     }
 
