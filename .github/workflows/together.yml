@@ -29,5 +29,5 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with: { name: together }
-      - run: ./test.exe together::
+      - run: './test.exe together::'
       - run: ./test.exe friends_meet_over_the_public_relays --ignored --nocapture
