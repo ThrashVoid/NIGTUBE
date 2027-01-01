@@ -4,8 +4,6 @@ use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use crate::{audio, lyrics, presentation, queue, SkewPlay};
-#[cfg(all(windows, feature = "desktop"))]
-use crate::embedded;
 #[cfg(feature = "desktop")]
 use crate::native;
 use eframe::egui::{self, Align, Color32, Layout, Pos2, Rect, Vec2};

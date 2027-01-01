@@ -154,7 +154,7 @@ pub fn fetch(
     let mut request = ehttp::Request::get(url.as_str());
     request.headers.insert(
         "User-Agent",
-        "SkewPlay/4.0 (Rust desktop; https://skewplay-music.pellampaglu.chatgpt.site)",
+        concat!("SkewPlay/", env!("CARGO_PKG_VERSION"), " (https://skewplay.vercel.app)"),
     );
     ehttp::fetch(request, move |result| {
         if result.as_ref().map(|r| r.status == 404).unwrap_or(false) {

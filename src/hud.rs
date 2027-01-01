@@ -124,6 +124,14 @@ pub fn paint(song: &Song, now: Now, cover: Option<&Cover>, scale: f32) -> Canvas
             let pick = |v: f32, from: f32| (((v - from) / COVER * *side as f32) as usize).min(side - 1);
             c.blend(x, y, pixels[pick(py, at[1]) * side + pick(px, at[0])], a);
         } }
+    } else {
+        // A pair of notes.
+        let (x, y) = ((at[0] + at[2]) * 0.5, (at[1] + at[3]) * 0.5);
+        for (dx, dy) in [(-6., 9.), (8., 6.)] {
+            c.round([x + dx - 4., y + dy - 3.6, x + dx + 3.6, y + dy + 3.6], 3.6, [203, 205, 208], 1.);
+            c.round([x + dx + 1.4, y + dy - 18., x + dx + 3.6, y + dy], 0.8, [203, 205, 208], 1.);
+        }
+        c.polygon(&[[x - 4.6, y - 9.], [x + 11.6, y - 12.4], [x + 11.6, y - 8.4], [x - 4.6, y - 5.]], 0.4, [203, 205, 208], 1.);
     }
     c.text(&song.title, 16., LEFT, 12., RIGHT, WHITE, 1.);
     let under = if now.loud { format!("Volume {:.0} %", song.volume) } else { song.artist.clone() };
@@ -311,8 +319,8 @@ mod tests {
         assert!(hit(ROOM + 50., ROOM + 50.).is_none() && hit(0., 0.).is_none());
         let song = Song { title: "Golden Hours and everything that comes after them".into(), artist: "Lumen Park".into(), playing: true, duration: 200., volume: 45., accent: [255, 150, 160], liked: true, ..Default::default() };
         let cover: Cover = (2, vec![[250, 80, 90], [30, 60, 110], [30, 60, 110], [240, 230, 210]]);
-        for (name, scale, song, now) in [("a", 2., song.clone(), Now { part: 0.3, ..Default::default() }), ("b", 1., Song { playing: false, liked: false, title: "तुम ही हो".into(), ..song.clone() }, Now { loud: true, over: Some(Act::Next), part: 0.3 })] {
-            let c = paint(&song, now, Some(&cover), scale);
+        for (name, scale, song, now) in [("a", 2., song.clone(), Now { part: 0.3, ..Default::default() }), ("b", 2., Song { playing: false, liked: false, title: "तुम ही हो".into(), ..song.clone() }, Now { loud: true, over: Some(Act::Next), part: 0.3 })] {
+            let c = paint(&song, now, (name != "b").then_some(&cover), scale);
             // Clear at its corners, solid in the middle, and nowhere brighter than it is solid.
             assert!(c.pixels[3] < 12 && c.pixels[(c.size[1] / 2 * c.size[0] + c.size[0] / 2) * 4 + 3] > 230);
             assert!(c.pixels.chunks_exact(4).all(|p| p[0].max(p[1]).max(p[2]) <= p[3].saturating_add(1)));
