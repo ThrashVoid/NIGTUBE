@@ -91,14 +91,16 @@ mod remote;
 #[cfg(feature="desktop")]
 mod spotify;
 #[cfg(feature="desktop")]
+mod stats;
+#[cfg(feature="desktop")]
+mod recap;
+#[cfg(feature="desktop")]
 mod transfer;
 #[cfg(feature="desktop")]
 mod releases;
 #[cfg(feature="desktop")]
-#[allow(dead_code)]
 mod studio;
 #[cfg(feature="desktop")]
-#[allow(dead_code)]
 mod video;
 #[cfg(feature="desktop")]
 mod presets;
@@ -260,6 +262,9 @@ struct SkewPlay {
     lights: lights::Lights,
     #[cfg(feature = "desktop")]
     services: ui::services::Services,
+    /// What was listened to, and the yearly recap.
+    #[cfg(feature = "desktop")]
+    stats: ui::stats::State,
     /// What paired phones were last told.
     #[cfg(feature = "desktop")]
     remote: ui::remote::Told,
@@ -646,6 +651,8 @@ impl SkewPlay {
             lights: lights::Lights::load(!plain),
             #[cfg(feature = "desktop")]
             services: ui::services::Services::load(&preferences),
+            #[cfg(feature = "desktop")]
+            stats: Default::default(),
             #[cfg(feature = "desktop")]
             remote: Default::default(),
             #[cfg(feature = "desktop")]
@@ -1640,6 +1647,8 @@ impl SkewPlay {
         { self.tell_lock_screen(); self.tell_overlay(); }
         #[cfg(feature = "desktop")]
         self.tell_others();
+        #[cfg(feature = "desktop")]
+        self.count_listening();
         if self.snapshot.connected != self.home_connected {
             self.suggestions.clear_account();
             self.liked.clear();
@@ -2423,7 +2432,11 @@ impl eframe::App for SkewPlay {
             if fullscreen && !self.full_player { self.full_player = true; }
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(fullscreen));
         }
-        self.shortcuts(ctx);
+        #[cfg(feature = "desktop")]
+        let busy = self.stats.covers_window();
+        #[cfg(not(feature = "desktop"))]
+        let busy = false;
+        if !busy { self.shortcuts(ctx); }
         let screen = ctx.content_rect();
         self.online_bounds=None;
         theme::set_accent(ctx, self.accent);
@@ -2457,6 +2470,8 @@ impl eframe::App for SkewPlay {
             #[cfg(feature = "desktop")]
             self.transfer_dialog(ctx);
         }
+        #[cfg(feature = "desktop")]
+        self.stats_frame(ctx, frame);
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
@@ -2498,7 +2513,7 @@ impl eframe::App for SkewPlay {
         self.save_preferences();
         self.save_session(true);
         #[cfg(feature = "desktop")]
-        { spotify::quit(); self.lights.end(); }
+        { self.keep_listening(); spotify::quit(); self.lights.end(); }
         #[cfg(all(windows,feature="desktop"))]
         if let Some(tray)=&self.tray{tray.remove();}
         if let (Some(shader), Some(gl)) = (&self.shader, gl) {

@@ -300,6 +300,10 @@ pub fn art(ctx: &eframe::egui::Context, id: &str, uri: &str, done: impl FnOnce(O
     true
 }
 
+/// A cover, loaded here and now: for threads that need the picture itself.
+#[cfg(feature = "desktop")]
+pub fn load(uri: &str) -> Option<eframe::egui::ColorImage> { if uri.is_empty() { None } else { decode(&fetch(uri).ok()?.0).ok() } }
+
 /// The same for the large picture that opens behind the lyrics.
 pub fn picture(ctx: &eframe::egui::Context, id: &str, uri: &str, done: impl FnOnce(Option<Arc<crate::living::Picture>>) + Send + 'static) -> bool {
     let bytes = match ctx.try_load_bytes(uri) { Ok(BytesPoll::Ready { bytes, .. }) => bytes, Ok(_) => return false, Err(_) => { done(None); return true } };

@@ -120,6 +120,8 @@ impl SkewPlay {
         note(ui, "When the queue runs out, go on with songs like the last one.");
         if autoplay != self.autoplay { self.save_preferences(); }
         ui.add_space(space::M);
+        #[cfg(feature = "desktop")]
+        { self.stats_setting(ui); ui.add_space(space::M); }
         let mut fade = self.snapshot.audio.crossfade;
         if buttons::value_slider(ui, "Crossfade", &mut fade, 0.0..=crate::audio::MAX_CROSSFADE, " sec", 360.) {
             let fade = fade.round();
