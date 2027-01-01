@@ -2,7 +2,7 @@ name: Make a film on Windows
 # SkewPlay makes its videos with Windows' own encoder, which only a real Windows has.
 on:
   push:
-    paths: [".github/workflows/film.yml", "src/video.rs"]
+    paths: [".github/workflows/film.yml", "src/video.rs", "src/studio.rs", "src/recap.rs"]
 permissions:
   contents: read
 jobs:
@@ -15,11 +15,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
           printf '#!/bin/sh\nexec x86_64-w64-mingw32-windres -O coff -o "$3" "$4"\n' | sudo tee /usr/local/bin/rc.exe >/dev/null
           sudo chmod +x /usr/local/bin/rc.exe
-          cargo test --no-run --target x86_64-pc-windows-gnu
+          cargo test --no-run --target x86_64-pc-windows-gnu &
+          CARGO_TARGET_DIR=target/app cargo build --release --target x86_64-pc-windows-gnu
+          wait $!
           mkdir out
           cp "$(find target/x86_64-pc-windows-gnu/debug -name 'skewplay-*.exe' -printf '%s %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" out/test.exe
           cp "$(find ~/.cargo/registry/src -path '*webview2-com-sys-*/x64/WebView2Loader.dll' | head -1)" out/
           x86_64-w64-mingw32-strip out/test.exe
+          cp target/app/x86_64-pc-windows-gnu/release/skewplay.exe out/
+          cp -r tests/fixtures out/fixtures
+          python3 scripts/preview-stats.py out/stats 8123
+          echo '{"page":"stats"}' > out/page.json
       - uses: actions/upload-artifact@v4
         with: { name: test, path: out }
   film:
@@ -39,3 +45,46 @@ jobs:
           if ($LASTEXITCODE) { throw "It failed: $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with: { name: "film-${{ matrix.on }}", path: film.mp4 }
+  # The whole yearly recap, drawn and encoded by the app itself.
+  recap:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: test }
+      - name: Software OpenGL (this machine has no graphics card)
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download --repo pal1000/mesa-dist-win --pattern "mesa3d-*-release-msvc.7z" --output mesa.7z
+          7z x mesa.7z -omesa x64/opengl32.dll x64/libgallium_wgl.dll | Select-Object -Last 3
+          Copy-Item mesa\x64\*.dll .
+      - shell: pwsh
+        run: |
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $art = Start-Process python -ArgumentList "-m http.server 8123 --bind 127.0.0.1 --directory fixtures" -PassThru -WindowStyle Hidden
+          $t = Get-Date
+          $app = Start-Process .\skewplay.exe -ArgumentList "--render-preview x.png --preview-size 1200x800 --preview-fixture page.json --preview-stats stats --preview-recap 1 --preview-film $pwd\film.mp4" -PassThru
+          if (!$app.WaitForExit(600000)) { $app.Kill(); Get-ChildItem | Format-Table Name, Length; throw "It never ended" }
+          "Took $([int]((Get-Date) - $t).TotalSeconds) s"
+          $art.Kill()
+          Get-Item film.mp4 | Format-Table Name, Length
+      - uses: actions/upload-artifact@v4
+        with: { name: film-recap, path: film.mp4 }
+  look:
+    needs: [film, recap]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: "film-*" }
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          for f in film-*/film.mp4; do
+            echo "FILM $f"
+            ffprobe -v error -count_frames -show_entries stream=codec_name,width,height,nb_read_frames,duration,sample_rate,color_space -of compact "$f"
+          done
+          ffmpeg -v error -i film-recap/film.mp4 -vf "select=not(mod(n\,63)),scale=180:-1,tile=8x2" -fps_mode passthrough -frames:v 1 -q:v 5 sheet.jpg
+          ffmpeg -v error -i film-windows-11-arm/film.mp4 -vf "select=not(mod(n\,20)),scale=180:-1,tile=3x1" -fps_mode passthrough -frames:v 1 -q:v 5 arm.jpg
+          for p in sheet arm; do echo "PICTURE $p"; base64 -w 1000 $p.jpg; echo "END $p"; done

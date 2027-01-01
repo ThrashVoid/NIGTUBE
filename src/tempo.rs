@@ -10,18 +10,19 @@ use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::{Acquire, R
 use std::time::{Duration, Instant};
 
 /// How songs are to be played, shared with every song that sounds.
-pub struct Control { speed: AtomicU32, keep_pitch: AtomicBool, even: AtomicBool }
+pub struct Control { speed: AtomicU32, keep_pitch: AtomicBool, even: AtomicBool, karaoke: AtomicU32 }
 impl Control {
     pub fn new(shape: Shape) -> Self {
-        Self { speed: AtomicU32::new(shape.speed.to_bits()), keep_pitch: AtomicBool::new(shape.keep_pitch), even: AtomicBool::new(shape.even) }
+        Self { speed: AtomicU32::new(shape.speed.to_bits()), keep_pitch: AtomicBool::new(shape.keep_pitch), even: AtomicBool::new(shape.even), karaoke: AtomicU32::new(shape.karaoke.to_bits()) }
     }
     pub fn set(&self, shape: Shape) {
         self.speed.store(shape.speed.to_bits(), Relaxed);
         self.keep_pitch.store(shape.keep_pitch, Relaxed);
         self.even.store(shape.even, Relaxed);
+        self.karaoke.store(shape.karaoke.to_bits(), Relaxed);
     }
     fn get(&self) -> Shape {
-        Shape { speed: f32::from_bits(self.speed.load(Relaxed)), keep_pitch: self.keep_pitch.load(Relaxed), even: self.even.load(Relaxed) }
+        Shape { speed: f32::from_bits(self.speed.load(Relaxed)), keep_pitch: self.keep_pitch.load(Relaxed), even: self.even.load(Relaxed), karaoke: f32::from_bits(self.karaoke.load(Relaxed)) }
     }
 }
 /// What a song tells the player: where it is, in its own seconds, and how loud it turned out.
@@ -69,7 +70,7 @@ pub struct SongSource<S> {
     out_rate: u32,
     level: Level,
     stretch: Stretch,
-    resample: Resample,
+    resample: Resample, singer: crate::karaoke::Singer,
     block: Vec<f32>,
     stretched: Vec<f32>,
     out: Vec<f32>,
@@ -96,6 +97,7 @@ impl<S: Supply> SongSource<S> {
             level: Level::new(channels, rate, even, known),
             stretch: Stretch::new(channels, rate),
             resample: Resample::new(channels),
+            singer: crate::karaoke::Singer::new(out_rate.max(1)),
             source, control, clock, channels, rate, out_rate: out_rate.max(1),
             block: Vec::new(), stretched: Vec::new(), out: Vec::new(), at: 0,
             from: 0., to: 0., base: 0., read: 0, ended: false, done: false,
@@ -107,6 +109,7 @@ impl<S: Supply> SongSource<S> {
         self.level.reset();
         self.stretch.reset();
         self.resample.reset();
+        self.singer.reset();
         (self.base, self.read, self.ended, self.from, self.to) = (place, 0, false, place, place);
         self.clock.set(place);
         self.clock.moves.store(moves, Release);
@@ -164,8 +167,10 @@ impl<S: Supply> SongSource<S> {
             self.stretched.clear();
             self.stretch.push(&self.block, self.ended, &mut self.stretched);
             self.resample.push(&self.stretched, self.ended, &mut self.out);
+            if self.channels == 2 { self.singer.process(&mut self.out, shape.karaoke, self.ended); }
         }
-        let waiting = self.level.held() as f64 + self.stretch.held() + self.resample.held() * self.stretch.speed;
+        let singing = self.singer.held() as f64 / self.out_rate as f64 * self.rate as f64 * speed;
+        let waiting = self.level.held() as f64 + self.stretch.held() + self.resample.held() * self.stretch.speed + singing;
         self.to = self.base + ((self.read as f64 - waiting) / self.rate as f64).max(0.);
         self.ease();
         if let Some(l) = self.level.heard() {
@@ -397,7 +402,7 @@ mod tests {
         }).collect()
     }
     fn song(samples: Vec<f32>, speed: f32, keep_pitch: bool) -> (SongSource<Sound>, Arc<Control>, Arc<Clock>) {
-        let control = Arc::new(Control::new(Shape { speed, keep_pitch, even: false }));
+        let control = Arc::new(Control::new(Shape { speed, keep_pitch, even: false, karaoke: 0. }));
         let clock = Arc::new(Clock::default());
         (SongSource::new(Sound::new(samples, 2), RATE, control.clone(), clock.clone(), None), control, clock)
     }
@@ -502,7 +507,7 @@ mod tests {
             let (mut source, control, clock) = song(sound.clone(), 1., keep_pitch);
             let (mut out, mut expected) = (Vec::new(), 0.);
             for speed in [1f32, 1.25, 0.8, 2., 1.] {
-                control.set(Shape { speed, keep_pitch, even: false });
+                control.set(Shape { speed, keep_pitch, even: false, karaoke: 0. });
                 let frames = RATE as usize * 3 / 2;
                 out.extend(source.by_ref().take(frames * 2));
                 expected += 1.5 * speed as f64;
@@ -559,7 +564,7 @@ mod tests {
     }
     #[test]
     fn mono_songs_and_very_short_ones_work() {
-        let control = Arc::new(Control::new(Shape { speed: 1.5, keep_pitch: true, even: true }));
+        let control = Arc::new(Control::new(Shape { speed: 1.5, keep_pitch: true, even: true, karaoke: 0. }));
         for length in [0, 1, 300, 5000, RATE as usize] {
             let clock = Arc::new(Clock::default());
             let samples: Vec<f32> = left(&tone(300., 1.)).into_iter().take(length).collect();

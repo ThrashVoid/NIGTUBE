@@ -155,8 +155,8 @@ impl SkewPlay {
             let pace = (lit > 0.01).then(|| Singing::of(&lines[index], lines.get(index + 1).map(|n| n.time)));
             // A word that is held opens up while the voice stays on it, and its bubble with it.
             let widths = pace.as_ref().filter(|_| animate).map(|p| p.widths(&lines[index].text, (position - lines[index].time) as f32, smoothstep(lit))).unwrap_or_default();
-            let under = self.translation().and_then(|t| t.line(index)).map(|words| {
-                Laid::new(ui.painter(), words, &egui::FontId::proportional((size * 0.62).max(14. * scale)), max_bubble - 2. * pad.x)
+            let under = self.under(index).map(|words| {
+                Laid::new(ui.painter(), &words, &egui::FontId::proportional((size * 0.62).max(14. * scale)), max_bubble - 2. * pad.x)
             });
             let mut size = galley.size();
             if !widths.is_empty() {

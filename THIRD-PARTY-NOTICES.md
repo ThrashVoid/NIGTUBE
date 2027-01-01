@@ -53,3 +53,13 @@ The symbols between words in the "Words and symbols" lyrics style are a selectio
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## OPRA headphone settings
+
+The equalizer settings for headphone models (assets/headphones/presets.bin) come from
+[OPRA](https://github.com/opra-project/OPRA), an open directory of headphones and their
+equalizer curves, started at Roon Labs. They were reduced to one curve for each model and variant
+and changed to another format. The data is licensed under
+[Creative Commons Attribution-ShareAlike 4.0 International](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en),
+and so is that file. The curves are by oratory1990 and AutoEQ (Jaakko Pasanen); each one's author
+and measurer is named where it is chosen in the app.
