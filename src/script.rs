@@ -253,7 +253,7 @@ pub fn fallbacks() -> Vec<(String, &'static [u8])> {
 }
 
 #[cfg(feature = "desktop")]
-pub use shaper::warm;
+pub use shaper::{warm, Letters};
 
 #[cfg(feature = "desktop")]
 mod shaper {
@@ -300,6 +300,11 @@ mod shaper {
     }
     static FONTS: Mutex<Option<Fonts>> = Mutex::new(None);
     static ATLAS: Mutex<Option<Atlas>> = Mutex::new(None);
+    /// The letters of another egui context: textures belong to the one they were made for, so
+    /// its own are put in place while it draws, and taken out again after.
+    #[derive(Default)]
+    pub struct Letters(Option<Atlas>);
+    impl Letters { pub fn swap(&mut self) { std::mem::swap(&mut self.0, &mut ATLAS.lock().unwrap_or_else(|e| e.into_inner())); } }
 
     fn fonts<R>(use_them: impl FnOnce(&mut Fonts) -> R) -> R {
         let mut fonts = FONTS.lock().unwrap_or_else(|e| e.into_inner());
