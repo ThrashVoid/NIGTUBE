@@ -217,7 +217,7 @@ fn ease(t: f32) -> f32 { 1. - (1. - t.clamp(0., 1.)).powi(4) }
 /// Paints a word whose letters go from one colour to another as it is sung.
 fn sweep(p: &Painter, w: &Placed, by: Vec2, word: &Word, t: f32, before: Color32, after: Color32) {
     let letters = word.text.chars().count().max(1) as f32;
-    let reached = (t - word.from) / (word.to - word.from).max(0.12).min(1.6) * (letters + 1.2);
+    let reached = (t - word.from) / (word.to - word.from).clamp(0.12, 1.6) * (letters + 1.2);
     let whole = w.laid.joined();
     script::paint(p, &w.laid, w.at + by, &[], 0., |letter| before.lerp_to_gamma(after, smooth(if whole { reached / (letters + 1.2) } else { (reached - letter) / 1.2 })));
 }

@@ -26,12 +26,14 @@ pub(crate) struct State {
     quality: f32,
     late: f32,
     engine: Arc<Mutex<Option<Engine>>>,
+    /// When it was last in sight.
+    seen: Option<std::time::Instant>,
     /// This computer's graphics can't draw it.
     failed: Arc<AtomicBool>,
 }
 impl State {
     pub fn load(preferences: &serde_json::Value) -> Self {
-        Self { look: preferences["visual"].as_str().and_then(Look::from_key), auto: preferences["visualAuto"].as_bool().unwrap_or(true), asked: None, watcher: None, time: 20., speed: 1., shown: 0., quality: 1., late: 0., engine: Default::default(), failed: Default::default() }
+        Self { look: preferences["visual"].as_str().and_then(Look::from_key), auto: preferences["visualAuto"].as_bool().unwrap_or(true), asked: None, watcher: None, time: 20., speed: 1., shown: 0., quality: 1., late: 0., engine: Default::default(), seen: None, failed: Default::default() }
     }
     pub fn save(&self) -> (&'static str, bool) { (self.look.map_or("match", Look::key), self.auto) }
     pub fn destroy(&mut self, gl: &eframe::glow::Context) { if let Some(engine) = self.engine.hold().take() { engine.destroy(gl); } }
@@ -67,6 +69,12 @@ impl SkewPlay {
         if self.visual.watcher.take().is_some() { spectrum::watch(false); self.visual.quality = 1.; self.visual.late = 0.; }
         self.visual.shown = 0.;
     }
+    /// Gives the graphics card's memory back a while after it was last in sight. Every frame.
+    pub(crate) fn visual_free(&mut self, frame: &eframe::Frame) {
+        if self.visual.seen.is_none_or(|t| t.elapsed().as_secs() < 20) { return; }
+        self.visual.seen = None;
+        if let Some(gl) = frame.gl() { self.visual.destroy(gl); }
+    }
     pub(crate) fn visual_view(&mut self, ctx: &egui::Context, screen: Rect) {
         let Some(track) = self.snapshot.current.clone() else { return };
         self.want_picture(ctx, &track);
@@ -74,6 +82,7 @@ impl SkewPlay {
         let playing = self.snapshot.playing;
         let sample = self.preview_fixture.as_ref().and_then(|f| f["visual_at"].as_f64());
         let v = &mut self.visual;
+        v.seen = Some(std::time::Instant::now());
         if let Some(at) = sample {
             if v.watcher.is_none() { v.watcher = Some(Box::new(Watcher::sample(at as f32))); v.time = 20. + at as f32; }
         } else {

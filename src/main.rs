@@ -2563,7 +2563,7 @@ impl eframe::App for SkewPlay {
         #[cfg(feature = "desktop")]
         { self.stats_frame(ctx, frame); self.cards_frame(ctx, frame); }
         #[cfg(feature = "desktop")]
-        if !self.full_player { self.visual_rest(); }
+        { if !self.full_player { self.visual_rest(); } self.visual_free(frame); }
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }

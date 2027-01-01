@@ -63,8 +63,13 @@ impl State {
 /// What is chosen after a click on line `i`: a line beside the chosen ones joins them, one at
 /// their end leaves them, and any other is chosen alone.
 fn pick(now: &Range<usize>, i: usize) -> Range<usize> {
-    if now.contains(&i) && now.len() > 1 { if i == now.start { return i + 1..now.end; } if i + 1 == now.end { return now.start..i; } }
-    else if !now.contains(&i) && now.len() < MOST { if i + 1 == now.start { return i..now.end; } if i == now.end { return now.start..i + 1; } }
+    if now.contains(&i) {
+        if now.len() > 1 && i == now.start { return i + 1..now.end; }
+        if now.len() > 1 && i + 1 == now.end { return now.start..i; }
+    } else if now.len() < MOST {
+        if i + 1 == now.start { return i..now.end; }
+        if i == now.end { return now.start..i + 1; }
+    }
     i..i + 1
 }
 /// A file in the person's own pictures or videos that isn't there yet.
@@ -134,6 +139,8 @@ impl SkewPlay {
         self.preview_card(ctx, frame);
         self.cards_view(ctx, frame);
         self.card_film_on(ctx);
+        // The graphics card's memory goes back with the last card.
+        if self.cards.open.is_none() && self.cards.saving.is_none() { if let (Some(g), Some(gl)) = (self.cards.ground.hold().take(), frame.gl()) { g.destroy(gl); } }
     }
     /// The card as it is chosen now.
     fn card(&self, open: &Open) -> Card {
