@@ -7,6 +7,8 @@ mod cover_loader;
 mod glass;
 mod living;
 #[cfg(feature = "desktop")]
+mod alarm;
+#[cfg(feature = "desktop")]
 mod fourier;
 #[cfg(feature = "desktop")]
 mod karaoke;
@@ -50,6 +52,10 @@ mod suggestions;
 #[cfg(feature = "desktop")]
 mod tags;
 #[cfg(feature = "desktop")]
+mod tapsync;
+#[cfg(feature = "desktop")]
+mod songinfo;
+#[cfg(feature = "desktop")]
 #[cfg_attr(not(windows), allow(dead_code))]
 mod lockscreen;
 #[cfg(feature = "desktop")]
@@ -88,6 +94,10 @@ mod spotify;
 mod stats;
 #[cfg(feature="desktop")]
 mod recap;
+#[cfg(feature="desktop")]
+mod transfer;
+#[cfg(feature="desktop")]
+mod releases;
 #[cfg(feature="desktop")]
 mod studio;
 #[cfg(feature="desktop")]
@@ -211,6 +221,9 @@ enum Message {
     Remote(remote::Ask),
     /// The update installer is running: close so it can replace SkewPlay.
     UpdateInstalling,
+    /// The update could not be installed, and why.
+    #[cfg(feature = "desktop")]
+    UpdateStopped(String),
 }
 /// Sends a message to the window and wakes it to read it.
 #[derive(Clone)]
@@ -224,7 +237,7 @@ impl Tx {
 }
 /// What a notification's button opens.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum NoticeAction { Queue, Downloads }
+pub(crate) enum NoticeAction { Queue, Downloads, Releases, Transfer }
 /// When playback stops by itself.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Sleep { At(std::time::Instant), EndOfSong }
@@ -238,6 +251,11 @@ pub(crate) struct PlaylistPicker {
     pub error: String,
 }
 struct SkewPlay {
+    /// The window that moves a playlist, and whether a move was under way a frame ago.
+    #[cfg(feature = "desktop")]
+    transfer: Option<ui::transfer::Window>,
+    #[cfg(feature = "desktop")]
+    transfer_busy: bool,
     #[cfg(feature = "desktop")]
     headphones: presets::Headphones,
     #[cfg(feature = "desktop")]
@@ -254,6 +272,27 @@ struct SkewPlay {
     #[cfg(feature = "desktop")]
     spotify_plan: u64,
     sleep: Option<Sleep>,
+    /// Goes off at a time of day; the clock when it was last looked at; since when the music
+    /// gets louder and how loud it gets; and the volume it was last turned to.
+    #[cfg(feature = "desktop")]
+    alarm: alarm::Alarm,
+    #[cfg(feature = "desktop")]
+    alarm_seen: u32,
+    #[cfg(feature = "desktop")]
+    rising: Option<(std::time::Instant, f32)>,
+    #[cfg(feature = "desktop")]
+    risen: f32,
+    /// The part of the song that is repeated, and where the song was when it was last looked at.
+    #[cfg(feature = "desktop")]
+    looped: ui::practice::Loop,
+    #[cfg(feature = "desktop")]
+    looped_at: f64,
+    /// Which small windows are open.
+    practice: bool,
+    /// The words being timed by hand.
+    #[cfg(feature = "desktop")]
+    tap: Option<tapsync::Tap>,
+    timers: bool,
     /// The volume, in percent, to go back to after muting.
     unmuted: f32,
     /// The window as it was before it became the mini player.
@@ -552,6 +591,8 @@ impl SkewPlay {
             if hotkeys_on { h.set(Some(hotkey_table.clone())); }
             Some(h)
         });
+        #[cfg(feature="desktop")]
+        if let Some(alarm) = serde_json::from_value::<alarm::Alarm>(preferences["alarm"].clone()).ok().filter(|a| a.on) { alarm::wake_pc(Some(alarm.left(alarm::clock()))); }
         let hide_first=cfg!(windows)&&trace::flag("--hidden");
         let place=window::Place::load(&preferences);
         #[cfg(all(windows,feature="desktop"))]
@@ -591,6 +632,8 @@ impl SkewPlay {
         let restored = queue::Queue::default();
         #[cfg(feature = "desktop")]
         if !launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check") {
+            let ctx = cc.egui_ctx.clone();
+            releases::start(move || ctx.request_repaint());
             let tx = tx.clone();
             remote::start(move |ask| { let _ = tx.send(Message::Remote(ask)); });
         }
@@ -598,6 +641,10 @@ impl SkewPlay {
         #[cfg(feature = "desktop")]
         let plain = launch_args.iter().any(|a| a == "--render-preview" || a == "--online-check" || a == "--bridge-check");
         Self {
+            #[cfg(feature = "desktop")]
+            transfer: None,
+            #[cfg(feature = "desktop")]
+            transfer_busy: false,
             #[cfg(feature = "desktop")]
             headphones: presets::Headphones::load(!plain),
             #[cfg(feature = "desktop")]
@@ -611,6 +658,22 @@ impl SkewPlay {
             #[cfg(feature = "desktop")]
             spotify_plan: 0,
             sleep: None,
+            #[cfg(feature = "desktop")]
+            alarm: serde_json::from_value(preferences["alarm"].clone()).unwrap_or_default(),
+            #[cfg(feature = "desktop")]
+            alarm_seen: alarm::clock(),
+            #[cfg(feature = "desktop")]
+            rising: None,
+            #[cfg(feature = "desktop")]
+            risen: 0.,
+            #[cfg(feature = "desktop")]
+            looped: Default::default(),
+            #[cfg(feature = "desktop")]
+            looped_at: 0.,
+            practice: false,
+            #[cfg(feature = "desktop")]
+            tap: None,
+            timers: false,
             unmuted: 50.,
             mini: launch_args.iter().any(|a| a == "--preview-mini").then(Default::default),
             saved_queue: restored.fingerprint(),
@@ -1359,6 +1422,8 @@ impl SkewPlay {
                 #[cfg(all(windows,feature="desktop"))]
                 Message::Tray(tray::Event::Quit) => self.quit(ctx),
                 #[cfg(all(windows,feature="desktop"))]
+                Message::Tray(tray::Event::News) => self.open_releases(),
+                #[cfg(all(windows,feature="desktop"))]
                 Message::Media(event) | Message::Tray(tray::Event::Media(event)) => match event {
                     desktop::Action::Next=>self.skip(1),desktop::Action::Previous=>self.skip(-1),
                     desktop::Action::Toggle=>native::toggle(),desktop::Action::Play=>native::set_playing(true),
@@ -1525,6 +1590,8 @@ impl SkewPlay {
                         Err(e) => self.show_notice(&e, None),
                     }
                 },
+                #[cfg(feature = "desktop")]
+                Message::UpdateStopped(why) => self.error = why,
                 Message::UpdateInstalling => {
                     self.quit(ctx);
                 }
@@ -1560,6 +1627,8 @@ impl SkewPlay {
             }
             else if let Some(track)=self.queue.advance(false,true){self.auto_started=true;self.start(track);}
         }
+        #[cfg(feature = "desktop")]
+        self.keep_time(ctx);
         if let Some(Sleep::At(at)) = self.sleep {
             if std::time::Instant::now() >= at {
                 self.sleep = None;
@@ -1645,9 +1714,12 @@ impl SkewPlay {
         self.translate_lyrics();
         self.romanize_lyrics();
         #[cfg(feature = "desktop")]
-        self.tell_services();
-        #[cfg(feature = "desktop")]
-        self.tell_phones();
+        {
+            self.tell_services();
+            self.tell_phones();
+            self.tell_releases(ctx);
+            self.transfer_news();
+        }
         let blend = if self.live {
             1. - (-ctx.input(|i| i.stable_dt).min(0.1) / 0.75).exp()
         } else {
@@ -1993,7 +2065,7 @@ impl SkewPlay {
     pub(crate) fn save_preferences(&self) {
         #[cfg(feature = "desktop")]
         if self.preview_path.is_none(){native::save_preferences(
-            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"romanize":self.romanize,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
+            serde_json::json!({"window":self.place,"live":self.live,"look":self.look.key(),"lyricsStyle":self.lyrics_style.key(),"songLooks":true,"lyricsFace":self.lyrics_face.key(),"lockLyrics":self.lock_lyrics,"alarm":self.alarm,"desktopLyrics":self.desktop_lyrics,"desktopPlace":self.desktop_place,"hotkeys":self.hotkeys_on,"hotkeyKeys":self.hotkey_table.save(),"lyricsThread":self.lyrics_style==ui::kinetic::Style::Thread,"lyricsOffsets":self.lyrics_offsets,"deepLyrics":self.deep_lyrics,"glowLyrics":self.glow_lyrics,"livingCover":self.living_cover,"edgeLight":self.edge_light,"censorLyrics":self.censor,"hideExplicit":self.clean,"soundDelays":self.sound_delays,"translate":self.translate,"romanize":self.romanize,"translateTo":self.translate_to,"glassStyle":if self.liquid {"liquid"} else {"frosted"},"fullscreenNowPlaying":self.fullscreen_now_playing,"autoUpdate":self.auto_update,"autoplay":self.autoplay,"background":self.background,"backgroundTold":self.background_told,"discord":self.services.discord,"discordId":self.services.discord_id.trim()}),
         );}
     }
     /// Changes the window's design, and remembers it.
@@ -2302,6 +2374,12 @@ impl eframe::App for SkewPlay {
             }
             #[cfg(feature="desktop")]
             if fixture["lights"].as_bool()==Some(true){self.lights.settings.on=true;self.lights.settings.wled=vec!["192.168.1.30".into()];}
+            if let Some(on)=fixture["practice"].as_bool(){self.practice=on;}
+            #[cfg(feature="desktop")]
+            if let Ok(r)=serde_json::from_value::<update::Release>(fixture["update"].clone()){update::set(match fixture["update_at"].as_f64(){Some(p) if p<0.=>update::State::Stopped(r,"Download failed".into()),Some(p)=>update::State::Downloading(r,p as f32),None=>update::State::Available(r)});}
+            #[cfg(feature="desktop")]
+            if fixture["tap"].as_bool()==Some(true)&&self.tap.is_none(){self.start_tapping();}
+            if let Some(on)=fixture["timers"].as_bool(){self.timers=on;}
             if let Some(liked)=fixture["liked"].as_str(){self.liked.insert(liked.into(),true);}
             if self.picker.is_none()&&fixture["picker"].is_array(){self.picker=Some(PlaylistPicker{songs:self.snapshot.current.iter().cloned().collect(),lists:serde_json::from_value(fixture["picker"].clone()).ok().map(Ok),..Default::default()});}
             if let Some(notice)=fixture["notice"].as_str(){self.show_notice(notice,Some(NoticeAction::Queue));}
@@ -2340,7 +2418,11 @@ impl eframe::App for SkewPlay {
         }
         // Esc leaves full screen first, then Now Playing. Full screen is only ever entered on
         // request: F11, the Full screen button, or the setting that opens Now Playing in it.
-        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        #[cfg(feature = "desktop")]
+        let asked = self.practice || self.timers || self.tap.is_some();
+        #[cfg(not(feature = "desktop"))]
+        let asked = false;
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !asked {
             if self.mini.is_some() { self.toggle_mini(ctx); }
             else if Self::os_fullscreen(ctx) { ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false)); }
             else if self.full_player { self.close_full_player(ctx); }
@@ -2385,12 +2467,16 @@ impl eframe::App for SkewPlay {
             self.connect_dialog(ctx);
             self.playlist_dialog(ctx);
             self.ask_dialog(ctx);
+            #[cfg(feature = "desktop")]
+            self.transfer_dialog(ctx);
         }
         #[cfg(feature = "desktop")]
         self.stats_frame(ctx, frame);
         if self.audio_settings && self.mini.is_none() {
             self.audio_panel(ctx);
         }
+        #[cfg(feature = "desktop")]
+        { self.practice_dialog(ctx); self.timer_dialog(ctx); self.tap_dialog(ctx); }
         #[cfg(feature = "desktop")]
         self.headphone_dialog(ctx);
         #[cfg(all(windows,feature="desktop"))]

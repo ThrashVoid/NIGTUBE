@@ -98,6 +98,11 @@ impl SkewPlay {
             if let Some(id) = &id {
                 if crate::model::on_spotify(id) && buttons::menu_item(ui, Some(Icon::Link), "Open in Spotify").clicked() { ui.close(); self.open_link(id); }
                 if buttons::menu_item(ui, Some(Icon::Link), "Copy link").clicked() { ui.close(); self.copy_link(id); }
+                #[cfg(feature = "desktop")]
+                if self.nav.view.own || self.nav.view.keep.is_none() && id.starts_with("browse:spotify:playlist:") && songs > 0 {
+                    let to = crate::transfer::Side::of(&Track { id: id.clone(), ..Default::default() }).other();
+                    if buttons::menu_item(ui, Some(Icon::Forward), &format!("Move to {}…", to.name())).clicked() { ui.close(); self.move_playlist(Track { id: id.clone(), title: self.nav.view.title.clone(), ..Default::default() }); }
+                }
                 if self.nav.view.own {
                     let name = self.nav.view.title.clone();
                     buttons::menu_separator(ui);

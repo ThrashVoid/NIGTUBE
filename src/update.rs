@@ -57,12 +57,23 @@ pub enum State {
     /// Downloaded and verified; the installer is starting and SkewPlay is about to close.
     Installing(Release),
     Failed(String),
+    /// An update that was found, but could not be downloaded or started, and why.
+    Stopped(Release, String),
 }
 
 static STATE: Mutex<State> = Mutex::new(State::Idle);
 
 pub fn state() -> State { STATE.hold().clone() }
-fn set(state: State) { *STATE.hold() = state; }
+pub(crate) fn set(state: State) { *STATE.hold() = state; }
+/// The update that is there to be installed.
+fn found(state: &State) -> Option<&Release> { match state { State::Available(r) | State::Stopped(r, _) => Some(r), _ => None } }
+/// Takes the download on. `false` if it is under way already, as after a double click.
+pub fn begin(release: &Release) -> bool {
+    let mut state = STATE.hold();
+    if matches!(*state, State::Downloading(..) | State::Installing(_)) { return false; }
+    *state = State::Downloading(release.clone(), 0.);
+    true
+}
 
 /// Build numbers as numbers, part by part: 2026.12.21 < 2026.12.21.2 < 2027.1.3.
 fn parts(build: &str) -> Option<Vec<u64>> {
@@ -84,8 +95,11 @@ fn client() -> Result<reqwest::blocking::Client, String> {
 
 /// Checks the manifest. Leaves an update that is downloading or installing alone.
 pub fn check() {
-    if matches!(state(), State::Downloading(..) | State::Installing(_)) { return; }
-    set(State::Checking);
+    let before = state();
+    if matches!(before, State::Downloading(..) | State::Installing(_)) { return; }
+    // One that was found stays on offer while, and after, looking again.
+    let before = found(&before).cloned();
+    if before.is_none() { set(State::Checking); }
     let result = (|| -> Result<Option<Release>, String> {
         let release: Release = client()?.get(format!("{MANIFEST}?from={BUILD}")).send().map_err(|e| e.to_string())?
             .error_for_status().map_err(|e| e.to_string())?.json().map_err(|e| e.to_string())?;
@@ -93,25 +107,22 @@ pub fn check() {
         trusted(&release, KEY)?;
         Ok(Some(release))
     })();
-    set(match result {
-        Ok(Some(release)) => State::Available(release),
-        Ok(None) => State::UpToDate,
-        Err(e) => State::Failed(format!("Couldn't check for updates: {e}")),
-    });
+    let now = match (result, before) {
+        (Ok(Some(release)), _) | (Err(_), Some(release)) => State::Available(release),
+        (Ok(None), _) => State::UpToDate,
+        (Err(e), None) => State::Failed(format!("Couldn't check for updates: {e}")),
+    };
+    // Its download may have been started in the meantime.
+    let mut state = STATE.hold();
+    if !matches!(*state, State::Downloading(..) | State::Installing(_)) { *state = now; }
 }
 
-/// Downloads the installer, checks its SHA-256, starts it silently and returns true when
-/// SkewPlay should now close (the installer reopens it when done).
-pub fn install(release: Release) -> bool {
-    if let Err(e) = trusted(&release, KEY) { set(State::Failed(e)); return false; }
-    set(State::Downloading(release.clone(), 0.));
-    match download(&release) {
-        Ok(path) => match launch(&path) {
-            Ok(()) => { set(State::Installing(release)); true }
-            Err(e) => { set(State::Failed(format!("Couldn't start the installer: {e}"))); false }
-        },
-        Err(e) => { set(State::Failed(e)); false }
-    }
+/// Downloads the installer, checks its SHA-256 and starts it silently. Afterwards SkewPlay should
+/// close; the installer reopens it when done. Call `begin` first.
+pub fn install(release: Release) -> Result<(), String> {
+    let done = trusted(&release, KEY).and_then(|()| download(&release)).and_then(|path| launch(&path).map_err(|e| format!("Couldn't start the installer: {e}")));
+    set(match &done { Ok(()) => State::Installing(release), Err(e) => State::Stopped(release, e.clone()) });
+    done
 }
 
 fn download(release: &Release) -> Result<PathBuf, String> {

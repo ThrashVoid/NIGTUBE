@@ -154,7 +154,7 @@ impl SkewPlay {
                     let (r, _) = ui.allocate_exact_size(Vec2::splat(28.), egui::Sense::hover());
                     ui.painter().circle_filled(r.center(), 14., theme::accent(ui.ctx()).gamma_multiply(0.2));
                     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(15.)), if queue { Icon::Queue } else { Icon::Check }, theme::accent(ui.ctx()));
-                    let label = if queue { "View queue" } else { "View downloads" };
+                    let label = match self.notice_action { Some(crate::NoticeAction::Queue) => "View queue", Some(crate::NoticeAction::Releases | crate::NoticeAction::Transfer) => "Show", _ => "View downloads" };
                     let button_w = if has_action { buttons::pill_width(ui, false, label, size::HIT) } else { 0. };
                     ui.add_sized([(width - 22. - 28. - button_w - size::HIT - 3. * space::M).max(60.), 30.], egui::Label::new(text(&self.notice, Type::BodyStrong)).truncate().halign(Align::Min));
                     action = has_action && buttons::pill(ui, None, label, Kind::Secondary, Vec2::new(0., size::HIT)).clicked();
@@ -164,7 +164,14 @@ impl SkewPlay {
         });
         if toast.response.contains_pointer() { self.notice_since = std::time::Instant::now(); }
         if action {
-            if queue { self.queue_open = true; } else { self.go_to(ctx, "downloads"); }
+            match self.notice_action {
+                Some(crate::NoticeAction::Queue) => self.queue_open = true,
+                #[cfg(feature = "desktop")]
+                Some(crate::NoticeAction::Releases) => self.open_releases(),
+                #[cfg(feature = "desktop")]
+                Some(crate::NoticeAction::Transfer) => self.open_transfer(crate::transfer::Side::Spotify),
+                _ => self.go_to(ctx, "downloads"),
+            }
             self.notice.clear();
         }
         if dismiss { self.notice.clear(); }
@@ -303,7 +310,7 @@ impl SkewPlay {
     }
 
     /// How fast songs play, in steps of 0.05.
-    fn speed_slider(&mut self, ui: &mut egui::Ui, width: f32) {
+    pub(crate) fn speed_slider(&mut self, ui: &mut egui::Ui, width: f32) {
         let mut speed = self.snapshot.audio.shape.speed;
         if buttons::value_slider_from(ui, "Speed", &mut speed, audio::SPEEDS, "×", width, Some(1.)) {
             let speed = (speed * 20.).round() / 20.;

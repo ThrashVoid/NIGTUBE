@@ -29,7 +29,7 @@ impl SkewPlay {
         let key = |modifiers, key| ctx.input_mut(|i| i.consume_key(modifiers, key));
         let mini = self.mini.is_some();
         #[cfg(feature = "desktop")]
-        if self.pick_keys(ctx) { return; }
+        if self.pick_keys(ctx) || self.tapping_keys(ctx) { return; }
         if key(Modifiers::COMMAND, Key::M) { self.toggle_mini(ctx); }
         if ctx.input(|i| i.pointer.button_clicked(PointerButton::Extra1)) && !mini && !self.full_player { self.go_back(); }
         if ctx.input(|i| i.pointer.button_clicked(PointerButton::Extra2)) && !mini && !self.full_player { self.go_forward(); }

@@ -11,8 +11,13 @@ const SEARCH: usize = 10;
 fn base() -> String { super::server("api", "https://api.spotify.com/v1") }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Refused { pub status: u16, pub message: String }
-impl From<String> for Refused { fn from(message: String) -> Self { Self { status: 0, message } } }
+pub struct Refused {
+    pub status: u16,
+    pub message: String,
+    /// Seconds to leave Spotify alone for, when it asks for that.
+    pub wait: u64,
+}
+impl From<String> for Refused { fn from(message: String) -> Self { Self { status: 0, message, wait: 0 } } }
 impl From<Refused> for String { fn from(e: Refused) -> Self { e.message } }
 
 /// One request, with a new token if the old one has run out, and one more try when Spotify asks
@@ -48,7 +53,7 @@ pub fn ask(method: Method, path: &str, body: Option<&Value>) -> std::result::Res
             429 => format!("Spotify asks to wait {} before the next request.", if wait < 90 { format!("{wait} seconds") } else { format!("{} minutes", wait.div_ceil(60)) }),
             code => format!("Spotify had a problem ({code}). Try again in a moment."),
         };
-        return Err(Refused { status: status.as_u16(), message });
+        return Err(Refused { status: status.as_u16(), message, wait: if status == StatusCode::TOO_MANY_REQUESTS { wait.max(1) } else { 0 } });
     }
 }
 fn get(path: &str) -> std::result::Result<Value, Refused> { ask(Method::GET, path, None) }
@@ -227,24 +232,70 @@ pub fn account_name() -> Option<String> { ACCOUNT.lock().ok()?.as_ref().map(|(_,
 pub fn forget() { *ACCOUNT.lock().unwrap_or_else(|e| e.into_inner()) = None; }
 
 /// The playlists the account can add songs to.
-pub fn own_playlists() -> Result<Vec<Track>> {
+pub fn own_playlists() -> Result<Vec<Track>> { playlists_of_account(true) }
+/// The playlists the account made itself: the ones an app may move elsewhere.
+pub fn playlists_by_me() -> Result<Vec<Track>> { playlists_of_account(false) }
+fn playlists_of_account(shared: bool) -> Result<Vec<Track>> {
     let (me, _) = account()?;
     let (mut path, mut all) = ("/me/playlists?limit=50".to_owned(), Vec::new());
     loop {
         let v = get(&path)?;
-        all.extend(v["items"].as_array().into_iter().flatten().filter(|p| p["owner"]["id"] == me.as_str() || p["collaborative"] == true).filter_map(entry));
+        all.extend(v["items"].as_array().into_iter().flatten().filter(|p| p["owner"]["id"] == me.as_str() || shared && p["collaborative"] == true).filter_map(entry));
         match list(&v).more { Some(next) if next[8..] != path && all.len() < 500 => path = next[8..].to_owned(), _ => return Ok(all) }
     }
 }
+/// Every song of a playlist, or of the account's likes, and how many entries are something else:
+/// files of the person's own, podcasts, and songs that are gone.
+pub fn all_songs(playlist: Option<&str>) -> std::result::Result<(Vec<Track>, usize), Refused> {
+    let mut path = match playlist {
+        Some(uri) => format!("/playlists/{}/items?limit=50", parts(uri).ok_or("This playlist can't be read.".to_string())?.1),
+        None => "/me/tracks?limit=50".into(),
+    };
+    let (mut songs, mut lost) = (Vec::new(), 0);
+    loop {
+        let v = get(&path)?;
+        let entries = v["items"].as_array().map_or(0, Vec::len);
+        let page = list(&v);
+        let before = songs.len();
+        songs.extend(page.tracks.into_iter().filter(|t| t.id.starts_with("spotify:track:")));
+        lost += entries - (songs.len() - before);
+        match page.more { Some(next) if next[8..] != path => path = next[8..].to_owned(), _ => return Ok((songs, lost)) }
+    }
+}
+/// How many entries a playlist has.
+pub fn count(playlist: &str) -> std::result::Result<usize, Refused> {
+    let (_, id) = parts(playlist).ok_or("This playlist can't be read.".to_string())?;
+    get(&format!("/playlists/{id}/items?limit=1"))?["total"].as_u64().map(|n| n as usize).ok_or_else(|| "Spotify didn't say what is in the playlist.".to_string().into())
+}
+pub fn find_songs(words: &str) -> std::result::Result<Vec<Track>, Refused> {
+    Ok(list(&get(&format!("/search?type=track&limit={SEARCH}&q={}", encode(words)))?).tracks)
+}
+/// An artist's latest albums and singles, each with its day ("2026-12-18", or only the year).
+pub fn records(artist: &str) -> std::result::Result<Vec<(Track, String)>, Refused> {
+    let (_, id) = parts(artist).ok_or("Spotify has no page for this.".to_string())?;
+    let mut found = Vec::new();
+    // Asked for together, an artist's many albums would leave no room for the singles.
+    for group in ["album", "single"] {
+        let v = get(&format!("/artists/{id}/albums?include_groups={group}&limit=10"))?;
+        found.extend(v["items"].as_array().into_iter().flatten().filter_map(|a| Some((entry(a)?, text(&a["release_date"])))));
+    }
+    Ok(found)
+}
+/// Adds up to 100 songs.
+pub fn add_songs(playlist: &str, songs: &[String]) -> std::result::Result<(), Refused> {
+    let (_, id) = parts(playlist).ok_or("This playlist can't be changed.".to_string())?;
+    ask(Method::POST, &format!("/playlists/{id}/items"), Some(&json!({"uris": songs}))).map(drop)
+}
 pub fn add_to_playlist(playlist: &str, songs: &[String]) -> Result<()> {
-    let (_, id) = parts(playlist).ok_or("This playlist can't be changed.")?;
-    for part in songs.chunks(100) { ask(Method::POST, &format!("/playlists/{id}/items"), Some(&json!({"uris": part})))?; }
+    for part in songs.chunks(100) { add_songs(playlist, part)?; }
     Ok(())
 }
-pub fn create_playlist(name: &str, songs: &[String]) -> Result<()> {
+/// Makes a private playlist with these songs and says where it is.
+pub fn create_playlist(name: &str, songs: &[String]) -> std::result::Result<String, Refused> {
     let v = ask(Method::POST, "/me/playlists", Some(&json!({"name": name, "public": false})))?;
-    if songs.is_empty() { return Ok(()); }
-    add_to_playlist(v["uri"].as_str().ok_or("Spotify didn't say where the new playlist is.")?, songs)
+    let uri = v["uri"].as_str().ok_or("Spotify didn't say where the new playlist is.".to_string())?;
+    add_to_playlist(uri, songs)?;
+    Ok(uri.to_owned())
 }
 
 /// The id Spotify gave the player with this name.

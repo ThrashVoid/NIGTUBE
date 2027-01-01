@@ -16,7 +16,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Event { Opened, Quit, Media(Action) }
+pub enum Event { Opened, Quit, News, Media(Action) }
 
 const SUBCLASS: usize = 0x4e4948;
 const ICON: u32 = 1;
@@ -43,6 +43,8 @@ struct Hook {
     hidden: Cell<bool>,
     /// Started out of sight, so the window has no proper place yet.
     unplaced: Cell<Option<Option<crate::window::Place>>>,
+    /// What Windows last showed for the icon was about new releases, which a click opens.
+    news: Cell<bool>,
     /// The title bar is gone or going, for full screen.
     frameless: Cell<bool>,
     painted: Cell<Instant>,
@@ -201,6 +203,7 @@ unsafe extern "system" fn subclass(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM,
                 // A click, or Enter with the icon selected; a double click also ends in one.
                 NIN_SELECT | NIN_KEYSELECT => hook.open(),
                 WM_CONTEXTMENU => hook.menu(),
+                NIN_BALLOONUSERCLICK if hook.news.take() => { hook.open(); (hook.send)(Event::News); }
                 _ => {}
             }
             return LRESULT(0);
@@ -258,7 +261,7 @@ impl Tray {
         let hook = Rc::new(Hook {
             hwnd, ctx: cc.egui_ctx.clone(), send: Box::new(send), icon: small_icon()?, show: show_message(),
             taskbar_created: unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) },
-            look: Default::default(), hidden: Cell::new(false), unplaced: Cell::new(unplaced),
+            look: Default::default(), hidden: Cell::new(false), unplaced: Cell::new(unplaced), news: Cell::new(false),
             frameless: Cell::new(false), painted: Cell::new(Instant::now()), tried: Cell::new(Instant::now()), silent: Cell::new(0),
         });
         if !unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, Rc::as_ptr(&hook) as usize) }.as_bool() { return Err("Could not listen to the window".into()); }
@@ -293,11 +296,17 @@ impl Tray {
     pub fn open(&self) { unsafe { let _ = PostMessageW(Some(self.0.hwnd), show_message(), WPARAM(0), LPARAM(0)); } }
     /// Says once where the window went.
     pub fn explain(&self) {
+        self.say("SkewPlay is still here", "Click this icon to open it again, or right-click it to quit. Settings has a switch for this.");
+        self.0.news.set(false);
+    }
+    /// A notification of Windows' own about new releases.
+    pub fn tell(&self, title: &str, words: &str) { if self.there() { self.say(title, words); self.0.news.set(true); } }
+    fn say(&self, title: &str, words: &str) {
         let mut data = self.0.data();
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_NONE;
-        wide(&mut data.szInfoTitle, "SkewPlay is still here");
-        wide(&mut data.szInfo, "Click this icon to open it again, or right-click it to quit. Settings has a switch for this.");
+        wide(&mut data.szInfoTitle, title);
+        wide(&mut data.szInfo, words);
         unsafe { let _ = Shell_NotifyIconW(NIM_MODIFY, &data); }
     }
     pub fn remove(&self) {

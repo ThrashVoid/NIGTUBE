@@ -7,11 +7,19 @@ pub mod files;
 #[cfg(feature = "desktop")]
 pub mod stats;
 #[cfg(feature = "desktop")]
+pub mod releases;
+#[cfg(feature = "desktop")]
+pub mod transfer;
+#[cfg(feature = "desktop")]
 pub mod headphones;
 #[cfg(feature = "desktop")]
 pub mod lights;
 #[cfg(feature = "desktop")]
 pub mod anywhere;
+#[cfg(feature = "desktop")]
+pub mod practice;
+#[cfg(feature = "desktop")]
+pub mod tapsync;
 pub mod float_lyrics;
 pub mod full;
 pub mod home;
@@ -140,6 +148,8 @@ impl SkewPlay {
                         "stats" => self.stats_page(ui),
                         #[cfg(feature = "desktop")]
                         "spotify" => self.spotify_page(ui),
+                        #[cfg(feature = "desktop")]
+                        "releases" => self.releases_page(ui),
                         _ => self.collection_page(ui),
                     }
                 });

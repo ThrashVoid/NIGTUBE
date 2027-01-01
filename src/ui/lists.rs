@@ -95,6 +95,14 @@ impl SkewPlay {
             #[cfg(feature = "desktop")]
             if buttons::pill(ui, Some(Icon::Audio), "Your stats", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_stats(); }
         });
+        #[cfg(feature = "desktop")]
+        ui.add_space(space::S);
+        #[cfg(feature = "desktop")]
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = space::S;
+            self.releases_button(ui);
+            if buttons::pill(ui, Some(Icon::Shuffle), "Move a playlist", Kind::Secondary, Vec2::new(0., size::HIT)).clicked() { self.open_transfer(crate::transfer::Side::YouTube); }
+        });
         if let Some(k) = pick.filter(|k| *k != kind) { self.open_library(k); return; }
         if self.nav.view.page != "library" { return; }
         ui.add_space(space::L);
@@ -501,7 +509,7 @@ impl SkewPlay {
         };
         if self.snapshot.current.is_none() { note(ui, "Nothing playing", "Play a song to see its lyrics."); }
         else if self.lyrics_loading { note(ui, "Finding the right words…", ""); }
-        else if !self.lyrics_error.is_empty() { note(ui, "No lyrics for this one", &self.lyrics_error); }
+        else if !self.lyrics_error.is_empty() { note(ui, "No lyrics for this one", &format!("{} You can also add the words yourself, in the lyrics settings.", self.lyrics_error)); }
         else if self.lyrics.as_ref().is_some_and(|l| l.instrumental) { note(ui, "Instrumental", "Let the music speak."); }
         else if self.lyrics.is_none() { note(ui, "No lyrics yet", "They show up here as soon as they are found."); }
         else { return false; }

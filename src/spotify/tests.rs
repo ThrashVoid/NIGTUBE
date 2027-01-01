@@ -158,6 +158,15 @@ fn plays_a_queue_through_a_stand_in() {
     assert!(closed.tracks.is_empty() && !closed.title.is_empty(), "a playlist Spotify won't list still opens");
     assert_eq!(web::browse("spotify:artist:ar1").unwrap().shelves.len(), 1);
     assert!(web::more("https://elsewhere.example/").is_err());
+    // What moving playlists and new releases ask for.
+    assert_eq!(web::playlists_by_me().unwrap().len(), 5);
+    assert_eq!(web::all_songs(None).map(|(songs, lost)| (songs.len(), lost)), Ok((63, 0)), "likes, from two parts");
+    assert_eq!(web::all_songs(Some("browse:spotify:playlist:pl0")).unwrap().0.len(), 12);
+    assert_eq!(web::count("spotify:playlist:pl0"), Ok(12));
+    assert_eq!(web::find_songs("a & b").unwrap().len(), 10);
+    assert_eq!(web::create_playlist("Mine", &list(&["a"]).into_iter().map(|t| t.id).collect::<Vec<_>>()), Ok("spotify:playlist:new".into()));
+    let records = web::records("spotify:artist:ar1").unwrap();
+    assert_eq!((records.len(), records[0].1.as_str(), records[0].0.id.as_str()), (10, "2013-05-17", "browse:spotify:album:al0"));
     quit();
     let _ = std::fs::remove_file(&log);
 }
