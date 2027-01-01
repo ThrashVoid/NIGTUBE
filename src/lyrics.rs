@@ -47,6 +47,31 @@ impl Lyrics {
         if self.synced { self.lines.iter().map(|l| l.text.as_str()).collect() } else { self.plain.lines().collect() }
     }
 }
+/// A line of words with their times between them, apart. Times that go backwards are left out.
+fn word_times(text: &str) -> (String, Vec<Word>) {
+    if !text.contains('<') { return (text.into(), Vec::new()); }
+    let mut words: Vec<Word> = Vec::new();
+    let mut all = String::new();
+    let mut at = None;
+    for (i, part) in text.split('<').enumerate() {
+        let stamp = part.split_once('>').and_then(|(s, rest)| { let (m, s) = s.split_once(':')?; Some((m.parse::<f64>().ok()? * 60. + s.parse::<f64>().ok()?, rest)) });
+        let said = match stamp {
+            _ if i == 0 => part,
+            Some((time, rest)) => { if let Some(w) = words.last_mut() { w.end = time; } at = Some(time); rest }
+            None => { all.push('<'); part }
+        };
+        all.push_str(said);
+        if let Some(time) = at.filter(|_| !said.trim().is_empty() && stamp.is_some()) { words.push(Word { time, end: time, text: said.into() }); }
+    }
+    // The last has no end of its own unless a time follows it.
+    if let Some(w) = words.last_mut().filter(|w| w.end <= w.time) { w.end = w.time + 0.1 * w.text.trim().chars().count().max(2) as f64; }
+    let whole = words.iter().map(|w| w.text.as_str()).collect::<String>();
+    let good = whole.trim() == all.trim() && words.windows(2).all(|w| w[0].time <= w[1].time);
+    let text = all.trim().to_owned();
+    if let Some(w) = words.last_mut() { w.text.truncate(w.text.trim_end().len()); }
+    if let Some(w) = words.first_mut() { w.text = w.text.trim_start().into(); }
+    (text, if good { words } else { Vec::new() })
+}
 pub fn parse_lrc(input: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     for raw in input.lines() {
@@ -64,12 +89,10 @@ pub fn parse_lrc(input: &str) -> Vec<Line> {
             }
             rest = &rest[end + 1..];
         }
-        for time in times {
-            lines.push(Line {
-                time,
-                text: rest.trim().into(),
-                ..Default::default()
-            });
+        // Some have the time of every word too, as in "<00:12.30>Hello <00:12.80>there".
+        let (text, words) = word_times(rest.trim());
+        for (i, &time) in times.iter().enumerate() {
+            lines.push(Line { time, text: text.clone(), words: if i == 0 && times.len() == 1 { words.clone() } else { Vec::new() }, ..Default::default() });
         }
     }
     lines.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -245,6 +268,8 @@ pub mod store {
         if cfg!(test) { std::env::temp_dir().join(format!("skewplay-lyrics-{}", std::process::id())) } else { crate::native::data_dir().join("lyrics") }
     }
     pub fn file(id: &str) -> Option<PathBuf> {
+        // A song of one's own goes by where it lies, which is no name for a file.
+        if let Some(path) = id.strip_prefix("file:") { return Some(dir().join(format!("file-{:016x}.json", path.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))))); }
         let name = id.strip_prefix("spotify:track:").filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_alphanumeric())).map(|n| format!("spotify-{n}"));
         name.or_else(|| crate::native::valid_id(id).then(|| id.to_owned())).map(|name| dir().join(format!("{name}.json")))
     }
@@ -256,6 +281,7 @@ pub mod store {
     }
     pub fn load(id: &str) -> Option<Lyrics> {
         if let Some(lyrics) = MEMORY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|m| m.get(id)) { return Some(lyrics.clone()); }
+        if let Some(lyrics) = beside(id) { remember(id, &lyrics); return Some(lyrics); }
         let path = file(id)?;
         let lyrics = kept(id).filter(|l| l.revision >= super::REVISION)?;
         let settled = (lyrics.synced || lyrics.instrumental) && !lyrics.unsure && !lyrics.loose;
@@ -265,7 +291,18 @@ pub mod store {
         Some(lyrics)
     }
     /// What is on disk, however old.
-    pub fn kept(id: &str) -> Option<Lyrics> { serde_json::from_slice(&std::fs::read(file(id)?).ok()?).ok() }
+    pub fn kept(id: &str) -> Option<Lyrics> { serde_json::from_slice(&std::fs::read(file(id)?).ok()?).ok().or_else(|| beside(id)) }
+    /// The words in a file next to a song of one's own, as other players keep them: "Song.lrc" for
+    /// "Song.flac".
+    fn beside(id: &str) -> Option<Lyrics> {
+        let path = PathBuf::from(id.strip_prefix("file:")?).with_extension("lrc");
+        if std::fs::metadata(&path).ok()?.len() > 1 << 20 { return None; }
+        let bytes = std::fs::read(path).ok()?;
+        let text = String::from_utf8_lossy(bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes));
+        let lines = super::parse_lrc(&text);
+        let plain = if lines.is_empty() { text.trim().to_owned() } else { lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n") };
+        (!plain.trim().is_empty()).then(|| Lyrics { synced: !lines.is_empty(), lines, plain, source: "Your own file".into(), revision: super::REVISION, ..Default::default() })
+    }
     pub fn save(id: &str, lyrics: &Lyrics) {
         remember(id, lyrics);
         let (Some(path), Ok(bytes)) = (file(id), serde_json::to_vec(lyrics)) else { return };
@@ -286,6 +323,18 @@ pub mod store {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn a_song_of_ones_own_has_its_words_beside_it() {
+            let at = std::env::temp_dir().join(format!("skewplay-beside-{}", std::process::id()));
+            std::fs::create_dir_all(&at).unwrap();
+            std::fs::write(at.join("Song.lrc"), "[ar:Someone]\n[00:01.00]Hello there\n[00:03.00]<00:03.00>Once <00:03.50>again<00:04.25>\n[00:05.00]a <3 b").unwrap();
+            let l = load(&format!("file:{}", at.join("Song.flac").display())).unwrap();
+            assert!(l.synced && l.lines.len() == 3 && l.lines[0].text == "Hello there" && l.lines[0].words.is_empty());
+            assert_eq!((l.lines[1].text.as_str(), l.lines[1].words.len(), l.lines[1].words[1].end), ("Once again", 2, 4.25));
+            assert_eq!(l.lines[2].text, "a <3 b");
+            assert!(load(&format!("file:{}", at.join("Other.flac").display())).is_none());
+            std::fs::remove_dir_all(at).unwrap();
+        }
         #[test]
         fn found_lyrics_come_back_from_disk() {
             let id = "abcdefghijk";

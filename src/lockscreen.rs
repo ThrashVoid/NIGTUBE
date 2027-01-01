@@ -80,16 +80,30 @@ impl LockScreen {
 mod system {
     use super::*;
     use std::time::Duration;
-    use windows::core::{factory, Result, HSTRING};
+    use windows::core::{factory, Result, HSTRING, PWSTR};
     use windows::Media::SystemMediaTransportControls;
     use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::RemoteDesktop::{WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK, WTS_SESSIONSTATE_UNLOCK};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
     use windows::Win32::System::StationsAndDesktops::{CloseDesktop, OpenInputDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS};
     use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 
-    /// While the PC is locked, keyboard and mouse belong to a desktop programs can't open.
-    fn locked() -> bool {
+    /// What Windows says of this sign-in, if it does.
+    fn told_locked() -> Option<bool> {
+        let (mut info, mut size) = (PWSTR::null(), 0u32);
         unsafe {
+            WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, WTSSessionInfoEx, &mut info, &mut size).ok()?;
+            let all = info.0 as *const WTSINFOEXW;
+            let flags = (!all.is_null() && size as usize >= size_of::<WTSINFOEXW>()).then(|| all.read_unaligned()).filter(|i| i.Level == 1).map(|i| i.Data.WTSInfoExLevel1.SessionFlags as u32);
+            WTSFreeMemory(info.0 as *mut _);
+            flags.filter(|f| *f == WTS_SESSIONSTATE_LOCK || *f == WTS_SESSIONSTATE_UNLOCK).map(|f| f == WTS_SESSIONSTATE_LOCK)
+        }
+    }
+    /// The lock screen's first page lies on the desktop programs run on, and only the one that
+    /// asks for the password has one of its own, which programs can't open. So Windows is asked
+    /// first.
+    fn locked() -> bool {
+        told_locked() == Some(true) || unsafe {
             match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
                 Ok(desktop) => { let _ = CloseDesktop(desktop); false }
                 Err(_) => true,
@@ -109,6 +123,7 @@ mod system {
             updater.Update()
         };
         let mut shown: Option<(String, (String, String))> = None;
+        let mut turn = 0u32;
         loop {
             let words = {
                 let mut s = shared.0.hold();
@@ -122,7 +137,10 @@ mod system {
                     // Between two songs the names are the new one's already, but not the words.
                     if id == words.id {
                         let now = (words.id.clone(), words.at(song));
-                        if shown.as_ref() != Some(&now) { let _ = show(&now.1); shown = Some(now); }
+                        // The window sets the song's name when it learns more about it, and that
+                        // would stay until the next line.
+                        let over = turn % 6 == 0 && updater.MusicProperties().and_then(|m| m.Title()).is_ok_and(|t| t != now.1.0.as_str());
+                        if over || shown.as_ref() != Some(&now) { let _ = show(&now.1); shown = Some(now); }
                     }
                 }
                 None => if let Some((id, _)) = shown.take() {
@@ -131,6 +149,9 @@ mod system {
                     if let Some(names) = names { let _ = show(&names); }
                 }
             }
+            // Nobody sees the window now, so nothing else asks it to go on to the next song's words.
+            turn = turn.wrapping_add(1);
+            if here && turn % 12 == 0 { crate::native::redraw(); }
             std::thread::sleep(Duration::from_millis(if here { 80 } else { 500 }));
         }
     }

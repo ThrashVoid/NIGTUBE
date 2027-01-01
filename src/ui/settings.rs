@@ -1,4 +1,5 @@
 //! Settings: the glass style, motion, how Now Playing opens, and where downloads are saved.
+use crate::buttons::Tip;
 use crate::buttons::{self, Kind};
 use crate::icons::Icon;
 use crate::theme::{self, color, font, radius, size, space, text, Type};
@@ -47,7 +48,7 @@ impl SkewPlay {
         buttons::select(ui, 240., self.lyrics_style.name(), "Lyrics style", |ui| {
             for style in super::kinetic::Style::all() { if buttons::select_option(ui, self.lyrics_style == style, style.name()).clicked() { self.lyrics_style = style; } }
         });
-        note(ui, "How the words of the playing song are shown. In full screen, the text thread becomes floating lines.");
+        note(ui, "How the words of the playing song are shown. Every style fills the whole view, in the window as in full screen.");
         if self.lyrics_style.moves() {
             ui.add_space(space::M);
             let before = self.lyrics_face;
@@ -219,7 +220,7 @@ impl SkewPlay {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = space::S;
             if let State::Available(release) = &state {
-                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).on_hover_text("Downloads the update, then restarts SkewPlay. Settings, history and downloads are kept.").clicked() {
+                if buttons::pill(ui, Some(Icon::Download), "Update now", Kind::Primary, Vec2::new(0., size::HIT_L)).tip("Downloads the update, then restarts SkewPlay. Settings, history and downloads are kept.").clicked() {
                     self.install_update(release.clone());
                 }
             }
@@ -238,7 +239,7 @@ impl SkewPlay {
         }
         if crate::crash::log_file().is_file() {
             ui.add_space(space::S);
-            if buttons::pill(ui, Some(Icon::Folder), "Show crash log", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("What went wrong when SkewPlay last had a problem. It stays on this computer.").clicked() { crate::native::reveal(crate::crash::log_file().to_string_lossy().into()); }
+            if buttons::pill(ui, Some(Icon::Folder), "Show crash log", Kind::Ghost, Vec2::new(0., size::HIT_L)).tip("What went wrong when SkewPlay last had a problem. It stays on this computer.").clicked() { crate::native::reveal(crate::crash::log_file().to_string_lossy().into()); }
         }
         note(ui, "Updates come from skewplay.vercel.app. Each one is checked against its SHA-256 before it runs, and keeps your settings, history and downloads. The song finder, yt-dlp, is kept current from its makers' GitHub page.");
     }

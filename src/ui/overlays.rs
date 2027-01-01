@@ -1,4 +1,5 @@
 //! Floating layers: search suggestions, toast, queue panel and dialogs.
+use crate::buttons::Tip;
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, text, Type};
@@ -63,6 +64,9 @@ fn section(ui: &mut egui::Ui, title: &str) {
     ui.add_space(space::S);
 }
 
+/// The room that what scrolls leaves for its bar.
+const SCROLL: f32 = 16.;
+
 /// The layer of the list under the search field.
 pub(super) const SUGGESTIONS: &str = "search-suggestions";
 
@@ -71,9 +75,13 @@ impl SkewPlay {
         if !self.suggestions.open { return; }
         let mut chosen = None;
         let items = self.suggestions.items.clone();
-        let popup = egui::Area::new(egui::Id::new(SUGGESTIONS)).order(egui::Order::Foreground).fixed_pos(bounds.left_bottom() + Vec2::new(0., space::S)).show(ctx, |ui| {
+        // Under the field or the bar it is on, and wide enough for the keys at its foot.
+        let width = bounds.width().max(320.);
+        let gap = if self.look == super::look::Look::Mosaic { space::S + 12. } else { space::S };
+        let at = Pos2::new(bounds.left().min(ctx.content_rect().right() - width - space::M), bounds.bottom() + gap);
+        let popup = egui::Area::new(egui::Id::new(SUGGESTIONS)).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
             panel_frame(ctx).corner_radius(radius::L).inner_margin(space::S).show(ui, |ui| {
-                ui.set_width(bounds.width() - 2. * space::S);
+                ui.set_width(width - 2. * space::S);
                 ui.spacing_mut().item_spacing.y = 2.;
                 ui.horizontal(|ui| {
                     ui.add_space(space::S);
@@ -219,6 +227,7 @@ impl SkewPlay {
             let queue_drag = &mut self.queue_drag;
             let dragging_any = queue_drag.is_some();
             egui::ScrollArea::vertical().id_salt("queue-scroll").max_height(ui.available_height() - 40.).auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - SCROLL * 0.75);
                 ui.spacing_mut().item_spacing.y = 2.;
                 for (index, track) in tracks.iter().enumerate() {
                     if Some(index) == cursor.map(|c| c + 1) || (index == 0 && cursor.is_none()) {
@@ -286,7 +295,7 @@ impl SkewPlay {
             }
             ui.add_space(space::S);
             let mut autoplay = self.autoplay;
-            if buttons::switch(ui, &mut autoplay, "Keep playing similar songs").on_hover_text("When the queue runs out, go on with songs like the last one. Repeat turns this off.").changed() || autoplay != self.autoplay {
+            if buttons::switch(ui, &mut autoplay, "Keep playing similar songs").tip("When the queue runs out, go on with songs like the last one. Repeat turns this off.").changed() || autoplay != self.autoplay {
                 self.autoplay = autoplay;
                 self.save_preferences();
             }
@@ -341,14 +350,16 @@ impl SkewPlay {
         }
         let mut changed = false;
         let modal = egui::Modal::new(egui::Id::new("audio-effects")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-            ui.set_width(580.);
+            ui.set_width(580. + SCROLL);
             #[cfg(feature = "desktop")]
             native::devices_shown();
             // A dialog is offered 400 points of height unless told otherwise.
             ui.set_max_height(ctx.content_rect().height() - 60.);
             dialog_title(ui, "Audio & effects", "Output device and playback effects", &mut open);
             // Scrolls when the window is too short for all of it.
-            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
+            // The bar at the side stands beside what scrolls, not on it.
+            ui.set_max_width(ui.available_width() - SCROLL);
             section(ui, "Output");
             let status = self.snapshot.audio.clone();
             let mut selected = status.selected.clone();
@@ -380,7 +391,7 @@ impl SkewPlay {
                 self.speed_slider(ui, 340.);
                 ui.add_space(space::L);
                 let mut keep = self.snapshot.audio.shape.keep_pitch;
-                if buttons::switch(ui, &mut keep, "Keep the pitch").on_hover_text("Off, voices and instruments get higher when faster and lower when slower, like on a record player.").changed() { self.reshape(|s| s.keep_pitch = keep); }
+                if buttons::switch(ui, &mut keep, "Keep the pitch").tip("Off, voices and instruments get higher when faster and lower when slower, like on a record player.").changed() { self.reshape(|s| s.keep_pitch = keep); }
             });
             ui.add_space(space::L);
             ui.horizontal(|ui| {
@@ -480,12 +491,12 @@ impl SkewPlay {
                     Some(Err(e)) => { ui.add(egui::Label::new(text(e, Type::Label).color(color::DANGER)).wrap()); }
                     Some(Ok(lists)) if lists.is_empty() => { ui.label(text("You have no playlists yet. Name one above to create it.", Type::Label)); }
                     Some(Ok(lists)) => {
-                        egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 320.).clamp(140., 360.)).show(ui, |ui| {
+                        egui::ScrollArea::vertical().auto_shrink([false, true]).max_height((ctx.content_rect().height() - 320.).clamp(140., 360.)).show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 2.;
                             for list in lists {
                                 ui.horizontal(|ui| {
                                     ui.add_space(6.);
-                                    ui.set_width(ui.available_width() - 6.);
+                                    ui.set_width(ui.available_width() - 6. - SCROLL);
                                     if super::shell::compact_row(ui, list, size::ROW, false, &list.id).clicked() { chosen = Some(Some(list.clone())); }
                                 });
                             }
@@ -503,28 +514,32 @@ impl SkewPlay {
         if !self.music_consent { return; }
         let mut open = true;
         let modal = egui::Modal::new(egui::Id::new("connect-music")).frame(dialog_frame(ctx)).backdrop_color(Color32::from_black_alpha(150)).show(ctx, |ui| {
-            ui.set_width(500.);
+            ui.set_width(500. + SCROLL);
             // A dialog is offered 400 points of height unless told otherwise.
             ui.set_max_height(ctx.content_rect().height() - 60.);
             dialog_title(ui, "Connect YouTube Music", "Sign in once; SkewPlay remembers you", &mut open);
-            egui::ScrollArea::vertical().max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, true]).max_height((ctx.content_rect().height() - 150.).max(200.)).show(ui, |ui| {
+            // The bar at the side stands beside what scrolls, not on it.
+            ui.set_max_width(ui.available_width() - SCROLL);
             let in_app = cfg!(all(windows, feature = "desktop"));
             let google = crate::google_sign_in_available() && !in_app;
             ui.add(egui::Label::new(text("Sign in with your Google account on Google's own page, inside SkewPlay. Your password goes only to Google; SkewPlay keeps the resulting YouTube Music session in Windows Credential Manager.", Type::Body)).wrap());
-            ui.add_space(space::L);
-            ui.horizontal(|ui| {
+            #[cfg(feature = "desktop")]
+            let saved = crate::music::has_browser_session();
+            #[cfg(not(feature = "desktop"))]
+            let saved = false;
+            if in_app || google || saved { ui.add_space(space::L); ui.horizontal(|ui| {
                 if in_app && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Sign in with Google", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.sign_in(false); }
                 if google && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Continue with Google ↗", Kind::Primary, Vec2::new(0., size::HIT_L))).inner.clicked() { self.music_consent = false; self.login(); }
                 #[cfg(feature = "desktop")]
-                if crate::music::has_browser_session() && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Use saved Music connection", Kind::Secondary, Vec2::new(0., size::HIT_L))).inner.clicked() {
+                if saved && ui.add_enabled_ui(!self.busy, |ui| buttons::pill(ui, None, "Use saved Music connection", Kind::Secondary, Vec2::new(0., size::HIT_L))).inner.clicked() {
                     self.busy = true;
                     self.music_consent = false;
                     let tx = self.tx.clone();
                     std::thread::spawn(move || { let _ = tx.send(crate::Message::Login(native::restore_music_connection())); });
                 }
-            });
-            #[cfg(feature = "desktop")]
-            if crate::music::has_browser_session() {
+            }); }
+            if saved {
                 ui.add_space(space::XS);
                 ui.label(text("A Music connection is already saved on this PC.", Type::Caption));
             }

@@ -39,8 +39,7 @@ impl Style {
     pub fn moves(self) -> bool { !matches!(self, Self::Thread | Self::Floating) }
     /// The style of one line of a song that looks like `look`.
     fn on(self, line: usize, look: &Look) -> Self {
-        let turn = |turns: &[Self]| turns.get(line / 2 % turns.len().max(1)).copied().unwrap_or(Self::Burst);
-        match self { Self::Mix => turn(&Self::TURNS), Self::Match => turn(&look.turns), style => style }
+        match self { Self::Mix => Self::TURNS[line / 2 % Self::TURNS.len()], Self::Match => look.plan.get(line).copied().unwrap_or(Self::Burst), style => style }
     }
 }
 
@@ -309,6 +308,9 @@ fn mirrored(r: Rect, area: Rect) -> Rect { r.translate(Vec2::new(area.left() + a
 struct Line<'a> {
     painter: Brush<'a>,
     stage: Rect,
+    /// What is there beyond the stage: the whole window, where nothing stands beside it. Words
+    /// that have to be read stay on the stage; what runs behind and past them goes on to here.
+    wide: Rect,
     face: Face,
     paints: Paints,
     /// Which line of the song this is.
@@ -412,7 +414,7 @@ impl Line<'_> {
 
     /// Draws a word of a row that runs from side to side: it fades out towards the edges.
     fn pass(&self, clip: &Brush, word: usize, rect: Rect, turn: Turn, tint: Color32) {
-        let (left, right, reach) = (self.stage.left(), self.stage.right(), self.stage.width() * 0.09);
+        let (left, right, reach) = (self.wide.left(), self.wide.right(), self.wide.width() * 0.05);
         letters(clip, &self.inks[word], rect, turn, &|_, at| (Vec2::ZERO, 1., tint.gamma_multiply(smooth((at.x - left).min(right - at.x) / reach))));
     }
 
@@ -477,7 +479,7 @@ impl Line<'_> {
 
     /// Words lock into one tight block while the view leans in on each as it is sung.
     fn clusters(&self) {
-        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.1, 0.1)), 6);
+        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.04, 0.05)), 6);
         let now = self.now();
         let spot = |i: usize| self.stage.center() + (set[i].0.center() - self.stage.center()) * 0.6;
         let t = ease(self.age(now) / 0.5);
@@ -501,10 +503,12 @@ impl Line<'_> {
     /// Rows of the line slide past each other; the one in the middle keeps the word being sung
     /// in sight.
     fn grid(&self) {
-        let stage = self.stage;
-        let clip = self.painter.with_clip_rect(stage);
-        let rows = 7;
-        let pitch = stage.height() / rows as f32;
+        let (stage, wide_to) = (self.stage, self.wide);
+        let clip = self.painter.with_clip_rect(wide_to);
+        let pitch = stage.height() / 7.;
+        // Rows go on above and below until they are out of sight.
+        let half = (wide_to.height() / pitch * 0.5).ceil() as usize + 1;
+        let rows = 2 * half + 1;
         let tall = pitch / (1. + self.lead().max(0.2));
         let shapes = self.shapes();
         let gap = tall * 0.42;
@@ -518,6 +522,7 @@ impl Line<'_> {
             let clip = clip.of(if main { Kind::Solid } else { Kind::Flat });
             let k = if main { 1.75 } else { 1. };
             let y = stage.center().y + far as f32 * pitch + if main { 0. } else { far.signum() as f32 * pitch * 0.42 } - tall * k * 0.5;
+            if y > wide_to.bottom() || y + tall * k < wide_to.top() { continue; }
             let slide = if main {
                 let t = ease(self.age(now) / 0.4);
                 let look = if now == 0 { middle(0) } else { between(middle(now - 1), middle(now), t) };
@@ -527,20 +532,20 @@ impl Line<'_> {
                 stage.width() * 0.5 + if self.still { 0. } else { self.song * pace } + row as f32 * wide * 0.37
             };
             let step = wide * k;
-            let mut x = stage.left() + slide.rem_euclid(step) - step;
+            let mut x = wide_to.left() + (stage.left() - wide_to.left() + slide).rem_euclid(step) - step;
             let own = stage.left() + slide;
-            while x < stage.right() {
+            while x < wide_to.right() {
                 let here = main && (x - own).abs() < step * 0.5;
                 for i in 0..shapes.len() {
                     let rect = Rect::from_min_size(Pos2::new(x + at[i] * k, y), Vec2::new(shapes[i] * tall * k, tall * k));
-                    if rect.right() < stage.left() || rect.left() > stage.right() { continue; }
+                    if rect.right() < wide_to.left() || rect.left() > wide_to.right() { continue; }
                     let (tint, a) = if here {
                         let on = smooth(self.age(i) / 0.12);
                         (theme::mix(self.paints.rest, self.lit(i), on), between(0.35, 1., on))
                     } else if main { (self.paints.rest, 0.16) } else {
                         let same = i == now && !self.still;
                         let tone = if row % 3 == 0 { self.paints.second } else { self.paints.first };
-                        (tone, (0.30 - 0.055 * far.abs() as f32) * if same { 1.9 + hit } else { 1. })
+                        (tone, (0.30 - 0.05 * far.abs() as f32).max(0.08) * if same { 1.9 + hit } else { 1. })
                     };
                     self.pass(&clip, i, rect, Turn { shift: self.out.shift, ..Turn::NONE }, self.shade(tint, a));
                 }
@@ -619,7 +624,7 @@ impl Line<'_> {
 
     /// Letters ride a wave that rises under the word being sung.
     fn wave(&self) {
-        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.03, 0.14)), 3);
+        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.03, 0.10)), 3);
         let now = self.now();
         for (i, (rect, row)) in set.iter().enumerate() {
             let age = self.age(i);
@@ -645,7 +650,7 @@ impl Line<'_> {
         let (from, to) = if self.still { (0, self.inks.len()) } else { (now, now + 1) };
         let area = Rect::from_center_size(self.stage.center(), self.stage.size() * Vec2::new(0.6, 0.44));
         let set = self.place(&self.shapes()[from..to], self.lead(), area, if self.still { 4 } else { 2 });
-        let clip = self.painter.with_clip_rect(self.stage);
+        let clip = self.painter.with_clip_rect(self.wide);
         let age = self.age(from);
         let copies = 11;
         let flow = if self.still { 0. } else { self.song * 0.9 };
@@ -670,8 +675,8 @@ impl Line<'_> {
 
     /// One row as tall as the screen allows runs past, always at the word being sung.
     fn ticker(&self) {
-        let stage = self.stage;
-        let clip = self.painter.with_clip_rect(stage);
+        let (stage, wide_to) = (self.stage, self.wide);
+        let clip = self.painter.with_clip_rect(wide_to);
         let shapes = self.shapes();
         if self.still { return self.burst(); }
         let tall = stage.height() * 0.42;
@@ -688,7 +693,7 @@ impl Line<'_> {
         for (i, shape) in shapes.iter().enumerate() {
             let x = stage.center().x - look + at[i] + start;
             let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(shape * tall, tall));
-            if rect.right() < stage.left() || rect.left() > stage.right() { continue; }
+            if rect.right() < wide_to.left() || rect.left() > wide_to.right() { continue; }
             let on = smooth(self.age(i) / 0.14 + 0.2);
             let tint = theme::mix(self.paints.first, self.lit(i), on);
             let pop = if self.age(i) > 0. { (-self.age(i) * 8.).exp() * 0.07 } else { 0. };
@@ -698,8 +703,8 @@ impl Line<'_> {
         for (side, tone) in [(-1f32, self.paints.first), (1., self.paints.second)] {
             let y = stage.center().y + side * stage.height() * 0.42 - small * 0.5;
             let step = wide * small / tall + small;
-            let mut x = stage.left() - step + (self.song * 70. * -side).rem_euclid(step);
-            while x < stage.right() {
+            let mut x = wide_to.left() - step + (self.song * 70. * -side).rem_euclid(step);
+            while x < wide_to.right() {
                 for (i, shape) in shapes.iter().enumerate() {
                     self.pass(&clip.of(Kind::Plain), i, Rect::from_min_size(Pos2::new(x + at[i] * small / tall, y), Vec2::new(shape * small, small)), Turn::NONE, self.shade(tone, if i == now { 0.8 } else { 0.32 }));
                 }
@@ -735,7 +740,7 @@ impl Line<'_> {
 
     /// Words come out of a mist, and sink back into it.
     fn haze(&self) {
-        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.09, 0.2)), 4);
+        let set = self.block(self.stage.shrink2(self.stage.size() * Vec2::new(0.05, 0.1)), 4);
         let now = self.now();
         for (i, (rect, _)) in set.iter().enumerate() {
             let age = self.age(i);
@@ -768,7 +773,7 @@ impl Line<'_> {
         }).collect();
         let count = runs.len() as f32;
         let widest = runs.iter().map(|r| r.2).fold(0.01, f32::max);
-        let tall = (self.stage.width() * 0.86 / widest).min(self.stage.height() * if self.still { 0.8 / (count * 1.7).max(4.7) } else { 0.17 });
+        let tall = (self.stage.width() * 0.92 / widest).min(self.stage.height() * if self.still { 0.8 / (count * 1.7).max(4.7) } else { 0.24 });
         let settled = theme::mix(self.paints.first, self.paints.text, 0.42);
         for (n, &(from, end, run)) in runs.iter().enumerate() {
             let begin = self.begins[from];
@@ -821,32 +826,39 @@ impl Line<'_> {
 
     /// Solid colour sweeps in with each line, and the words are printed on it.
     fn cards(&self) {
-        let sheets = [self.paints.first, Color32::from_rgb(20, 19, 23), theme::mix(self.paints.second, Color32::BLACK, 0.5), Color32::from_rgb(244, 241, 234)];
-        let sheet = sheets[self.index % 4];
-        let light = theme::luminance(sheet) > 0.18;
+        let sheet = sheet(self.paints, self.index);
+        let light = light_sheet(sheet);
         let type_on = if light { Color32::from_rgb(14, 13, 16) } else { self.paints.text };
         let spot = if light { theme::mix(self.paints.second, Color32::BLACK, 0.4) } else { self.paints.first };
         let t = if self.still { 1. } else { ease(self.since / 0.32) };
-        let s = self.stage.expand(10.);
+        // It covers everything, or has round corners where something stands beside it.
+        let all = self.wide == self.painter.painter.ctx().content_rect();
+        let s = if all { self.wide } else { self.stage.expand(10.) };
         let seen = match self.index % 4 {
             0 => Rect::from_min_max(s.min, Pos2::new(between(s.left(), s.right(), t), s.bottom())),
             1 => Rect::from_min_max(Pos2::new(s.left(), between(s.bottom(), s.top(), t)), s.max),
             2 => Rect::from_min_max(Pos2::new(between(s.right(), s.left(), t), s.top()), s.max),
             _ => Rect::from_min_max(s.min, Pos2::new(s.right(), between(s.top(), s.bottom(), t))),
         };
-        self.painter.sheet(seen, theme::radius::XL as f32, sheet.gamma_multiply(self.alpha));
+        self.painter.sheet(seen, if all { 0. } else { theme::radius::XL as f32 }, sheet.gamma_multiply(self.alpha));
         let clip = self.painter.with_clip_rect(seen);
         for (i, (rect, _)) in self.block(self.stage.shrink2(Vec2::splat(self.stage.height() * 0.07)), 5).iter().enumerate() {
             let age = self.age(i);
             if age <= 0. { continue; }
             // Printed from below its own line, like a sheet out of a press.
-            let up = (1. - ease(age / 0.24)) * rect.height() * 1.3;
-            let room = Rect::from_min_max(Pos2::new(s.left(), rect.top() - rect.height() * 0.25), Pos2::new(s.right(), rect.bottom() + rect.height() * 0.32));
+            let up = (1. - ease(age / 0.24)) * rect.height() * 1.7;
+            let room = Rect::from_min_max(Pos2::new(s.left(), rect.top() - rect.height() * 0.25), Pos2::new(s.right(), rect.bottom() + rect.height() * 0.62));
             let tint = if i == self.now() && self.sounding() { spot } else { type_on };
             fill(&clip.with_clip_rect(room.intersect(seen)), &self.inks[i], rect.translate(Vec2::new(0., up)), Turn::NONE, tint.gamma_multiply(self.alpha));
         }
     }
 }
+
+/// The colour of a card.
+fn sheet(paints: Paints, line: usize) -> Color32 {
+    [paints.first, Color32::from_rgb(20, 19, 23), theme::mix(paints.second, Color32::BLACK, 0.5), Color32::from_rgb(244, 241, 234)][line % 4]
+}
+fn light_sheet(sheet: Color32) -> bool { theme::luminance(sheet) > 0.18 }
 
 /// Words of a constellation: this many share a sky before the next one takes over.
 const SKY: usize = 15;
@@ -1162,10 +1174,15 @@ fn draw_web(brush: &Brush, web: &[Sky], song: f64, paints: Paints, still: Option
 
 impl SkewPlay {
     /// How this song looks where that is left to it.
-    fn look(&mut self, lines: &[lyrics::Line]) -> Look {
+    pub(crate) fn look(&mut self, lines: &[lyrics::Line]) -> std::sync::Arc<Look> {
+        let known = self.song_look.as_ref().filter(|l| l.0 == self.lyrics_key);
+        if let Some((_, look)) = known.filter(|l| l.1.plan.len() == lines.len()) { return look.clone(); }
+        let (title, explicit) = self.snapshot.current.as_ref().map_or_else(Default::default, |t| (lyrics::clean(t).0, t.explicit));
+        let song = crate::vibe::Song { id: &self.lyrics_key, title: &title, explicit };
         // Better lyrics can arrive while it plays, but it doesn't change its clothes for them.
-        if self.song_look.as_ref().is_none_or(|l| l.0 != self.lyrics_key) { self.song_look = Some((self.lyrics_key.clone(), crate::vibe::of(&self.lyrics_key, lines))); }
-        self.song_look.as_ref().map(|l| l.1.clone()).unwrap_or_else(|| crate::vibe::of("", lines))
+        let look = std::sync::Arc::new(known.map_or_else(|| crate::vibe::of(song, lines), |l| crate::vibe::again(&l.1, song, lines)));
+        self.song_look = Some((self.lyrics_key.clone(), look.clone()));
+        look
     }
     /// Draws the lyrics into `area` in one of the moving styles. Without timed lyrics there is
     /// nothing to move with, so those are left to the floating view.
@@ -1181,7 +1198,8 @@ impl SkewPlay {
         // With the screen to itself, light and shadows needn't end where the words do.
         let screen = ctx.content_rect();
         let mut painter = ui.painter_at(area);
-        if area.width() > screen.width() * 0.9 { painter.set_clip_rect(screen); }
+        let wide = if area.width() > screen.width() * 0.85 { screen } else { area };
+        painter.set_clip_rect(wide);
         let edge = (area.width() * 0.025).clamp(12., 40.);
         let stage = area.shrink2(Vec2::new(edge, (area.height() * 0.035).clamp(14., 36.)));
         let look = self.look(&lines);
@@ -1200,8 +1218,9 @@ impl SkewPlay {
                 if style_on(i) == Style::Haze { ink(&painter, &word, &egui::FontId::new(MIST, face.family()), &[], &[]); }
             } }
         }
-        let paints = if style == Style::Plain { theme::plain_paints() } else { self.lyric_paints() };
+        let paints = if style == Style::Plain { theme::plain_paints() } else { self.part_paints(&look, active.unwrap_or(0)) };
         self.feel(&lines, active, song, ui.input(|i| i.stable_dt).clamp(0., 0.05));
+        self.light_sheet = active.is_some_and(|i| style_on(i) == Style::Cards && !lines[i].text.trim().is_empty() && light_sheet(sheet(paints, i)));
         let (page, past) = (Page::default(), Page::default());
         let shine = self.glow_lyrics;
         // Paused, or with Animations off, everything stands sharp.
@@ -1260,7 +1279,8 @@ impl SkewPlay {
                 Ink { id: i * 1000 + n, forces: self.stressed.word(i, *from, word.chars().count()), ..ink(&painter, &text, &font, own(&now, *from, word), own(&most, *from, word)) }
             }).collect() };
             let mut inks = set(None);
-            if animate && shine {
+            // Print on a card gives off no light.
+            if animate && shine && style_on(i) != Style::Cards {
                 for (n, (ink, mut light)) in inks.iter_mut().zip(set(Some(LIGHT))).enumerate() {
                     light.glow = glow(since, pace.begin(words[n].0), words.get(n + 1).map_or(pace.length, |w| pace.begin(w.0)));
                     ink.light = Some(Box::new(light));
@@ -1268,7 +1288,7 @@ impl SkewPlay {
             }
             let ends = if style_on(i) == Style::Signs { phrases(&inks.iter().map(Ink::shape).collect::<Vec<_>>()) } else { Vec::new() };
             Line {
-                painter: Brush::new(&painter, &page), stage, face, paints, index: i, begins: words.iter().map(|w| pace.begin(w.0)).collect(),
+                painter: Brush::new(&painter, &page), stage, wide, face, paints, index: i, begins: words.iter().map(|w| pace.begin(w.0)).collect(),
                 rtl: Laid::new(&painter, &line.text, &egui::FontId::new(MIST, face.family()), f32::INFINITY).rtl(),
                 signs: signs(i, &ends, &inks), ends, until: lines.get(i + 1).map_or(f32::MAX, |n| (n.time - line.time) as f32),
                 mist: if style_on(i) == Style::Haze { set(Some(MIST)) } else { Vec::new() },
@@ -1512,8 +1532,8 @@ impl SkewPlay {
             let run: f32 = inks.iter().map(|w| w.0.shape() + 0.34).sum::<f32>() - 0.34;
             // Lines at the front are nearer, so larger, and those at the back lie flat.
             let near = 0.62 + 0.38 * angle.cos();
-            let tall = (stage.width() * 0.94 / run).min(stage.height() * 0.17) * near;
-            let y = stage.center().y + angle.sin() * radius * 0.94;
+            let tall = (stage.width() * 0.98 / run).min(stage.height() * 0.19) * near;
+            let y = stage.center().y + angle.sin() * radius * 1.06;
             let mut x = stage.center().x - run * tall * 0.5;
             for (word, begin) in &inks {
                 let age = (song - line.time) as f32 - begin;
@@ -1537,7 +1557,7 @@ mod tests {
         for s in Style::all() { assert_eq!(Style::from_key(s.key()), Some(s)); }
         assert_eq!(Style::from_key("something new"), None);
         for f in Face::all() { assert_eq!(Face::from_key(f.key()), Some(f)); }
-        assert!((0..60).all(|line| { let s = Style::Mix.on(line, &crate::vibe::of("a", &[])); s != Style::Mix && s.moves() }));
+        assert!((0..60).all(|line| { let s = Style::Mix.on(line, &crate::vibe::of(Default::default(), &[])); s != Style::Mix && s.moves() }));
     }
 
     #[test]

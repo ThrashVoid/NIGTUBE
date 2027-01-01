@@ -1,5 +1,6 @@
 //! Native vector icon set. Icons are drawn on a 1x1 grid and scale with their rect; the
 //! stroke weight scales too so 16, 18 and 20 px icons share the same optical weight.
+use crate::buttons::Tip;
 use crate::theme::{color, size};
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -347,7 +348,7 @@ pub fn sized(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool, hit: f3
     Swap::of(ui.ctx(), response.id, icon).paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(icon_size)), tint);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
-    response.on_hover_text(label)
+    response.tip(label)
 }
 
 pub fn lerp(a: Color32, b: Color32, t: f32) -> Color32 {

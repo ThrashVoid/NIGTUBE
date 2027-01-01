@@ -1,5 +1,6 @@
 //! Mosaic: Home as a wall of covers with the playing song as a tile of four, and Now Playing as
 //! one large cover with the lyrics, or the songs that come next, beside it.
+use crate::buttons::Tip;
 use super::home::CardAction;
 use super::look::Look;
 use super::shell::{centred, loading_ring, play_button, transport, Shell};
@@ -188,7 +189,7 @@ impl SkewPlay {
         shade(&p, Rect::from_min_max(Pos2::new(r.left(), r.top() + (r.height() * 0.38).min(r.height() - 270.).max(0.)), r.max), 0, 235);
         let open = ui.interact(Rect::from_min_max(r.min, Pos2::new(r.right(), r.bottom() - 170.)), egui::Id::new("large-tile"), egui::Sense::click());
         open.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Open Now Playing"));
-        if open.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Open Now Playing (Ctrl+L)").clicked() { let ctx = ui.ctx().clone(); self.open_full_player(&ctx); }
+        if open.on_hover_cursor(egui::CursorIcon::PointingHand).tip("Open Now Playing (Ctrl+L)").clicked() { let ctx = ui.ctx().clone(); self.open_full_player(&ctx); }
         let edge = if r.width() > 440. { 28. } else { 20. };
         let inner = Rect::from_min_max(Pos2::new(r.left() + edge, r.top()), Pos2::new(r.right() - edge, r.bottom() - edge + 4.));
         self.big_controls(ui, inner, track, if r.width() > 440. { 40. } else if r.width() > 360. { 30. } else { 24. }, if r.width() > 440. { 68. } else { 56. }, false);
@@ -203,13 +204,14 @@ impl SkewPlay {
         let row = r.bottom() - play * 0.5;
         let bar = Rect::from_center_size(Pos2::new(r.center().x, r.bottom() - play - 22.), Vec2::new(r.width() + 8., size::HIT));
         let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("large-seek").max_rect(bar));
-        self.seek_bar(&mut seek, bar.width());
+        self.seek_bar(&mut seek, bar.width(), None);
         // The transport sits at the left; the rest of the player follows from the right.
         let step = if play > 60. { 52. } else { 44. };
-        let mut x = r.left() + size::HIT * 0.5 - 8.;
+        // In a small tile the volume and the queue matter more than shuffle and repeat.
+        let whole = r.width() >= step * 3.1 + play + 44. + 2. * size::HIT_L + size::HIT - 16.;
+        let mut x = r.left() + if whole { size::HIT * 0.5 - 8. + step * 0.9 } else { size::HIT_L * 0.5 - 8. };
         let y = row;
-        if centred(ui, "large-shuffle", Pos2::new(x, y), size::HIT).add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() { self.toggle_shuffle(); }
-        x += step * 0.9;
+        if whole && centred(ui, "large-shuffle", Pos2::new(x - step * 0.9, y), size::HIT).add_enabled_ui(has_queue, |ui| icons::toggle(ui, Icon::Shuffle, if self.queue.shuffle { "Shuffle on" } else { "Shuffle off" }, self.queue.shuffle)).inner.clicked() { self.toggle_shuffle(); }
         if transport(&mut centred(ui, "large-previous", Pos2::new(x, y), size::HIT_L), -1, has_track, self.snapshot.playing).clicked() { self.skip(-1); }
         x += step * 0.65 + play * 0.5;
         let c = Pos2::new(x, y);
@@ -217,8 +219,10 @@ impl SkewPlay {
         if self.loading() { loading_ring(ui, c, play * 0.5); }
         x += step * 0.65 + play * 0.5;
         if transport(&mut centred(ui, "large-next", Pos2::new(x, y), size::HIT_L), 1, has_track, self.snapshot.playing).clicked() { self.skip(1); }
-        x += step * 0.9;
-        self.repeat_button(&mut centred(ui, "large-repeat", Pos2::new(x, y), size::HIT), has_queue);
+        if whole {
+            x += step * 0.9;
+            self.repeat_button(&mut centred(ui, "large-repeat", Pos2::new(x, y), size::HIT), has_queue);
+        }
         let mut end = r.right() - size::HIT * 0.5 + 8.;
         self.player_menu(&ctx, &mut centred(ui, "large-more", Pos2::new(end, y), size::HIT));
         end -= size::HIT_L;

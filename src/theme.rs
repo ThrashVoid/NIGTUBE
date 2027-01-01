@@ -83,6 +83,8 @@ pub mod color {
     pub const TEXT_DISABLED: Color32 = Color32::from_rgb(104, 104, 112);
     /// Opaque fills for empty artwork, avatars and badges.
     pub const SURFACE: Color32 = Color32::from_rgb(35, 35, 38);
+    /// A round place behind a sign, on any backdrop.
+    pub const SPOT: Color32 = Color32::from_rgba_premultiplied(30, 30, 30, 30);
     pub const SURFACE_STRONG: Color32 = Color32::from_rgb(44, 44, 48);
     /// Hairline that separates regions and outlines cards.
     pub const STROKE: Color32 = Color32::from_rgb(48, 48, 53);
@@ -224,6 +226,34 @@ pub fn paint_line(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2,
     rect
 }
 
+/// A title in up to two lines, which gets a little smaller when it needs them. With `align` at
+/// the bottom its last line stands on `pos`. Returns where it is.
+pub fn paint_title_rows(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, s: &str, size: f32, color: Color32, max_width: f32) -> egui::Rect {
+    let width = painter.layout_no_wrap(s.to_owned(), FontId::new(size, strong()), color).size().x;
+    // What only just misses fits by getting smaller. Other scripts are set in one line.
+    if width <= max_width * 1.18 || crate::script::needs(s) { return paint_title(painter, pos, align, s, size, color, max_width); }
+    let mut job = egui::text::LayoutJob::simple(s.to_owned(), FontId::new((size * 0.84).floor(), strong()), color, max_width);
+    job.wrap.max_rows = 2;
+    let galley = painter.layout_job(job);
+    let rect = align.anchor_size(pos, galley.size());
+    painter.galley(rect.min, galley, color);
+    rect
+}
+
+/// Darkness that rises from the foot of a round-cornered picture, over `part` of its height.
+pub fn foot_shade(painter: &egui::Painter, r: egui::Rect, round: f32, part: f32) {
+    // One strip of it, drawn like the picture itself, so that both have the very same edge.
+    let id = egui::Id::new("foot-shade");
+    let strip: egui::TextureHandle = painter.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| {
+        let pixels = (0..256).map(|i| { let t = i as f32 / 255.; Color32::from_black_alpha((215. * t * t * (3. - 2. * t)) as u8) }).collect();
+        let strip = painter.ctx().load_texture("foot-shade", egui::ColorImage::new([1, 256], pixels), egui::TextureOptions::LINEAR);
+        painter.ctx().data_mut(|d| d.insert_temp(id, strip.clone()));
+        strip
+    });
+    let uv = egui::Rect::from_min_max(egui::pos2(0., 1. - 1. / part), egui::pos2(1., 1.));
+    painter.add(egui::epaint::RectShape::filled(r, round, Color32::WHITE).with_texture(strip.id(), uv));
+}
+
 /// `paint_line` for a title: rather than losing its end it gets smaller, down to two thirds.
 pub fn paint_title(painter: &egui::Painter, pos: egui::Pos2, align: egui::Align2, s: &str, size: f32, color: Color32, max_width: f32) -> egui::Rect {
     let width = painter.layout_no_wrap(s.to_owned(), FontId::new(size, strong()), color).size().x;
@@ -296,10 +326,12 @@ fn vivid(rgb: [f32; 3], strength: f32, light: f32) -> Color32 {
     out
 }
 /// Lyric colours from a cover's two colours (0 to 1, as on the screen).
-pub fn paints(first: [f32; 3], second: [f32; 3]) -> Paints {
-    let sung = vivid(first, 0.80, 0.46);
+pub fn paints(first: [f32; 3], second: [f32; 3]) -> Paints { paints_for(first, second, (0.88, 0.25)) }
+/// The same as strong, and at least as light, as `tone` says, which fits them to the song.
+pub fn paints_for(first: [f32; 3], second: [f32; 3], (strength, light): (f32, f32)) -> Paints {
+    let sung = vivid(first, strength.min(0.86) * 0.92, light + 0.2);
     let rest = mix(mix(color::TEXT_3, vivid(first, 0.75, 0.30), 0.55), Color32::BLACK, 0.16);
-    Paints { text: vivid(first, 0.24, 0.62), rest, sung, first: vivid(first, 0.88, 0.25), second: vivid(second, 0.88, 0.25) }
+    Paints { text: vivid(first, 0.24, 0.62), rest, sung, first: vivid(first, strength, light), second: vivid(second, strength, light) }
 }
 
 pub fn set_accent(ctx: &egui::Context, rgb: [f32; 3]) {

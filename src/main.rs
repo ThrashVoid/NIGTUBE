@@ -33,6 +33,7 @@ mod trace;
 mod translate;
 mod wheel;
 mod window;
+mod emphasis;
 mod palette;
 mod presentation;
 mod queue;
@@ -248,7 +249,7 @@ struct SkewPlay {
     /// The type the moving styles are set in.
     lyrics_face: ui::kinetic::Face,
     /// What the playing song looks like, by its id.
-    song_look: Option<(String, vibe::Look)>,
+    song_look: Option<(String, Arc<vibe::Look>)>,
     /// The translation is shown under the lyrics, in this language.
     translate: bool,
     translate_to: String,
@@ -354,10 +355,14 @@ struct SkewPlay {
     large_in_sight: bool,
     /// Mosaic's Now Playing shows the next songs instead of the lyrics.
     next_beside: bool,
+    /// The lyrics stand on a light card, which fills the view.
+    light_sheet: bool,
     accent: [f32; 3],
     target_accent: [f32; 3],
     secondary: [f32; 3],
     target_secondary: [f32; 3],
+    /// A third colour of the cover, for the part of a song that is unlike the rest.
+    third: Option<[f32; 3]>,
     art_key: String,
     art_image: String,
     /// Colours and backdrops of recent covers, by track id; `None` while one is being made.
@@ -625,11 +630,13 @@ impl SkewPlay {
             foot: 0.,
             dock_cover: None,
             large_in_sight: false,
+            light_sheet: false,
             next_beside: std::env::args().any(|a| a == "--preview-next"),
             accent: palette::Palette::default().primary,
             target_accent: palette::Palette::default().primary,
             secondary: palette::Palette::default().secondary,
             target_secondary: palette::Palette::default().secondary,
+            third: None,
             art_key: String::new(),
             art_image: String::new(),
             art: Default::default(),
@@ -1397,6 +1404,7 @@ impl SkewPlay {
                     if let Some(art) = art.as_ref().filter(|_| id == self.art_key) {
                         self.target_accent = art.palette.primary;
                         self.target_secondary = art.palette.secondary;
+            self.third = art.palette.third;
                     }
                     self.art.insert(id, art);
                 }
@@ -1629,6 +1637,7 @@ impl SkewPlay {
         let head = shell.head.translate(egui::Vec2::new(0., -90. * out));
         let dock = shell.dock.translate(egui::Vec2::new(0., 130. * out));
         let page = shell.page;
+        buttons::bars(ctx, [if self.look == Look::Mosaic { head } else { egui::Rect::NOTHING }, dock]);
         match self.look {
             Look::Afterglow => {
                 if !self.full_player {
@@ -1648,7 +1657,7 @@ impl SkewPlay {
                 self.mosaic_head(ctx, head, page);
                 // Nothing in Now Playing may lie over the pill and take its clicks.
                 if self.full_player { ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::new("head"))); }
-                let needed = self.has_player() && !self.full_player && !(self.has_wall() && self.large_in_sight);
+                let needed = self.has_player() && if self.full_player { self.on_stage(ctx) } else { !(self.has_wall() && self.large_in_sight) };
                 let shown = ctx.animate_bool_with_time(egui::Id::new("mosaic-player"), needed, step * 4.);
                 let shown = 1. - (1. - shown).powi(3);
                 self.mosaic_dock(ctx, dock, page, shown);
@@ -1710,6 +1719,13 @@ impl SkewPlay {
         let second = if self.second_accent() == theme::accent_from(self.secondary) { self.secondary } else { let [r, g, b, _] = self.second_accent().to_array(); [r, g, b].map(|c| c as f32 / 255.) };
         theme::paints(self.accent, second)
     }
+    /// The colours for one part of a song: as strong as its feeling asks for, and its chorus leads
+    /// with the cover's other colour.
+    pub(crate) fn part_paints(&self, look: &vibe::Look, line: usize) -> theme::Paints {
+        let second = if self.second_accent() == theme::accent_from(self.secondary) { self.secondary } else { let [r, g, b, _] = self.second_accent().to_array(); [r, g, b].map(|c| c as f32 / 255.) };
+        let (a, b) = match look.part(line) { vibe::Part::Verse => (self.accent, second), vibe::Part::Chorus => (second, self.accent), vibe::Part::Bridge => (self.third.unwrap_or(second), self.accent) };
+        theme::paints_for(a, b, look.vibe.colours())
+    }
     /// The cover's other colour, as bright as the accent, and never the same.
     pub(crate) fn second_accent(&self) -> egui::Color32 {
         let first = theme::accent_from(self.accent);
@@ -1734,7 +1750,10 @@ impl SkewPlay {
             let since = (time - line.time) as f32;
             if since > singing.length + 0.15 { return None; }
             let reached = singing.reached(since) as usize;
-            let (from, word) = ui::kinetic::words(&line.text).into_iter().rev().find(|w| w.0 <= reached)?;
+            let words = ui::kinetic::words(&line.text);
+            let which = words.iter().rposition(|w| w.0 <= reached)?;
+            let guess = emphasis::line(&words, &singing)[which];
+            let (from, word) = words[which].clone();
             // Its player shares no sound, so what plays there can't be heard.
             let heard = if self.snapshot.spotify { 0. } else { stress::heard(self.sound_delay() / 1000.) };
             // A held note is never quite still.
@@ -1743,7 +1762,12 @@ impl SkewPlay {
             let to = from + word.chars().count();
             let widths = singing.widths(&line.text, since, 1.);
             let wide = (from..to.min(widths.len())).max_by(|&a, &b| widths[a].total_cmp(&widths[b])).filter(|&n| widths[n] > 1.05);
-            Some(stress::Voice { line: i, from, to, at: wide.map_or(singing.reached(since), |n| n as f32 + 0.5), force: heard.max(written) })
+            Some(stress::Voice { line: i, from, to, at: wide.map_or(singing.reached(since), |n| n as f32 + 0.5), force: {
+                // What is heard counts most where a stress belongs, and a drum on a small word little.
+                let sung = if self.snapshot.spotify { guess * 0.85 } else { (heard * (0.45 + 0.75 * guess)).max(guess * 0.55) };
+                let share = if wide.is_some() { 1. } else { emphasis::share(&word, singing.reached(since) - from as f32) };
+                (sung * share).max(written).min(1.)
+            } })
         });
         self.stressed.step(now, dt);
     }
@@ -1996,6 +2020,7 @@ impl SkewPlay {
         if let Some(Some(art)) = self.art.get(&track.id) {
             self.target_accent = art.palette.primary;
             self.target_secondary = art.palette.secondary;
+            self.third = art.palette.third;
         }
     }
     /// Asks for a cover's colours and backdrop, once. The covers of the last few songs are kept.
@@ -2246,7 +2271,7 @@ impl eframe::App for SkewPlay {
     }
 }
 fn music_session_input(ui:&mut egui::Ui,text:&mut String,focus:&mut bool)->egui::Response{
-    let response=ui.add(egui::TextEdit::multiline(text).id(egui::Id::new("music-session-input")).password(true).desired_rows(4).desired_width(520.).hint_text("Paste the copied Music request here (hidden)"));
+    let response=ui.add(egui::TextEdit::multiline(text).id(egui::Id::new("music-session-input")).password(true).desired_rows(4).desired_width(f32::INFINITY).margin(egui::Margin::symmetric(12,10)).hint_text("Paste the copied Music request here (hidden)"));
     if *focus{response.request_focus();*focus=false;}
     response
 }

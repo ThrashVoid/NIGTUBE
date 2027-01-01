@@ -234,6 +234,50 @@ pub fn bar_slider(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::
     bar_slider_from(ui, id, value, range, width, label, None)
 }
 
+/// Words in a small bubble whose foot stands at `foot`, over the middle of `over`, while that is
+/// pointed at or dragged. It is painted by hand: egui's own tooltip keeps the width of its last
+/// words and breaks longer ones, and with a running clock in it shrinks to one letter a line.
+pub fn bubble(ui: &egui::Ui, over: &egui::Response, foot: f32, words: &str) {
+    let ctx = ui.ctx();
+    let shown = ctx.animate_bool_with_time(over.id.with("bubble"), over.hovered() || over.dragged(), ui.style().animation_time);
+    if shown < 0.01 { return; }
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, over.id.with("bubble")));
+    let lay = |words: String| painter.layout_no_wrap(words, font(Type::Label), color::TEXT);
+    // As wide as with the widest digits, so that it keeps still while the time runs.
+    let size = lay(words.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()).size() + Vec2::new(24., 12.);
+    let screen = ctx.content_rect().shrink(6.);
+    let r = Rect::from_center_size(Pos2::new(over.rect.center().x, foot - size.y * 0.5 + 4. * (1. - shown)), size);
+    let r = r.translate(Vec2::new((screen.left() - r.left()).max(0.) - (r.right() - screen.right()).max(0.), (screen.top() - r.top()).max(0.)));
+    let fade = |c: Color32| c.gamma_multiply(shown);
+    painter.rect(r, size.y * 0.5, fade(crate::theme::raised()), Stroke::new(1_f32, fade(crate::theme::rim())), egui::StrokeKind::Inside);
+    let galley = lay(words.to_owned());
+    painter.galley_with_override_text_color(r.center() - galley.size() * 0.5, galley, fade(color::TEXT));
+}
+
+const BARS: &str = "floating-bars";
+/// Tells where the bars that float over the page are, for the tips of what is on them.
+pub fn bars(ctx: &egui::Context, bars: [Rect; 2]) { ctx.data_mut(|d| d.insert_temp(egui::Id::new(BARS), bars)); }
+
+/// What something is or does, said when the pointer rests on it: in the middle over it in the
+/// lower half of the window and under it in the upper half, and clear of the bar it is on.
+pub trait Tip { fn tip(self, words: impl Into<egui::WidgetText>) -> Self; }
+impl Tip for egui::Response {
+    fn tip(self, words: impl Into<egui::WidgetText>) -> Self {
+        let low = self.rect.center().y > self.ctx.content_rect().center().y;
+        let bars: [Rect; 2] = self.ctx.data(|d| d.get_temp(egui::Id::new(BARS))).unwrap_or([Rect::NOTHING; 2]);
+        let bar = bars.into_iter().find(|b| b.contains(self.rect.center())).unwrap_or(self.rect);
+        let gap = 8. + if low { self.rect.top() - bar.top() } else { bar.bottom() - self.rect.bottom() }.max(0.);
+        let mut tip = egui::Tooltip::for_enabled(&self).gap(gap);
+        tip.popup = tip.popup.align(if low { egui::RectAlign::TOP } else { egui::RectAlign::BOTTOM });
+        tip.show(|ui| {
+            // Without this it would keep the width of other words it showed before.
+            ui.set_max_width(ui.spacing().tooltip_width);
+            ui.label(words);
+        });
+        self
+    }
+}
+
 /// A bar slider whose fill runs from `origin` (for example 0 dB on a −18…+6 range) to the
 /// value, so a neutral setting shows no fill. `None` fills from the start of the range.
 pub fn bar_slider_from(ui: &mut egui::Ui, id: egui::Id, value: &mut f32, range: std::ops::RangeInclusive<f32>, width: f32, label: &str, origin: Option<f32>) -> egui::Response {
@@ -531,7 +575,7 @@ pub fn eq_slider(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclu
         p.circle_stroke(knob, 7. + FOCUS_GAP + FOCUS_WIDTH, Stroke::new(FOCUS_WIDTH, color::FOCUS));
     }
     response.widget_info(|| egui::WidgetInfo::slider(enabled, *value as f64, label));
-    let response = response.on_hover_text(format!("{label}: {:+.1} dB · double-click to reset", *value));
+    let response = response.tip(format!("{label}: {:+.1} dB · double-click to reset", *value));
     if enabled { response.on_hover_cursor(egui::CursorIcon::ResizeVertical) } else { response }
 }
 
@@ -559,7 +603,7 @@ pub fn equalizer(painter: &egui::Painter, r: Rect, color: Color32, time: f64, pl
 /// Skeleton placeholder with a travelling shimmer (phase follows x so the wave sweeps left to right).
 pub fn skeleton(painter: &egui::Painter, r: Rect, rounding: f32, time: f64, live: bool) {
     let wave = if live { 0.5 + 0.5 * ((time * 3.2) - (r.center().x as f64) / 140.).sin() as f32 } else { 0.3 };
-    painter.rect_filled(r, rounding, icons::lerp(color::SKELETON, color::SURFACE_STRONG, wave));
+    painter.rect_filled(r, rounding, Color32::from_white_alpha((11. + 12. * wave) as u8));
 }
 
 /// Round avatar with the profile initial over an accent wash.

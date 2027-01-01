@@ -23,6 +23,7 @@ pub mod shell;
 pub mod thread_lyrics;
 pub mod wall;
 
+use crate::buttons::Tip;
 use crate::buttons;
 use crate::icons::{self, Icon};
 use crate::theme::{color, radius, size, space, text, Type};
@@ -173,7 +174,7 @@ pub(crate) fn banner(ui: &mut egui::Ui, message: &str, dismissible: bool) -> boo
                 let galley = ui.painter().layout_job(job);
                 let (at, response) = ui.allocate_exact_size(Vec2::new(width, galley.size().y.max(size::HIT)), egui::Sense::hover());
                 ui.painter().galley(at.min + Vec2::new(0., (at.height() - galley.size().y) * 0.5), galley.clone(), color::TEXT);
-                if galley.elided { response.on_hover_text(message); }
+                if galley.elided { response.tip(message); }
                 if dismissible {
                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
                         if buttons::link(ui, "Dismiss").clicked() { dismissed = true; }
@@ -215,7 +216,7 @@ pub(crate) fn rows_after(count: usize, end: usize, stride: f32, gap: f32) -> f32
 /// Small leading icon in a circle; used by empty states and dialogs.
 pub(crate) fn badge_icon(ui: &mut egui::Ui, icon: Icon, diameter: f32) {
     let (r, _) = ui.allocate_exact_size(Vec2::splat(diameter), egui::Sense::hover());
-    ui.painter().circle_filled(r.center(), diameter * 0.5, color::SURFACE_STRONG);
+    ui.painter().circle_filled(r.center(), diameter * 0.5, color::SPOT);
     ui.painter().circle_stroke(r.center(), diameter * 0.5 - 0.5, egui::Stroke::new(1_f32, color::STROKE));
     icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(diameter * 0.4)), icon, color::TEXT_2);
 }

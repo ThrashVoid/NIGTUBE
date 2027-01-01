@@ -213,7 +213,7 @@ fn step(ui: &mut egui::Ui, number: &str, words: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::M;
         let (r, _) = ui.allocate_exact_size(Vec2::splat(24.), egui::Sense::hover());
-        ui.painter().circle_filled(r.center(), 12., color::SURFACE_STRONG);
+        ui.painter().circle_filled(r.center(), 12., color::SPOT);
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, number, theme::font(Type::Caption), color::TEXT);
         ui.vertical(|ui| { ui.add_space(3.); ui.add(egui::Label::new(text(words, Type::Body)).wrap()); });
     });

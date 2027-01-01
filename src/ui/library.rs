@@ -1,5 +1,6 @@
 //! What an account can do with its library: go from a song to its artist and album, follow and
 //! save them, and change its playlists.
+use crate::buttons::Tip;
 use crate::buttons::{self, Accessory, Kind};
 use crate::icons::{self, Icon};
 use crate::model::{Keep, Track};
@@ -66,7 +67,7 @@ impl SkewPlay {
         if let Some(keep) = self.nav.view.keep.clone().filter(|k| self.library || k.id.starts_with("spotify:")) {
             let label = match (keep.artist(), keep.on) { (true, true) => "Following", (true, false) => "Follow", (false, true) => "Saved", (false, false) => "Save" };
             let tip = if keep.artist() { "Artists you follow are in your library" } else if keep.id.starts_with("spotify:") { "Keeps it in your Spotify library" } else { "Keeps it in your YouTube Music library" };
-            if buttons::pill(ui, Some(if keep.on { Icon::Check } else { Icon::Plus }), label, if keep.on { Kind::Secondary } else { Kind::Ghost }, height).on_hover_text(tip).clicked() { self.toggle_keep(); }
+            if buttons::pill(ui, Some(if keep.on { Icon::Check } else { Icon::Plus }), label, if keep.on { Kind::Secondary } else { Kind::Ghost }, height).tip(tip).clicked() { self.toggle_keep(); }
         }
         let view = &self.nav.view;
         let history = view.page == "history";

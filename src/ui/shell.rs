@@ -1,4 +1,5 @@
 //! What floats over the page: Afterglow's top row and dock, Mosaic's pill and player, and the rail of the online player.
+use crate::buttons::Tip;
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
 use crate::model::Track;
@@ -161,9 +162,12 @@ impl SkewPlay {
         ui.painter().rect_filled(field, round, egui::Color32::from_white_alpha((26. + 12. * hover) as u8));
         if focused { ui.painter().rect_stroke(field, round, egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(150)), egui::StrokeKind::Inside); }
         icons::paint(ui.painter(), Rect::from_center_size(Pos2::new(field.left() + 22., field.center().y), Vec2::splat(size::ICON_S)), Icon::Search, if focused { color::TEXT } else { color::TEXT_2 });
-        let show_hint = !focused && self.query.is_empty() && field.width() > 240.;
+        let hint = if beside_spotify { "Search Spotify" } else if field.width() > 240. { "Songs, artists, albums" } else { "Search" };
+        // The key is named only where the hint is still seen whole.
+        let hint_w = ui.painter().layout_no_wrap(hint.to_owned(), theme::font(Type::Body), color::TEXT_2).size().x;
+        let show_hint = !focused && self.query.is_empty() && field.width() > 42. + hint_w + 76.;
         let input_rect = Rect::from_min_max(Pos2::new(field.left() + 42., field.center().y - 11.), Pos2::new(field.right() - if show_hint { 68. } else { 18. }, field.center().y + 11.));
-        let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new(if beside_spotify { "Search Spotify" } else if field.width() > 240. { "Songs, artists, albums" } else { "Search" }).color(color::TEXT_2)));
+        let input = ui.put(input_rect, egui::TextEdit::singleline(&mut self.query).id(search_id).vertical_align(Align::Center).font(theme::font(Type::Body)).frame(false).margin(egui::Margin::ZERO).text_color(color::TEXT).hint_text(egui::RichText::new(hint).color(color::TEXT_2)));
         if show_hint {
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.right() - 64., field.top()), Pos2::new(field.right() - 12., field.bottom()))).layout(Layout::right_to_left(Align::Center)));
             buttons::keycap(&mut child, "Ctrl K");
@@ -191,6 +195,9 @@ impl SkewPlay {
             });
         }
     }
+
+    /// How many downloads are under way or wait.
+    fn fetching(&self) -> usize { self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count() }
 
     /// Whether the player has a song to show.
     pub(crate) fn has_player(&self) -> bool { !self.player_idle() }
@@ -233,7 +240,7 @@ impl SkewPlay {
             if let crate::update::State::Available(release) = crate::update::state() {
                 let w = buttons::pill_width(ui, true, "Update", size::HIT);
                 let mut at = ui.new_child(egui::UiBuilder::new().id_salt("head-update").max_rect(Rect::from_min_max(Pos2::new(end - w, middle - size::HIT * 0.5), Pos2::new(end, middle + size::HIT * 0.5))));
-                if buttons::pill(&mut at, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(w, size::HIT)).on_hover_text(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
+                if buttons::pill(&mut at, Some(Icon::Download), "Update", Kind::Primary, Vec2::new(w, size::HIT)).tip(format!("Build {} is available. Open Settings to install it.", release.build)).clicked() { self.go_to(ctx, "settings"); }
                 end -= w + space::M;
             }
             let width = (rect.width() * 0.3).clamp(220., 340.);
@@ -268,7 +275,8 @@ impl SkewPlay {
             let mut x = logo.right() + space::M;
             for (i, (id, label)) in PILL_PLACES.into_iter().enumerate() {
                 let words = (i < named).then(|| ui.painter().layout_no_wrap(label.to_owned(), font(Type::BodyStrong), color::PLACEHOLDER));
-                let w = words.as_ref().map_or(tall, |g| g.size().x + 54.);
+                // Where its name is shown, the number of downloads that run stands after it.
+                let w = words.as_ref().map_or(tall, |g| g.size().x + 54. + if id == "downloads" && self.fetching() > 0 { 22. } else { 0. });
                 // Effects and settings sit at the other end, after the search field.
                 let r = if i < 5 { let r = Rect::from_min_size(Pos2::new(x, middle - tall * 0.5), Vec2::new(w, tall)); x += w + 2.; r }
                     else { Rect::from_min_size(Pos2::new(end - (PILL_PLACES.len() - i) as f32 * tall, middle - tall * 0.5), Vec2::splat(tall)) };
@@ -313,16 +321,16 @@ impl SkewPlay {
                 ui.painter().galley_with_override_text_color(at, words.clone(), icons::lerp(icons::lerp(color::TEXT_2, color::TEXT, hover), color::ON_PRIMARY, over));
             }
             if *id == "downloads" {
-                let active = self.snapshot.jobs.iter().filter(|j| ["queued", "downloading", "converting"].contains(&j.status.as_str())).count();
+                let active = self.fetching();
                 if active > 0 {
-                    let badge = Rect::from_center_size(at + Vec2::new(12., -10.), Vec2::new(18., 15.));
+                    let badge = Rect::from_center_size(if words.is_some() { Pos2::new(r.right() - 20., r.center().y) } else { at + Vec2::new(13., -12.) }, Vec2::new(18., 16.));
                     ui.painter().rect_filled(badge, badge.height() * 0.5, theme::accent(ctx));
                     ui.painter().text(badge.center(), egui::Align2::CENTER_CENTER, active.to_string(), font(Type::Overline), color::ON_PRIMARY);
                 }
             }
             buttons::focus_ring(ui, &response, *r, round);
             let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-            let response = if words.is_none() { response.on_hover_text(*label) } else { response };
+            let response = if words.is_none() { response.tip(*label) } else { response };
             if response.clicked() { go = Some(*id); }
         }
         if let Some(id) = go { self.go_to(ctx, id); }
@@ -378,7 +386,7 @@ impl SkewPlay {
             icons::paint(ui.painter(), Rect::from_center_size(cover.center(), Vec2::splat(18.)), if self.full_player { Icon::Collapse } else { Icon::Expand }, Color32::WHITE.gamma_multiply(hover));
         }
         buttons::focus_ring(ui, &response, cover, radius::L);
-        if response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(open_label).clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
+        if response.on_hover_cursor(egui::CursorIcon::PointingHand).tip(open_label).clicked() { if self.full_player { self.close_full_player(ctx); } else { self.open_full_player(ctx); } }
         // Title and artist over the place in the song.
         let left = cover.right() + space::M;
         let (title, sub) = match &track {
@@ -393,11 +401,7 @@ impl SkewPlay {
         let bar = Rect::from_center_size(Pos2::new(left + plan.title * 0.5, y + 20.), Vec2::new(plan.title + 8., 20.));
         let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("dock-seek").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
         seek.set_clip_rect(bar.expand2(Vec2::new(8., 0.)));
-        self.seek_bar(&mut seek, bar.width());
-        if seek.rect_contains_pointer(bar) && self.snapshot.duration > 0. && has_track {
-            let words = format!("{} / {}", crate::fmt(self.seeking.unwrap_or(self.position())), crate::fmt(self.snapshot.duration));
-            egui::Tooltip::always_open(ctx.clone(), ui.layer_id(), egui::Id::new("dock-time"), bar.translate(Vec2::new(0., -44.))).show(|ui| { ui.label(text(words, Type::Label)); });
-        }
+        self.seek_bar(&mut seek, bar.width(), Some(row.top() - 8.));
         // The buttons, from the title on.
         let mut x = left + plan.title + space::S;
         let mut next = |w: f32| { let c = Pos2::new(x + w * 0.5, y); x += w; c };
@@ -458,8 +462,9 @@ impl SkewPlay {
             let mut chosen = None;
             if let Some(track) = &track {
                 let menu = self.menu_for(track);
+                let before = ui.cursor().top();
                 super::lists::row_menu(ui, &mut chosen, super::lists::Menu { playing: true, ..menu });
-                buttons::menu_separator(ui);
+                if ui.cursor().top() > before + 1. { buttons::menu_separator(ui); }
             }
             if buttons::menu_item(ui, Some(Icon::Mini), "Mini player (Ctrl+M)").clicked() { ui.close(); self.toggle_mini(ctx); }
             buttons::menu_separator(ui);
@@ -509,12 +514,16 @@ impl SkewPlay {
     }
 
     /// The bar that shows the place in the song, and moves it. While its handle is dragged only
-    /// that and the time follow; the song goes there when it is let go.
-    pub(crate) fn seek_bar(&mut self, ui: &mut egui::Ui, width: f32) {
+    /// that and the time follow; the song goes there when it is let go. Where the times aren't
+    /// written beside it, a bubble whose foot is at `times` says them.
+    pub(crate) fn seek_bar(&mut self, ui: &mut egui::Ui, width: f32, times: Option<f32>) {
         let duration = if self.snapshot.current.is_some() { self.snapshot.duration } else { 0. };
         let mut place = if duration > 0. { self.seeking.unwrap_or(self.position()) as f32 } else { 0. };
         let bar = ui.add_enabled_ui(duration > 0., |ui| buttons::bar_slider(ui, egui::Id::new("seek-bar"), &mut place, 0.0..=duration.max(1.) as f32, width, "Seek")).inner;
         if bar.changed() { self.seeking = Some(place as f64); }
+        if let Some(foot) = times.filter(|_| duration > 0.) {
+            buttons::bubble(ui, &bar, foot, &format!("{} / {}", crate::fmt(self.seeking.unwrap_or(self.position())), crate::fmt(duration)));
+        }
         if !bar.dragged() { if let Some(to) = self.seeking.take() { self.seek(to); } }
     }
 
@@ -527,7 +536,7 @@ impl SkewPlay {
         if connected {
             buttons::avatar(ui.painter(), r.center(), 28., &name, theme::accent(ui.ctx()));
         } else {
-            ui.painter().circle_filled(r.center(), 14., color::SURFACE_STRONG);
+            ui.painter().circle_filled(r.center(), 14., color::SPOT);
             icons::paint(ui.painter(), Rect::from_center_size(r.center(), Vec2::splat(size::ICON_S)), Icon::Music, color::TEXT_2);
         }
         if connected && !self.home_error.is_empty() {
@@ -536,7 +545,7 @@ impl SkewPlay {
         let status = if !connected { "Not connected" } else if self.home_error.is_empty() { "Signed in" } else { "Needs reconnecting" };
         let label = format!("Account: {name}, {status}");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &label));
-        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(format!("{name} · {status}"));
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand).tip(format!("{name} · {status}"));
         egui::Popup::menu(&response).align(egui::RectAlign::BOTTOM_END).gap(space::S).width(240.).show(|ui| {
             self.account_menu_contents(ui);
         });
@@ -613,7 +622,7 @@ impl SkewPlay {
             let art_rect = Rect::from_min_size(art_pos, Vec2::splat(side));
             theme::art_shadow(ui.painter(), art_rect, radius::L, 16.);
             ui.painter().rect_filled(art_rect, radius::L, color::SKELETON);
-            if self.featured_art(ui, &track, side, radius::L).on_hover_text("Open Now Playing").clicked() { self.open_full_player(ctx); }
+            if self.featured_art(ui, &track, side, radius::L).tip("Open Now Playing").clicked() { self.open_full_player(ctx); }
             ui.add_space(space::L);
             let (title, _) = lyrics::clean(&track);
             let mut job = egui::text::LayoutJob::simple(title, font(Type::Title), color::TEXT, width);
@@ -684,7 +693,7 @@ impl SkewPlay {
         if menu.spotify {} else if menu.saved {
             let (at, tip) = ui.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::hover());
             icons::paint(ui.painter(), Rect::from_center_size(at.center(), Vec2::splat(size::ICON_S)), Icon::Check, color::SUCCESS);
-            tip.on_hover_text("Saved on this computer");
+            tip.tip("Saved on this computer");
         } else if icons::button(ui, Icon::Download, "Download").clicked() { self.download(track.clone()); }
         if let Some(liked) = menu.liked {
             if icons::toggle(ui, if liked { Icon::HeartFilled } else { Icon::Heart }, if liked { "Remove like" } else { "Like" }, liked).clicked() { self.toggle_like(track.clone()); }
@@ -772,7 +781,7 @@ pub(crate) fn play_button(ui: &mut egui::Ui, side: f32, fill: Color32, ink: Colo
     let label = if playing { "Pause (Space)" } else { "Play (Space)" };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
-    response.on_hover_text(label)
+    response.tip(label)
 }
 
 /// Previous / play-pause / next transport buttons.
@@ -789,7 +798,7 @@ pub(crate) fn transport(ui: &mut egui::Ui, kind: i32, enabled: bool, playing: bo
     icons::paint(ui.painter(), Rect::from_center_size(r.center() + Vec2::new(4. * pushed * kind as f32, 0.), Vec2::splat(16.)), if kind < 0 { Icon::Previous } else { Icon::Next }, tint);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
     let response = if enabled { response.on_hover_cursor(egui::CursorIcon::PointingHand) } else { response };
-    response.on_hover_text(label)
+    response.tip(label)
 }
 
 #[cfg(test)]

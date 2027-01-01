@@ -84,7 +84,7 @@ impl SkewPlay {
             }
             let bar = Rect::from_min_max(Pos2::new(left, inner.bottom() - 4. - size::HIT * 0.5), Pos2::new(inner.right(), inner.bottom() - 4. + size::HIT * 0.5));
             let mut seek = ui.new_child(egui::UiBuilder::new().id_salt("mini-seek").max_rect(bar).layout(Layout::left_to_right(Align::Center)));
-            self.seek_bar(&mut seek, bar.width());
+            self.seek_bar(&mut seek, bar.width(), None);
             if leave { self.toggle_mini(ctx); }
             if back { self.skip(-1); }
             if play { self.play_pause(); }

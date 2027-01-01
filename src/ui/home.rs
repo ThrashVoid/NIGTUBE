@@ -1,4 +1,5 @@
 //! Home: account shelves as responsive card rows, with loading skeletons and empty states.
+use crate::buttons::Tip;
 use super::{badge_icon, grid, page_header};
 use crate::buttons::{self, Kind};
 use crate::icons::{self, Icon};
@@ -105,11 +106,11 @@ impl SkewPlay {
         theme::art_shadow(ui.painter(), cover, round, 40.);
         ui.painter().rect_filled(cover, round, color::SKELETON);
         Self::cover(&track, cover.size()).corner_radius(round).paint_at(ui, cover);
-        foot_shade(ui.painter(), cover, round, 0.62);
+        theme::foot_shade(ui.painter(), cover, round, 0.62);
         let (title, _) = lyrics::clean(&track);
         let size = if side > 380. { 30. } else { 24. };
         let fresh = icons::fresh(ui.ctx(), response.id, &title);
-        theme::paint_title(ui.painter(), Pos2::new(cover.left() + 24., cover.bottom() - 46.), egui::Align2::LEFT_BOTTOM, &title, size, color::TEXT.gamma_multiply(fresh), side - 48.);
+        theme::paint_title_rows(ui.painter(), Pos2::new(cover.left() + 24., cover.bottom() - 46.), egui::Align2::LEFT_BOTTOM, &title, size, color::TEXT.gamma_multiply(fresh), side - 48.);
         theme::paint_line(ui.painter(), Pos2::new(cover.left() + 24., cover.bottom() - 24.), egui::Align2::LEFT_BOTTOM, &presentation::artist(&track), font(Type::Body), color::TEXT_2.gamma_multiply(fresh), side - 48. - 60.);
         let current = self.snapshot.current.is_some();
         let c = cover.right_top() + Vec2::new(-46., 46.);
@@ -267,7 +268,7 @@ impl SkewPlay {
         let menu = |ui: &mut egui::Ui, action: &mut Option<CardAction>| super::lists::row_menu(ui, action, self.menu_for(track));
         let mut more_clicked = false;
         if !collection {
-            let more = more.on_hover_text("More actions").on_hover_cursor(egui::CursorIcon::PointingHand);
+            let more = more.tip("More actions").on_hover_cursor(egui::CursorIcon::PointingHand);
             more_clicked = more.clicked();
             egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| menu(ui, &mut action));
             egui::Popup::context_menu(&response).show(|ui| menu(ui, &mut action));
@@ -305,7 +306,7 @@ impl SkewPlay {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = space::S;
                         if buttons::pill(ui, None, if failed { "Sign in again" } else { "Sign in with Google" }, Kind::Primary, Vec2::new(0., size::HIT_L)).clicked() { self.sign_in(false); }
-                        if buttons::pill(ui, None, "Other ways", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text("Other ways to connect").clicked() {
+                        if buttons::pill(ui, None, "Other ways", Kind::Ghost, Vec2::new(0., size::HIT_L)).tip("Other ways to connect").clicked() {
                             self.music_consent = true;
                             self.browser_focus = true;
                         }
@@ -320,25 +321,6 @@ impl SkewPlay {
                 }
             });
     }
-}
-
-/// Darkness that rises from the foot of a round-cornered picture, over `part` of its height.
-fn foot_shade(p: &egui::Painter, r: Rect, round: f32, part: f32) {
-    // In slices that follow the round corners.
-    let start = r.bottom() - r.height() * part;
-    let mut mesh = egui::Mesh::default();
-    let steps = 40;
-    for i in 0..=steps {
-        let t = i as f32 / steps as f32;
-        let y = start + (r.bottom() - start) * t;
-        let into = (y - (r.bottom() - round)).max(0.);
-        let inset = round - (round * round - into * into).max(0.).sqrt();
-        let c = Color32::from_black_alpha((215. * t * t * (3. - 2. * t)) as u8);
-        mesh.colored_vertex(Pos2::new(r.left() + inset, y), c);
-        mesh.colored_vertex(Pos2::new(r.right() - inset, y), c);
-        if i > 0 { let n = 2 * i as u32; mesh.add_triangle(n - 2, n - 1, n); mesh.add_triangle(n - 1, n, n + 1); }
-    }
-    p.add(egui::Shape::mesh(mesh));
 }
 
 /// The key of Home's "Recently played" row, which isn't one of the fetched ones.

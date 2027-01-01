@@ -15,7 +15,7 @@ impl Look {
     pub fn about(self) -> &'static str {
         match self {
             Self::Afterglow => "A floating glass dock, in the light of the album cover.",
-            Self::Mosaic => "A wall of covers, with the playing song in the middle of it.",
+            Self::Mosaic => "A wall of covers around the song that plays.",
         }
     }
     pub fn other(self) -> Self { match self { Self::Afterglow => Self::Mosaic, Self::Mosaic => Self::Afterglow } }

@@ -63,7 +63,8 @@ impl SkewPlay {
         let ready = self.snapshot.current.is_some() && !self.lyrics_loading && self.lyrics_error.is_empty()
             && self.lyrics.as_ref().is_some_and(|l| l.synced && !l.instrumental && !l.lines.is_empty());
         if !ready {
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink2(Vec2::new(24., 0.))));
+            if self.no_words(ui, area) { return; }
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(column(area)));
             egui::ScrollArea::vertical().id_salt(("immersive-lyrics", &self.lyrics_key)).auto_shrink([false, false]).show(&mut child, |ui| {
                 self.lyrics_content(ui, true);
             });
@@ -86,9 +87,9 @@ impl SkewPlay {
 
         // Measure each line at the column's width.
         // Larger as the column widens: full screen gives the lyrics the stage.
-        let size = (area.width() * 0.044).clamp(28., 54.);
+        let size = (area.width() * 0.044).min(area.height() * 0.088).clamp(28., 96.);
         let font = egui::FontId::new(size, theme::lyric());
-        let inner = area.shrink2(Vec2::new(24., 0.));
+        let inner = column(area);
         let galleys: Vec<Laid> = lines.iter().map(|line| {
             let words = if line.text.trim().is_empty() { "\u{2022}\u{2022}\u{2022}".to_string() } else { line.text.clone() };
             Laid::new(ui.painter(), &words, &font, inner.width())
@@ -251,6 +252,9 @@ impl SkewPlay {
         }
     }
 }
+
+/// Where the lines are: clear of the edges of a wide view.
+fn column(area: Rect) -> Rect { area.shrink2(Vec2::new(if area.width() > 800. { area.width() * 0.05 } else { 24. }, 0.)) }
 
 /// Eased 0..1 ramp, so a fade starts and ends softly instead of at a visible edge.
 pub(crate) fn smoothstep(t: f32) -> f32 {

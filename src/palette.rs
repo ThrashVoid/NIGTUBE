@@ -3,12 +3,15 @@
 pub struct Palette {
     pub primary: [f32; 3],
     pub secondary: [f32; 3],
+    /// A further colour that is unlike both, where there is one.
+    pub third: Option<[f32; 3]>,
 }
 impl Default for Palette {
     fn default() -> Self {
         Self {
             primary: [0.46, 0.16, 0.92],
             secondary: [0.20, 0.07, 0.43],
+            third: None,
         }
     }
 }
@@ -62,6 +65,7 @@ impl Palette {
             return Self {
                 primary: [0.34, 0.35, 0.40],
                 secondary: [0.16, 0.17, 0.21],
+                third: None,
             };
         }
         let primary = tone(sums[first].map(|c| c / weights[first]));
@@ -74,7 +78,9 @@ impl Palette {
         let secondary = second
             .map(|i| tone(sums[i].map(|c| c / weights[i])))
             .unwrap_or_else(|| primary.map(|c| c * 0.48));
-        Self { primary, secondary }
+        let apart = |a: usize, b: usize| { let d = a.abs_diff(b); d.min(24 - d) };
+        let third = second.and_then(|s| (0usize..24).filter(|&i| apart(i, first) >= 3 && apart(i, s) >= 3 && weights[i] >= weights[first] * 0.06).max_by(|a, b| weights[*a].total_cmp(&weights[*b]))).map(|i| tone(sums[i].map(|c| c / weights[i])));
+        Self { primary, secondary, third }
     }
 }
 #[cfg(test)]
@@ -103,6 +109,12 @@ mod tests {
         assert!(blue.primary[2] > blue.primary[1]);
         assert!(green.primary[1] > green.primary[2] * 2.);
         assert_ne!(blue, green);
+    }
+    #[test]
+    fn a_third_colour_is_unlike_the_others() {
+        let im = image::RgbImage::from_fn(60, 60, |x, _| image::Rgb(match x { 0..30 => [220, 30, 30], 30..48 => [30, 60, 220], _ => [40, 200, 60] }));
+        let p = Palette::from_image(&image::DynamicImage::ImageRgb8(im));
+        assert!(p.primary[0] > 0.5 && p.secondary[2] > 0.5 && p.third.is_some_and(|t| t[1] > t[0] * 2. && t[1] > t[2] * 2.), "{p:?}");
     }
     #[test]
     fn monochrome_art_stays_neutral() {

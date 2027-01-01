@@ -23,6 +23,8 @@ pub struct Singing {
     /// When each letter begins, spaces included, and when the last one ends.
     at: Vec<f32>,
     pub length: f32,
+    /// Its words came with times of their own.
+    pub timed: bool,
     held: Vec<Held>,
 }
 
@@ -81,7 +83,7 @@ impl Singing {
             }
             from = to;
         }
-        Self { at, length, held }
+        Self { at, length, timed, held }
     }
     /// When letter `index` begins.
     pub fn begin(&self, index: usize) -> f32 { self.at[index.min(self.at.len() - 1)] }
@@ -125,6 +127,8 @@ impl Singing {
     }
     /// Whether the word at letter `from` is held at that moment.
     pub fn holding(&self, from: usize, since: f32) -> bool { self.held.iter().any(|h| (h.from..h.to).contains(&from) && since >= h.begin && since < h.end) }
+    /// Whether any of the letters `from..to` are held at some time.
+    pub fn held(&self, from: usize, to: usize) -> bool { self.held.iter().any(|h| h.from < to && h.to > from) }
     #[cfg(test)]
     fn holds(&self) -> bool { !self.held.is_empty() }
 }

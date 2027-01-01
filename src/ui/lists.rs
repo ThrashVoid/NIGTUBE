@@ -1,4 +1,5 @@
 //! Song lists and list-based pages: search, playlists, collections, downloads and the lyrics page.
+use crate::buttons::Tip;
 use super::home::{CardAction, CARD_TEXT};
 use super::{badge_icon, grid, page_header};
 use crate::buttons::{self, Kind};
@@ -214,7 +215,7 @@ impl SkewPlay {
             if ui.add_enabled_ui(count > 1, |ui| buttons::pill(ui, Some(Icon::Shuffle), "Shuffle", Kind::Secondary, Vec2::new(0., size::HIT_L + 2.))).inner.clicked() {
                 start = Some(((ui.input(|i| i.time) * 1000.) as usize % count.max(1), true));
             }
-            if fetch > 0 && !artist && buttons::pill(ui, Some(Icon::Download), if fetch == count { "Download all" } else { "Download the rest" }, Kind::Ghost, Vec2::new(0., size::HIT_L + 2.)).on_hover_text(format!("Save {} on this computer", collection_count(fetch, 0))).clicked() { download = true; }
+            if fetch > 0 && !artist && buttons::pill(ui, Some(Icon::Download), if fetch == count { "Download all" } else { "Download the rest" }, Kind::Ghost, Vec2::new(0., size::HIT_L + 2.)).tip(format!("Save {} on this computer", collection_count(fetch, 0))).clicked() { download = true; }
             self.page_buttons(ui);
         });
         child.add_space(space::L); } else if closed.is_some() || self.nav.view.keep.is_some() || self.nav.view.own { child.horizontal(|ui| {
@@ -321,7 +322,7 @@ impl SkewPlay {
                 if menu.saved {
                     let (at, tip) = actions.allocate_exact_size(Vec2::splat(size::HIT), egui::Sense::hover());
                     icons::paint(actions.painter(), Rect::from_center_size(at.center(), Vec2::splat(size::ICON_S)), Icon::Check, color::SUCCESS);
-                    tip.on_hover_text("Saved on this computer");
+                    tip.tip("Saved on this computer");
                 } else if menu.online && icons::button(&mut actions, Icon::Download, "Download").clicked() { chosen = Some(CardAction::Download); }
                 egui::Popup::context_menu(&response).show(|ui| row_menu(ui, &mut chosen, menu));
             }
@@ -346,7 +347,7 @@ impl SkewPlay {
                 if buttons::pill(ui, Some(Icon::Folder), "Open folder", Kind::Secondary, Vec2::new(0., size::HIT_L)).clicked() {
                     #[cfg(feature = "desktop")] native::folder();
                 }
-                if cfg!(windows) && buttons::pill(ui, None, "Change folder…", Kind::Ghost, Vec2::new(0., size::HIT_L)).on_hover_text(self.snapshot.folder.clone()).clicked() { self.choose_download_folder(); }
+                if cfg!(windows) && buttons::pill(ui, None, "Change folder…", Kind::Ghost, Vec2::new(0., size::HIT_L)).tip(self.snapshot.folder.clone()).clicked() { self.choose_download_folder(); }
             });
         });
         ui.add_space(space::XL);
@@ -404,7 +405,7 @@ impl SkewPlay {
             let response = if job.status == "completed" {
                 if response.hovered() { ui.painter().rect_filled(r, radius::L, color::SURFACE_STRONG); }
                 if response.double_clicked() { chosen = Some((JobAction::Play, index)); }
-                response.on_hover_text("Double-click to play")
+                response.tip("Double-click to play")
             } else { response };
             // The same menu from a right click and from the row's More button.
             let menu = Menu { saved: true, ..self.menu_for(&job.track) };
@@ -441,7 +442,7 @@ impl SkewPlay {
             }
             if !job.error.is_empty() {
                 let rect = theme::paint_line(p, Pos2::new(x, sy + 20.), egui::Align2::LEFT_TOP, &job.error, font(Type::Caption), color::TEXT_3, max_w);
-                ui.interact(rect, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).on_hover_text(&job.error);
+                ui.interact(rect, egui::Id::new(("job-error", &job.key)), egui::Sense::hover()).tip(&job.error);
             }
             let mut actions = ui.new_child(egui::UiBuilder::new().id_salt(("download-actions", &job.key)).max_rect(Rect::from_min_max(Pos2::new(r.right() - actions_width, r.top()), r.max - Vec2::new(inset, 0.))).layout(Layout::right_to_left(Align::Center)));
             actions.spacing_mut().item_spacing.x = space::S;
@@ -450,8 +451,8 @@ impl SkewPlay {
             egui::Popup::menu(&more).align(egui::RectAlign::BOTTOM_END).show(|ui| menu_of(ui, &mut chosen));
             if job.status == "completed" {
                 if job.missing {
-                    if crate::downloadable(&job.track) && buttons::pill(&mut actions, Some(Icon::Download), "Again", Kind::Ghost, h).on_hover_text("Download this song again").clicked() { chosen = Some((JobAction::Retry, index)); }
-                } else if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).on_hover_text("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
+                    if crate::downloadable(&job.track) && buttons::pill(&mut actions, Some(Icon::Download), "Again", Kind::Ghost, h).tip("Download this song again").clicked() { chosen = Some((JobAction::Retry, index)); }
+                } else if buttons::pill(&mut actions, Some(Icon::Folder), "Show", Kind::Ghost, h).tip("Show in folder").clicked() { chosen = Some((JobAction::Reveal, index)); }
                 if buttons::pill(&mut actions, Some(Icon::Play), "Play", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Play, index)); }
             } else if failed {
                 if buttons::pill(&mut actions, Some(Icon::Refresh), "Retry", Kind::Secondary, h).clicked() { chosen = Some((JobAction::Retry, index)); }
@@ -489,6 +490,22 @@ impl SkewPlay {
     }
 
     /// Lyrics that aren't drawn as moving lines: states, untimed words and instrumentals.
+    /// What there is to say in the middle of `area` where there are no words to show. False if
+    /// there are some.
+    pub(crate) fn no_words(&self, ui: &mut egui::Ui, area: Rect) -> bool {
+        let note = |ui: &mut egui::Ui, title: &str, body: &str| {
+            let mut middle = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(area.center(), Vec2::new((area.width() - 48.).clamp(100., 520.), 150.))));
+            super::shell::empty_note(&mut middle, Icon::Lyrics, title, body);
+        };
+        if self.snapshot.current.is_none() { note(ui, "Nothing playing", "Play a song to see its lyrics."); }
+        else if self.lyrics_loading { note(ui, "Finding the right words…", ""); }
+        else if !self.lyrics_error.is_empty() { note(ui, "No lyrics for this one", &self.lyrics_error); }
+        else if self.lyrics.as_ref().is_some_and(|l| l.instrumental) { note(ui, "Instrumental", "Let the music speak."); }
+        else if self.lyrics.is_none() { note(ui, "No lyrics yet", "They show up here as soon as they are found."); }
+        else { return false; }
+        true
+    }
+
     pub(crate) fn lyrics_content(&mut self, ui: &mut egui::Ui, immersive: bool) {
         if self.snapshot.current.is_none() {
             super::shell::empty_note(ui, Icon::Lyrics, "Nothing playing", "Play a song to see its lyrics.");
@@ -573,7 +590,7 @@ pub(crate) enum Sort { #[default] Newest, Title, Artist }
 /// The order of a list and the words that narrow it, from right to left.
 pub(crate) fn find_and_sort(ui: &mut egui::Ui, find: &mut String, sort: &mut Sort, hint: &str) {
     ui.spacing_mut().item_spacing.x = space::S;
-    let order = buttons::pill(ui, Some(Icon::ChevronDown), sort.label(), Kind::Ghost, Vec2::new(0., size::HIT)).on_hover_text("Order");
+    let order = buttons::pill(ui, Some(Icon::ChevronDown), sort.label(), Kind::Ghost, Vec2::new(0., size::HIT)).tip("Order");
     egui::Popup::menu(&order).align(egui::RectAlign::BOTTOM_END).show(|ui| {
         ui.set_min_width(170.);
         for order in Sort::ALL {

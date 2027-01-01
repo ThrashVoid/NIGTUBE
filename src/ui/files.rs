@@ -1,4 +1,5 @@
 //! "Music on this PC": the songs in the folders the person picked.
+use crate::buttons::Tip;
 use super::lists::{find_and_sort, Sort};
 use crate::buttons::{self, Kind};
 use crate::files;
@@ -92,7 +93,7 @@ impl SkewPlay {
         let music = crate::native::music_dir();
         let tall = Vec2::new(0., size::HIT_L);
         ui.vertical_centered(|ui| {
-            if let Some(folder) = music { if buttons::pill(ui, None, "Use my Music folder", Kind::Primary, tall).on_hover_text(folder.to_string_lossy()).clicked() { self.add_music_folder(&folder); } ui.add_space(space::XS); }
+            if let Some(folder) = music { if buttons::pill(ui, None, "Use my Music folder", Kind::Primary, tall).tip(folder.to_string_lossy()).clicked() { self.add_music_folder(&folder); } ui.add_space(space::XS); }
             if cfg!(windows) && buttons::pill(ui, Some(Icon::Plus), "Choose a folder…", Kind::Secondary, tall).clicked() { self.choose_music_folder(); }
         });
     }
@@ -106,7 +107,7 @@ impl SkewPlay {
                         let ctx = self.tx.1.clone();
                         files::set_folder(folder, false, move || ctx.request_repaint());
                     }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(text(folder.as_str(), Type::Body).color(color::TEXT)).truncate()).on_hover_text(folder));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(text(folder.as_str(), Type::Body).color(color::TEXT)).truncate()).tip(folder));
                 });
             });
         }

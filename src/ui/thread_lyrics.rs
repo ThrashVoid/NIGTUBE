@@ -108,6 +108,7 @@ impl SkewPlay {
         let ready = self.snapshot.current.is_some() && !self.lyrics_loading && self.lyrics_error.is_empty()
             && self.lyrics.as_ref().is_some_and(|l| l.synced && !l.instrumental && !l.lines.is_empty());
         if !ready {
+            if self.no_words(ui, body) { return; }
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(body.shrink2(Vec2::new(24., 0.))));
             egui::ScrollArea::vertical().id_salt(("thread-lyrics", &self.lyrics_key)).auto_shrink([false, false]).show(&mut child, |ui| {
                 self.lyrics_content(ui, true);
@@ -132,7 +133,7 @@ impl SkewPlay {
 
         // The thread column: centred, at a comfortable reading width.
         // Text grows with the window, so full screen on a large monitor stays easy to read.
-        let scale = (body.height() / 640.).clamp(1., 1.6);
+        let scale = (body.height() / 430.).min(body.width() / 760.).clamp(1., 2.4);
         let column_w = (body.width() - 64.).min(900. * scale);
         let column = Rect::from_min_max(Pos2::new(body.center().x - column_w * 0.5, body.top()), Pos2::new(body.center().x + column_w * 0.5, body.bottom() - 36.));
         let big = if column_w > 600. { 30. } else if column_w < 340. { 21. } else { 24. } * scale;
@@ -216,6 +217,7 @@ impl SkewPlay {
         self.feel(&lines, active, position, dt);
         if self.stressed.any() { moving = true; }
         let mut seek = None;
+        let tap = self.tap_pauses(&ctx);
         for (n, b) in bubbles.iter().enumerate() {
             let top = self.thread_springs[b.index].map_or(0., |s| s.offset);
             let target = targets[n] + self.thread_scroll;
@@ -231,7 +233,7 @@ impl SkewPlay {
             let response = ui.interact(rect, egui::Id::new(("thread-bubble", &self.lyrics_key, b.index)), egui::Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, lines[b.index].text.trim()));
-            if response.clicked() { seek = Some(lines[b.index].time); }
+            if response.clicked() && !tap { seek = Some(lines[b.index].time); }
             let hover = if response.hovered() || response.has_focus() { 1. } else { 0. };
 
             // The sung bubble glows softly in the accent; history is a quiet smoked pill.
