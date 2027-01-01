@@ -1,0 +1,4 @@
+# iroh-relay is also built as a library for other languages. MinGW's linker would export every
+# name in it there, more than such a file can hold, and stop.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-Clink-arg=-Wl,--exclude-all-symbols"]

@@ -25,7 +25,7 @@ impl SkewPlay {
         let button = icons::toggle(ui, Icon::Together, &label, inside);
         if inside {
             let badge = Rect::from_center_size(button.rect.right_top() + Vec2::new(-5., 7.), Vec2::new(if people > 9 { 22. } else { 16. }, 16.));
-            ui.painter().rect_filled(badge, 8., if lost { color::DANGER } else { theme::accent(ui.ctx()) });
+            ui.painter().rect_filled(badge, 8., if lost { color::DANGER } else { color::PRIMARY });
             ui.painter().text(badge.center(), Align2::CENTER_CENTER, if lost { "!".into() } else { people.max(1).to_string() }, font(Type::Overline), color::ON_PRIMARY);
         }
         if button.clicked() { self.together.open = true; }
@@ -59,8 +59,7 @@ impl SkewPlay {
                 let lit = ((time * 1.4 - i as f32 * 0.2).rem_euclid(1.6) / 1.6 * std::f32::consts::PI).sin().max(0.).powi(3);
                 p.circle_filled(centre + Vec2::new(side * (56. + i as f32 * 12.), 0.), 2. + lit, theme::mix(color::CONTROL, accent, if live { lit } else { 0.9 - i as f32 * 0.16 }));
             }
-            p.circle_filled(friend, 24., theme::mix(color::RAISED, accent, 0.22));
-            p.circle_stroke(friend, 23.5, Stroke::new(1_f32, color::STROKE_STRONG));
+            p.circle_filled(friend, 24., Color32::from_white_alpha(24));
             icons::paint(p, Rect::from_center_size(friend, Vec2::splat(22.)), Icon::Person, color::TEXT);
         }
         let cover = Rect::from_center_size(centre, Vec2::splat(80.));
@@ -131,9 +130,7 @@ impl SkewPlay {
         }
         // The code, large enough to be read out to somebody.
         let (r, _) = ui.allocate_exact_size(Vec2::new(WIDTH, 116.), egui::Sense::hover());
-        let accent = theme::accent(ui.ctx());
-        ui.painter().rect_filled(r, radius::XL, theme::mix(color::RAISED, accent, 0.14));
-        ui.painter().rect_stroke(r, radius::XL, Stroke::new(1_f32, theme::mix(color::RAISED, accent, 0.34)), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(r, radius::XL, Color32::from_white_alpha(15));
         let letters = Rect::from_center_size(Pos2::new(r.center().x, r.top() + 34.), Vec2::new(WIDTH - 32., 36.));
         let response = ui.interact(letters, egui::Id::new("together-letters"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).tip("Copy the code");
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, format!("Copy the code {code}")));
@@ -151,7 +148,7 @@ impl SkewPlay {
         let mut remove = None;
         egui::ScrollArea::vertical().id_salt("together-people").max_height((ui.ctx().content_rect().height() - if host { 540. } else { 440. }).clamp(104., 260.)).auto_shrink([false, true]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
-            for p in &people { if person_row(ui, p, p.id == me, host, accent) { remove = Some(p.id.clone()); } }
+            for p in &people { if person_row(ui, p, p.id == me, host) { remove = Some(p.id.clone()); } }
             if people.len() < 2 {
                 let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.), egui::Sense::hover());
                 ui.painter().circle_stroke(Pos2::new(r.left() + 20., r.center().y), 18., Stroke::new(1.5_f32, color::CONTROL));
@@ -231,15 +228,15 @@ fn spelled(p: &egui::Painter, centre: Pos2, code: &str, tone: Color32) {
     }
 }
 /// Someone in the room, and how their player does. Says whether they are to be removed.
-fn person_row(ui: &mut egui::Ui, p: &Person, me: bool, host: bool, accent: Color32) -> bool {
+fn person_row(ui: &mut egui::Ui, p: &Person, me: bool, host: bool) -> bool {
     let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 52.), egui::Sense::hover());
     let over = ui.rect_contains_pointer(r);
     let away = p.how == How::Away;
     let mut faint = ui.painter().clone();
     if away { faint.multiply_opacity(0.55); }
-    buttons::avatar(&faint, Pos2::new(r.left() + 20., r.center().y), 38., &p.name, accent);
+    buttons::avatar(&faint, Pos2::new(r.left() + 20., r.center().y), 38., &p.name, color::CONTROL);
     let (words, tone) = match p.how {
-        _ if p.host => ("Host", accent),
+        _ if p.host => ("Host", color::TEXT_2),
         How::Hearing => ("In step", color::TEXT_2),
         How::Loading => ("Loading the song…", color::TEXT_2),
         How::Without => ("Can't play this song", color::DANGER),

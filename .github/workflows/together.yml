@@ -2,7 +2,7 @@ name: Listen together on Windows
 # Friends meet over public relays, which only a computer on the open internet can reach.
 on:
   push:
-    paths: [".github/workflows/together.yml", "src/together.rs", "src/together/**"]
+    paths: [".github/workflows/together.yml", "src/together.rs", "src/together/**", ".cargo/config.toml", "Cargo.lock"]
 permissions:
   contents: read
 jobs:
@@ -10,12 +10,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
           printf '#!/bin/sh\nexec x86_64-w64-mingw32-windres -O coff -o "$3" "$4"\n' | sudo tee /usr/local/bin/rc.exe >/dev/null
           sudo chmod +x /usr/local/bin/rc.exe
-          cargo test --no-run --target x86_64-pc-windows-gnu
+          cargo --version # puts the toolchain in place before two builds ask for it at once
+          cargo test --no-run --target x86_64-pc-windows-gnu &
+          CARGO_TARGET_DIR=target/app cargo build --release --target x86_64-pc-windows-gnu
+          wait $!
+          python3 scripts/check-exe.py target/app/x86_64-pc-windows-gnu/release/skewplay.exe
+          ls -l target/app/x86_64-pc-windows-gnu/release/skewplay.exe
           mkdir out
           cp "$(find target/x86_64-pc-windows-gnu/debug -name 'skewplay-*.exe' -printf '%s %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" out/test.exe
           cp "$(find ~/.cargo/registry/src -path '*webview2-com-sys-*/x64/WebView2Loader.dll' | head -1)" out/
