@@ -215,6 +215,8 @@ mod system {
             let hwnd = match window { Some(h) => h, None => {
                 let h = unsafe { CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("SkewPlayLyrics"), w!("SkewPlay lyrics"), WS_POPUP, 0, 0, 1, 1, None, None, None, None)? };
                 window = Some(h);
+                // Opens the fonts now, and not when the first line is due.
+                crate::script::stamps("a", 30., 100.);
                 h
             } };
             unsafe {

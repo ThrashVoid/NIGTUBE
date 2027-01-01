@@ -7,6 +7,10 @@ mod cover_loader;
 mod glass;
 mod living;
 #[cfg(feature = "desktop")]
+mod fourier;
+#[cfg(feature = "desktop")]
+mod karaoke;
+#[cfg(feature = "desktop")]
 mod hotkeys;
 mod hold;
 mod icons;

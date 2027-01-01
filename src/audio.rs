@@ -168,16 +168,19 @@ pub struct Shape {
     pub keep_pitch: bool,
     /// Loud and quiet songs are brought to the same volume.
     pub even: bool,
+    /// How far the singer is turned down, from 0 to 1. Every start begins without.
+    #[serde(skip_deserializing)]
+    pub karaoke: f32,
 }
 impl Default for Shape {
-    fn default() -> Self { Self { speed: 1., keep_pitch: true, even: true } }
+    fn default() -> Self { Self { speed: 1., keep_pitch: true, even: true, karaoke: 0. } }
 }
 /// The slowest and fastest speed offered.
 pub const SPEEDS: std::ops::RangeInclusive<f32> = 0.5..=2.;
 impl Shape {
     /// The speed as people write it: 1×, 1.25×.
     pub fn speed_label(speed: f32) -> String { format!("{}×", (speed * 100.).round() / 100.) }
-    pub fn sanitize(&mut self) { self.speed = if self.speed.is_finite() { self.speed.clamp(*SPEEDS.start(), *SPEEDS.end()) } else { 1. }; }
+    pub fn sanitize(&mut self) { self.speed = if self.speed.is_finite() { self.speed.clamp(*SPEEDS.start(), *SPEEDS.end()) } else { 1. }; self.karaoke = if self.karaoke.is_finite() { self.karaoke.clamp(0., 1.) } else { 0. }; }
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
