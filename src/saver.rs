@@ -187,7 +187,9 @@ mod system {
         let (own, parent) = (HWND(own as *mut _), HWND(parent as *mut _));
         unsafe {
             if !IsWindow(Some(parent)).as_bool() { return None; }
-            if GetAncestor(own, GA_PARENT) != parent {
+            // It was started off the screen, so it is placed once whatever its size.
+            let new = GetAncestor(own, GA_PARENT) != parent;
+            if new {
                 SetWindowLongPtrW(own, GWL_STYLE, (WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN).0 as isize);
                 SetWindowLongPtrW(own, GWL_EXSTYLE, WS_EX_NOACTIVATE.0 as isize);
                 SetParent(own, Some(parent)).ok()?;
@@ -199,7 +201,7 @@ mod system {
             let (mut room, mut now) = (RECT::default(), RECT::default());
             GetClientRect(parent, &mut room).ok()?;
             let _ = GetClientRect(own, &mut now);
-            if (now.right, now.bottom) != (room.right, room.bottom) { let _ = SetWindowPos(own, None, 0, 0, room.right, room.bottom, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
+            if new || (now.right, now.bottom) != (room.right, room.bottom) { let _ = SetWindowPos(own, None, 0, 0, room.right, room.bottom, SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW | SWP_FRAMECHANGED); }
             Some(IsWindowVisible(own).as_bool())
         }
     }
