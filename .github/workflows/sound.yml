@@ -44,6 +44,12 @@ jobs:
           $p = Start-Process cable\VBCABLE_Setup_x64.exe -ArgumentList '-i', '-h' -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); 'The installer did not finish' }
           Start-Sleep 5
+          # The test listens at the cable's other end, which counts as a microphone.
+          foreach ($root in 'HKLM:', 'HKCU:') { foreach ($sub in '', '\NonPackaged') {
+            $key = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$sub"
+            New-Item $key -Force | Out-Null
+            Set-ItemProperty $key Value Allow
+          } }
           Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
           Get-PnpDevice -Class AudioEndpoint | Format-Table FriendlyName, Status
       - run: ./test.exe the_sound_card_gets_every_bit --ignored --nocapture
