@@ -7,7 +7,7 @@ use crate::icons::{self, Icon};
 use crate::theme::{self, color, font, radius, size, space, text, Type};
 use super::look::Look;
 use super::shell::Shell;
-use crate::{living::Blur, lyrics, presentation, SkewPlay};
+use crate::{living::Blur, lyrics, SkewPlay};
 use eframe::egui::{self, Align, Layout, Pos2, Rect, Vec2};
 
 /// The two ends of the top row: the way back, and the lyrics' tools. In Mosaic the pill is in the

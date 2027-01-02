@@ -145,6 +145,35 @@ mod card {
             _ => Refusal::Now(format!("This output can't play exactly right now ({}).", e.message().trim().trim_end_matches('.'))),
         }
     }
+    /// Records from a device that has this in its name, past Windows' mixer as well.
+    #[cfg(test)]
+    pub unsafe fn record(part: &str, rate: u32, secs: f32) -> windows::core::Result<Vec<i32>> {
+        use windows::Win32::Media::Audio::{eCapture, IAudioCaptureClient};
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let list = all.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+        let device = (0..list.GetCount()?).filter_map(|i| list.Item(i).ok()).find(|d| name(d).is_ok_and(|n| n.contains(part))).expect("the other end");
+        let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
+        let kind = Kind::ALL.into_iter().find(|k| k.bits() >= 24 && client.IsFormatSupported(AUDCLNT_SHAREMODE_EXCLUSIVE, &format(*k, rate).Format, None) == S_OK).expect("records 24 bits");
+        client.Initialize(AUDCLNT_SHAREMODE_EXCLUSIVE, 0, 1_000_000, 0, &format(kind, rate).Format, None)?;
+        let sound: IAudioCaptureClient = client.GetService()?;
+        client.Start()?;
+        let (mut heard, began) = (Vec::new(), Instant::now());
+        while began.elapsed().as_secs_f32() < secs {
+            std::thread::sleep(Duration::from_millis(3));
+            while sound.GetNextPacketSize()? > 0 {
+                let (mut at, mut frames, mut flags) = (std::ptr::null_mut(), 0, 0);
+                sound.GetBuffer(&mut at, &mut frames, &mut flags, None, None)?;
+                for b in std::slice::from_raw_parts(at, frames as usize * 2 * kind.bytes()).chunks_exact(kind.bytes()) {
+                    heard.push(if kind == Kind::Packed { i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8 } else { i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8 });
+                }
+                sound.ReleaseBuffer(frames)?;
+            }
+        }
+        client.Stop()?;
+        println!("recorded as {kind:?}");
+        Ok(heard)
+    }
     unsafe fn run(device: &crate::audio::Device, want: Want, mut sound: rodio::mixer::MixerSource, stop: &AtomicBool, turned: &AtomicU32, tell: &mpsc::SyncSender<Result<Kind, Refusal>>) -> Result<(), Refusal> {
         let device = find(device).map_err(lost)?.ok_or_else(|| Refusal::Now("This output is gone.".into()))?;
         let mut client: IAudioClient = device.Activate(CLSCTX_ALL, None).map_err(lost)?;
@@ -281,31 +310,19 @@ mod tests {
     #[test]
     #[ignore = "needs a virtual sound card, see .github/workflows/sound.yml"]
     fn the_sound_card_gets_every_bit() {
-        use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-        use std::sync::{Arc, Mutex};
-        let host = rodio::cpal::default_host();
-        let out = host.default_output_device().unwrap();
-        let end = host.input_devices().unwrap().find(|d| d.name().is_ok_and(|n| n.contains("CABLE"))).expect("the cable's other end");
-        let config = end.default_input_config().unwrap();
-        println!("{:?} to {:?}, {config:?}", out.name(), end.name());
-        let info = crate::audio::Device { id: String::new(), name: out.name().unwrap(), is_default: true };
+        let info = crate::audio::Device { is_default: true, ..Default::default() };
         for rate in [44_100, 48_000, 88_200, 96_000, 192_000] { for bits in [16, 24] {
             let began = std::time::Instant::now();
             match Output::open(&info, Want { rate, bits }, Default::default()) { Ok(o) => println!("{rate} Hz, {bits} bits: {:?}, open after {:?}, Windows' volume leaves {}", o.kind, began.elapsed(), o.turned()), Err(e) => println!("{rate} Hz, {bits} bits: {e:?}") }
         } }
-        let rate = config.sample_rate().0;
+        let rate = 48_000;
         let output = Output::open(&info, Want { rate, bits: 24 }, Default::default()).unwrap();
         assert!(crate::native::takes(&info).is_err(), "two have it at once");
-        let heard: Arc<Mutex<Vec<f32>>> = Default::default();
-        let (to, channels) = (heard.clone(), config.channels() as usize);
-        let stream = end.build_input_stream(&config.config(), move |sound: &[f32], _: &_| to.lock().unwrap().extend(sound.chunks_exact(channels).flat_map(|f| [f[0], f[1]])), |e| println!("{e}"), None).unwrap();
-        stream.play().unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(500));
+        let listener = std::thread::spawn(move || unsafe { card::record("CABLE Output", rate, 1.5) }.unwrap());
+        std::thread::sleep(std::time::Duration::from_millis(600));
         let noise = written();
         output.mixer().add(rodio::buffer::SamplesBuffer::new(2, rate, noise.iter().map(|v| *v as f32 / 8_388_608.).collect::<Vec<_>>()));
-        std::thread::sleep(std::time::Duration::from_millis(1000));
-        drop(stream);
-        let heard: Vec<i32> = heard.lock().unwrap().iter().map(|v| (*v as f64 * 8_388_608.).round() as i32).collect();
+        let heard = listener.join().unwrap();
         // Where it begins: the best fit of a few frames from the middle.
         let probe = &noise[4000..4040];
         let fit = |at: usize| probe.iter().zip(&heard[at..]).map(|(a, b)| (a - b).unsigned_abs() as u64).sum::<u64>();
@@ -313,8 +330,8 @@ mod tests {
         let from = at.checked_sub(4000).expect("begins too early");
         let apart = noise.iter().zip(&heard[from..]).map(|(a, b)| a.abs_diff(*b)).collect::<Vec<_>>();
         println!("{} samples, {} differ, by {} at most", apart.len(), apart.iter().filter(|d| **d > 0).count(), apart.iter().max().unwrap());
-        // What records here goes through Windows' mixer, which may round the last bit.
-        assert!(apart.len() == noise.len() && apart.iter().all(|d| *d <= 1));
+        for i in [4000, 4001, 4002, 4003, 4004, 4005] { println!("{} came as {}", noise[i], heard[from + i]); }
+        assert!(apart.len() == noise.len() && apart.iter().all(|d| *d == 0));
         drop(output);
         crate::native::takes(&info).expect("free again");
     }
