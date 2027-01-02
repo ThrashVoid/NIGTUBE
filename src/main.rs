@@ -75,6 +75,10 @@ mod feed;
 #[cfg(feature = "desktop")]
 mod levels;
 #[cfg(feature = "desktop")]
+mod quality;
+#[cfg(feature = "desktop")]
+mod exact;
+#[cfg(feature = "desktop")]
 mod tempo;
 #[cfg(feature = "desktop")]
 mod beats;

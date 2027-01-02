@@ -745,9 +745,15 @@ impl SkewPlay {
         });
     }
 
-    /// Where a Spotify song comes from, and how good it sounds.
+    /// Where a Spotify song comes from, or what one of the person's own files holds: how good it sounds.
     pub(crate) fn spotify_line(&self, ui: &mut egui::Ui, track: &Track) {
-        if !track.is_spotify() { return; }
+        if !track.is_spotify() {
+            if let Some(says) = Some(&self.snapshot.audio).filter(|a| a.loaded_track == track.id).and_then(|a| a.quality.label()) {
+                ui.add_space(space::XXS);
+                ui.add(egui::Label::new(text(says, Type::Caption)).truncate().selectable(false));
+            }
+            return;
+        }
         ui.add_space(space::XXS);
         #[cfg(feature = "desktop")] let quality = crate::spotify::quality().filter(|_| self.snapshot.spotify);
         #[cfg(not(feature = "desktop"))] let quality: Option<String> = None;

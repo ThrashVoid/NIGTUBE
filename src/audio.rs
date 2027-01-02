@@ -159,6 +159,34 @@ pub struct Status {
     pub crossfade: f32,
     pub mixing: bool,
     pub shape: Shape,
+    /// Lossless songs are to go straight to the sound card, and one does now.
+    pub exact: bool,
+    pub straight: bool,
+    /// Why it doesn't, though it was asked to.
+    pub note: String,
+    /// What Windows' volume leaves of such a song's sound.
+    pub turned: f32,
+    /// What the loaded song's file holds.
+    pub quality: Quality,
+}
+/// What a music file holds.
+#[derive(Clone, Default, PartialEq, Hash, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Quality { pub kind: String, pub lossless: bool, /** 0 where that means nothing. */ pub bits: u8, pub rate: u32, pub kbps: u32 }
+impl Quality {
+    /// As people write it: FLAC · 24-bit · 96 kHz, or MP3 · 320 kbps.
+    pub fn label(&self) -> Option<String> {
+        if self.kind.is_empty() { return None; }
+        Some(if self.lossless { format!("{} · {}-bit · {}", self.kind, self.bits, khz(self.rate)) } else if self.kbps > 0 { format!("{} · {} kbps", self.kind, self.kbps) } else { self.kind.clone() })
+    }
+}
+pub fn khz(rate: u32) -> String { format!("{} kHz", rate as f32 / 1000.) }
+impl Status {
+    /// What changes the sound of a song that goes straight to the sound card, besides its headphones' settings.
+    pub fn changes(&self) -> Vec<&'static str> {
+        let all = [(self.applied_volume < 1., "the volume here"), (self.turned < 1., "Windows’ volume"), (self.effects.enabled, "effects"), (self.shape.even, "even volume"), (self.shape.speed != 1., "the speed"), (self.shape.karaoke > 0., "karaoke")];
+        all.into_iter().filter(|c| c.0).map(|c| c.1).collect()
+    }
 }
 /// How songs are played.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -194,6 +222,8 @@ pub struct Settings {
     /// Songs go over into each other on the beat, as it suits the two of them.
     pub mixing: bool,
     pub shape: Shape,
+    /// Lossless songs go straight to the sound card, at their own rate. Other apps are silent meanwhile.
+    pub exact: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -204,6 +234,7 @@ impl Default for Settings {
             crossfade: 0.,
             mixing: false,
             shape: Shape::default(),
+            exact: false,
         }
     }
 }

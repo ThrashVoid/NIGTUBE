@@ -1,0 +1,51 @@
+name: Exact sound on Windows
+# Songs go straight to a virtual sound card, and what it got is compared with the file.
+on:
+  push:
+    paths: [".github/workflows/sound.yml", "src/exact.rs", "src/quality.rs"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-mingw-w64-x86-64
+          printf '#!/bin/sh\nexec x86_64-w64-mingw32-windres -O coff -o "$3" "$4"\n' | sudo tee /usr/local/bin/rc.exe >/dev/null
+          sudo chmod +x /usr/local/bin/rc.exe
+          cargo test --no-run --target x86_64-pc-windows-gnu
+          mkdir out
+          find target/x86_64-pc-windows-gnu/debug -name 'skewplay-*.exe' -printf '%s %p\n' | sort -n
+          cp "$(find target/x86_64-pc-windows-gnu/debug -name 'skewplay-*.exe' -printf '%s %p\n' | sort -n | tail -1 | cut -d' ' -f2-)" out/test.exe
+          cp "$(find ~/.cargo/registry/src -path '*webview2-com-sys-*/x64/WebView2Loader.dll' | head -1)" out/
+          x86_64-w64-mingw32-strip out/test.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: sound, path: out, retention-days: 1 }
+  play:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: sound }
+      - name: Virtual sound card (VB-CABLE, only on this throw-away machine)
+        run: |
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile cable.zip
+          Expand-Archive cable.zip cable
+          Start-Service Audiosrv
+          # Windows asks whether to trust the maker of a driver unless it knows them.
+          $cat = Get-ChildItem cable -Filter *.cat | Select-Object -First 1
+          $store = New-Object Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+          $store.Open('ReadWrite')
+          Get-ChildItem cable -Filter *.cat | ForEach-Object { $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate; if ($c) { $store.Add($c) } }
+          $store.Close()
+          $p = Start-Process cable\VBCABLE_Setup_x64.exe -ArgumentList '-i', '-h' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); 'The installer did not finish' }
+          Start-Sleep 5
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+          Get-PnpDevice -Class AudioEndpoint | Format-Table FriendlyName, Status
+      - run: ./test.exe the_sound_card_gets_every_bit --ignored --nocapture
+      - if: always()
+        run: ./test.exe exact_output_comes_and_goes --ignored --nocapture

@@ -200,6 +200,7 @@ impl SkewPlay {
         group(ui, "Sound", |ui| {
             let mut even = self.snapshot.audio.shape.even;
             if Row::new("Even volume between songs", "Turns loud songs down and quiet ones up, so you needn't reach for the volume.").more("Songs are measured before they play. Spotify's player levels its own to the same loudness. Off, each song plays as loud as it was released.").switch(ui, &mut even) { self.reshape(|s| s.even = even); }
+            self.exact_row(ui);
             let mut delay = self.sound_delay();
             if Row::new("Sound delay", "Wireless headphones play a moment late. Raise this until the lyrics match.").more("It is remembered for each output.").slider(ui, &mut delay, 0.0..=500.0, " ms") { self.set_sound_delay((delay / 10.).round() * 10.); }
             if Row::new("Equalizer, effects and headphones", "In the panel that the sliders button at the top opens.").button(ui, "Open", Kind::Secondary) { self.open_audio(); }

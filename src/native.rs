@@ -92,6 +92,8 @@ enum Audio {
     Effects(crate::audio::Effects),
     Crossfade(f32),
     Mixing(bool),
+    /// Lossless songs go straight to the sound card.
+    Exact(bool),
     Shape(crate::audio::Shape),
     /// Another speed than the person's own, and how much faster or slower still to catch up.
     Follow(Option<(f32, f32)>),
@@ -482,6 +484,7 @@ pub fn init() {
                 effects: audio_config.effects,
                 crossfade: audio_config.crossfade,
                 mixing: audio_config.mixing,
+                exact: audio_config.exact,
                 shape: audio_config.shape,
                 ..Default::default()
             },
@@ -1066,6 +1069,7 @@ fn fingerprint(d: &Snapshot) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (d.playing, d.preparing, d.waiting, d.finished, d.connected, d.ended, d.failed).hash(&mut h);
+    (&d.audio.quality, &d.audio.straight, &d.audio.note, d.audio.turned.to_bits()).hash(&mut h);
     (&d.error, &d.audio.error, &d.audio.active, &d.audio.loaded_track, d.audio.devices.len(), d.duration as u64).hash(&mut h);
     d.current.as_ref().map(|t| &t.id).hash(&mut h);
     d.pending.as_ref().map(|t| &t.id).hash(&mut h);
@@ -1452,6 +1456,8 @@ pub fn mixing(on: bool) {
     spotify_fades(|a| a.mixing = on);
     let _ = app().audio.send(Audio::Mixing(on));
 }
+/// Whether lossless songs go straight to the sound card, at their own rate.
+pub fn exact(on: bool) { let _ = app().audio.send(Audio::Exact(on)); }
 /// Spotify's player fades its songs itself, as it was told when it started.
 fn spotify_fades(change: impl FnOnce(&mut crate::audio::Status)) {
     let differs = { let mut d = app().data.hold(); let was = (d.audio.crossfade, d.audio.mixing); change(&mut d.audio); let is = (d.audio.crossfade, d.audio.mixing); crate::audio::elsewhere(was.0, was.1) != crate::audio::elsewhere(is.0, is.1) || was.1 != is.1 };
@@ -1681,19 +1687,52 @@ impl Seek for Ranged {
         Ok(self.at)
     }
 }
+/// What a song needs to go to the sound card just as it is, if it is one to do that with.
+fn needs(config: &crate::audio::Settings, quality: Option<&crate::audio::Quality>) -> Option<crate::exact::Want> {
+    if !config.exact || !cfg!(windows) { return None; }
+    quality.filter(|q| q.lossless).map(|q| crate::exact::Want { rate: q.rate, bits: q.bits.min(24) })
+}
+/// An output that refused songs like this one.
+struct Refused { want: crate::exact::Want, device: String, why: crate::exact::Refusal }
+/// How sound gets to the sound card.
+enum Way { Shared(rodio::OutputStream), Exact(crate::exact::Output) }
+impl Way {
+    fn mixer(&self) -> &rodio::mixer::Mixer { match self { Way::Shared(s) => s.mixer(), Way::Exact(s) => s.mixer() } }
+    fn sink(&self) -> rodio::Sink { connect(self.mixer(), self.rate()) }
+    fn rate(&self) -> u32 { match self { Way::Shared(s) => s.config().sample_rate(), Way::Exact(s) => s.want.rate } }
+}
+/// What a sink plays, known from the start to have two channels at the output's rate, as all songs
+/// do that come from a `Deck`. Left to find out, the output takes a song's first moment for mono
+/// sound of another rate.
+struct Stereo { sound: rodio::queue::SourcesQueueOutput, rate: u32 }
+impl Iterator for Stereo { type Item = f32; fn next(&mut self) -> Option<f32> { self.sound.next() } }
+impl rodio::Source for Stereo {
+    fn current_span_len(&self) -> Option<usize> { None }
+    fn channels(&self) -> u16 { 2 }
+    fn sample_rate(&self) -> u32 { self.rate }
+    fn total_duration(&self) -> Option<Duration> { None }
+}
+fn connect(mixer: &rodio::mixer::Mixer, rate: u32) -> rodio::Sink {
+    let (sink, sound) = rodio::Sink::new();
+    mixer.add(Stereo { sound, rate });
+    sink
+}
 /// The output songs sound from.
 struct AudioRoute {
     sink: rodio::Sink,
-    _stream: rodio::OutputStream,
+    way: Way,
+    /// The device's id on the list, and when it was opened.
+    id: String,
+    since: std::time::Instant,
     device: rodio::cpal::Device,
     failed: Arc<std::sync::atomic::AtomicBool>,
     /// The way to the songs that sound.
     line: Arc<crate::mix::Line<crate::feed::Listener>>,
 }
 /// The song that is loaded: where its sound comes from, and where in it the listener is.
-struct Song { track: Track, media: Media, /** Its loudness was known when it began, or has been told since. */ levelled: bool, feed: crate::feed::Feed, clock: Arc<crate::tempo::Clock>, duration: f64 }
+struct Song { track: Track, media: Media, /** Its loudness was known when it began, or has been told since. */ levelled: bool, feed: crate::feed::Feed, clock: Arc<crate::tempo::Clock>, duration: f64, quality: Option<crate::audio::Quality> }
 impl Song {
-    fn new(track: &Track, media: Media, prepared: PreparedAudio) -> Self { Self { track: track.clone(), media, levelled: false, feed: prepared.feed, clock: Default::default(), duration: prepared.duration } }
+    fn new(track: &Track, media: Media, prepared: PreparedAudio) -> Self { Self { track: track.clone(), media, levelled: false, feed: prepared.feed, clock: Default::default(), duration: prepared.duration, quality: prepared.quality } }
     /// Seconds into the song. After a jump that is the new place at once.
     fn position(&self) -> f64 {
         let (moves, place) = self.feed.moved();
@@ -1860,7 +1899,7 @@ pub(crate) fn m4a_duration(path: &Path) -> Option<f64> {
     (scale > 0 && total > 0).then(|| total as f64 / scale as f64)
 }
 /// A song that can sound at once: its start is decoded already.
-struct PreparedAudio { feed: crate::feed::Feed, duration: f64 }
+struct PreparedAudio { feed: crate::feed::Feed, duration: f64, quality: Option<crate::audio::Quality> }
 #[cfg(test)]
 impl PreparedAudio {
     /// The next samples, however long they take to come.
@@ -1895,7 +1934,8 @@ fn prepare_with(media: &Media, renew: impl Fn(&ResolvedStream) -> Result<Resolve
         }
         Media::File(_) => None,
     };
-    Ok(PreparedAudio { feed: crate::feed::Feed::new(decoder, reopen), duration })
+    let quality = match media { Media::File(path) => crate::quality::of(path), Media::Stream(_) => None };
+    Ok(PreparedAudio { feed: crate::feed::Feed::new(decoder, reopen), duration, quality })
 }
 /// A file's sound, and its length in seconds, 0 if unknown.
 pub fn sound_of(path: &Path) -> Result<(Box<dyn crate::feed::Decode>, f64)> { open_song(&Media::File(path.into())) }
@@ -1921,6 +1961,20 @@ fn open_song(media: &Media) -> Result<(Box<dyn crate::feed::Decode>, f64)> {
         .unwrap_or_else(|| match media { Media::Stream(r) => r.duration, Media::File(p) => if m4a { m4a_duration(p).unwrap_or(0.) } else { 0. } });
     Ok((Box::new(FileDecoder { source, breaker }), duration))
 }
+/// Plays a file the way songs are played, with nothing set that changes its sound.
+#[cfg(test)]
+pub(crate) fn sound_to(mixer: &rodio::mixer::Mixer, path: &Path, rate: u32) -> rodio::Sink {
+    let prepared = prepare_with(&Media::File(path.into()), |_| Err("none".into())).unwrap();
+    let chain = Chain { fx: Default::default(), control: Arc::new(crate::tempo::Control::new(crate::audio::Shape { even: false, ..Default::default() })) };
+    let mut song = Song::new(&Track::default(), Media::File(path.into()), prepared);
+    let sink = connect(mixer, rate);
+    let deck = crate::mix::Deck::new(song.source(rate, &chain), Default::default());
+    sink.append(crate::audio::FxSource::new(deck, chain.fx.clone()));
+    sink
+}
+/// Whether another app could be heard on this output now.
+#[cfg(all(test, windows))]
+pub(crate) fn takes(info: &crate::audio::Device) -> Result<()> { AudioRoute::open(info, default_output().ok_or("no output")?, 1.).map(|_| ()) }
 /// Decodes the start and the middle of a file; its length.
 #[cfg(test)]
 pub(crate) fn play_through(path: &Path) -> Result<f64> {
@@ -1948,7 +2002,18 @@ impl<R: Read + Seek + Send> crate::feed::Decode for FileDecoder<R> {
     fn breaker(&self) -> Option<crate::feed::Breaker> { self.breaker.clone() }
 }
 impl AudioRoute {
-    fn open(device: rodio::cpal::Device, volume: f32) -> Result<Self> {
+    /// What it was opened for, if the sound goes straight to the card.
+    fn exact(&self) -> Option<crate::exact::Want> { match &self.way { Way::Exact(s) => Some(s.want), Way::Shared(_) => None } }
+    fn new(way: Way, info: &crate::audio::Device, device: rodio::cpal::Device, volume: f32, failed: Arc<std::sync::atomic::AtomicBool>) -> Self {
+        let sink = way.sink();
+        sink.set_volume(if crate::trace::flag("--online-check"){0.}else{volume});
+        Self { sink, way, id: info.id.clone(), since: std::time::Instant::now(), device, failed, line: Default::default() }
+    }
+    fn straight(info: &crate::audio::Device, device: rodio::cpal::Device, volume: f32, want: crate::exact::Want) -> std::result::Result<Self, crate::exact::Refusal> {
+        let failed: Arc<std::sync::atomic::AtomicBool> = Default::default();
+        crate::exact::Output::open(info, want, failed.clone()).map(|out| Self::new(Way::Exact(out), info, device, volume, failed))
+    }
+    fn open(info: &crate::audio::Device, device: rodio::cpal::Device, volume: f32) -> Result<Self> {
         let failed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let signal = failed.clone();
         // Fallback is restricted to formats on this device, never other outputs.
@@ -1960,31 +2025,23 @@ impl AudioRoute {
             .open_stream_or_fallback()
             .map_err(|e| e.to_string())?;
         stream.log_on_drop(false);
-        let sink = rodio::Sink::connect_new(stream.mixer());
-        sink.set_volume(if crate::trace::flag("--online-check"){0.}else{volume});
-        Ok(Self {
-            sink,
-            _stream: stream,
-            device,
-            failed,
-            line: Default::default(),
-        })
+        Ok(Self::new(Way::Shared(stream), info, device, volume, failed))
     }
     /// Lets `song` sound here from where it is, in place of the one before, whose output is
     /// returned: it goes quiet when that is dropped.
     fn play(&mut self, song: &mut Song, playing: bool, volume: f32, chain: &Chain) -> rodio::Sink {
-        let sink = rodio::Sink::connect_new(self._stream.mixer());
+        let sink = self.way.sink();
         sink.set_volume(volume);
         if !playing { sink.pause(); }
         self.line = Default::default();
-        let deck = crate::mix::Deck::new(song.source(self._stream.config().sample_rate(), chain), self.line.clone());
+        let deck = crate::mix::Deck::new(song.source(self.way.rate(), chain), self.line.clone());
         sink.append(crate::audio::FxSource::new(deck, chain.fx.clone()));
         std::mem::replace(&mut self.sink, sink)
     }
     /// Has `song` follow the one that plays, as planned.
     fn follow(&self, song: &mut Song, plan: crate::mix::Plan, chain: &Chain) {
         if plan.start > 0.03 || song.feed.moved().0 > 0 { song.feed.jump(plan.start); }
-        self.line.follow(song.source(self._stream.config().sample_rate(), chain), plan);
+        self.line.follow(song.source(self.way.rate(), chain), plan);
     }
     /// Goes on with a song that had ended or was cut off, or that sounded from another output.
     fn resume(&mut self, song: &mut Song, playing: bool, volume: f32, chain: &Chain) -> rodio::Sink {
@@ -2010,9 +2067,15 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
     let mut asked = false;
     let mut coming: Option<Coming> = None;
     let mut studied = std::time::Instant::now();
+    // The output that refused to be had straight, and since when nothing plays: then others get it back.
+    let mut refused: Option<Refused> = None;
+    let mut rest: Option<std::time::Instant> = None;
+    const REST: Duration = Duration::from_secs(2);
     let loud = |v: f32| if crate::trace::flag("--online-check") { 0. } else { v };
     loop {
         let mut force = false;
+        // What a file needs, if the output in use hasn't refused it.
+        let suits = |config: &crate::audio::Settings, refused: &Option<Refused>, quality: Option<&crate::audio::Quality>| needs(config, quality).filter(|w| !refused.as_ref().is_some_and(|r| r.want == *w));
         // Commands arrive at once; in between, only a playing song needs watching closely.
         let watch = wanted || state.data.hold().preparing;
         let command = rx.recv_timeout(Duration::from_millis(if coming.is_some() { 15 } else if watch { 50 } else { 200 }));
@@ -2033,6 +2096,8 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 if let Some(song) = song.take() { song.remember_loudness(); }
                 if let Some(r) = &route { r.sink.stop(); }
                 (wanted, coming) = (false, None);
+                // Another player takes over, and needs the output now.
+                rest = std::time::Instant::now().checked_sub(REST * 2).or(rest);
             }
             Ok(Audio::Play(media, track, generation, prepared)) => {
                 if generation != state.play_generation.load(Ordering::SeqCst) { continue; }
@@ -2041,7 +2106,9 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 let mut next = Song::new(&track, media, prepared);
                 if config.shape.even { study(&state, &track.id, Some(next.media.clone()), crate::study::What::Loudness); }
                 // The song before asked for this one ahead of its end: it takes over as planned.
-                let plan = song.as_ref().filter(|_| asked && wanted && follow.is_none()).and_then(|song| plan_mix(&config, song, Some(&track)));
+                if refused.as_ref().is_some_and(|r| matches!(r.why, crate::exact::Refusal::Now(_))) { refused = None; }
+                let other = route.as_ref().is_some_and(|r| r.exact() != suits(&config, &refused, next.quality.as_ref()));
+                let plan = song.as_ref().filter(|_| asked && wanted && follow.is_none() && !other).and_then(|song| plan_mix(&config, song, Some(&track)));
                 if let (Some(plan), Some(r)) = (plan, route.as_ref().filter(|r| !r.sink.empty())) {
                     crate::trace::log("mix", format_args!("{} follows: {plan:?}", track.id));
                     r.follow(&mut next, plan, &chain);
@@ -2068,7 +2135,10 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                     d.audio.loaded_track = next.track.id.clone();
                     d.audio.error.clear();
                 }
-                if let Some(r) = &mut route {
+                if other && sounds {
+                    // It needs the output another way, which is opened below.
+                    if let Some(r) = &route { r.sink.stop(); }
+                } else if let Some(r) = &mut route {
                     drop(r.play(&mut next, sounds, loud(config.volume), &chain));
                     crate::trace::play_audible(&next.track.id, if local { "local file" } else { "native stream" });
                     state.data.hold().preparing = false;
@@ -2090,6 +2160,8 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 if let Some(r) = &mut route {
                     match &mut song {
                         // It ended here, or was cut off: go on from where it is.
+                        // It sounds once the output is as it needs it, below.
+                        Some(song) if wanted && r.exact() != suits(&config, &refused, song.quality.as_ref()) => state.data.hold().error.clear(),
                         Some(song) if wanted && r.sink.empty() => { state.data.hold().error.clear(); drop(r.resume(song, true, loud(config.volume), &chain)); }
                         _ if wanted => r.sink.play(),
                         _ => r.sink.pause(),
@@ -2115,7 +2187,7 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             },
             Ok(Audio::Output(id)) => {
                 config.output = id;
-                force = true;
+                (force, refused) = (true, None);
                 dirty = Some(std::time::Instant::now());
             }
             Ok(Audio::Effects(e)) => {
@@ -2134,6 +2206,11 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 state.data.hold().audio.mixing = on;
                 dirty = Some(std::time::Instant::now());
             }
+            Ok(Audio::Exact(on)) => {
+                (config.exact, refused) = (on, None);
+                state.data.hold().audio.exact = on;
+                dirty = Some(std::time::Instant::now());
+            }
             Ok(Audio::Shape(shape)) => {
                 // While following friends the speed is theirs, and the person's own is kept.
                 config.shape = crate::audio::Shape { speed: if follow.is_some() { config.shape.speed } else { shape.speed }, ..shape };
@@ -2149,7 +2226,7 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 state.data.hold().audio.shape.speed = speed;
             }
             Ok(Audio::Show(track, position, duration)) => restore(track, position, duration),
-            Ok(Audio::Refresh) => force = true,
+            Ok(Audio::Refresh) => (force, refused) = (true, None),
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
             Err(_) => (),
         }
@@ -2157,13 +2234,21 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             .as_ref()
             .map(|r| r.failed.load(Ordering::Relaxed))
             .unwrap_or(false);
+        // One that is lost again at once is not asked for a second time.
+        if failed { if let Some((r, want)) = route.as_ref().filter(|r| r.since.elapsed() < Duration::from_secs(5)).and_then(|r| Some((r, r.exact()?))) {
+            refused = Some(Refused { want, device: r.id.clone(), why: crate::exact::Refusal::Now("This output broke off in exact mode.".into()) });
+        } }
+        if wanted { rest = None; }
+        let resting = !wanted && rest.get_or_insert_with(std::time::Instant::now).elapsed() > REST;
+        let straight = if wanted { song.as_ref().and_then(|s| suits(&config, &refused, s.quality.as_ref())) } else if resting || !config.exact { None } else { route.as_ref().and_then(|r| r.exact()) };
+        let switch = route.as_ref().is_some_and(|r| r.exact() != straight);
         // Listing every output is slow, so usually only the default one is compared.
         let listing = DEVICES_SHOWN.load(Ordering::Relaxed) + 2 >= uptime();
         let due = checked.elapsed() > Duration::from_secs(if listing { 1 } else if wanted { 2 } else { 10 });
         if due { checked = std::time::Instant::now(); }
-        let settled = !force && !failed && !listing && config.output.is_empty()
+        let settled = !force && !failed && !switch && !listing && config.output.is_empty()
             && due && route.as_ref().is_some_and(|r| default_output().is_some_and(|d| same_device(&r.device, &d)));
-        if force || failed || (due && !settled) {
+        if force || failed || switch || (due && !settled) {
             checked = std::time::Instant::now();
             let devices = output_devices();
             let target = if config.output.is_empty() {
@@ -2181,10 +2266,24 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                 (None, None) => false,
                 _ => true,
             };
-            if force || failed || changed || route.is_none() {
+            if changed { refused = None; }
+            if force || failed || changed || switch || route.is_none() {
                 if let Some(r) = &route { r.sink.pause(); }
+                // An output that one has to itself can't be opened twice.
+                if straight.is_some() || route.as_ref().is_some_and(|r| r.exact().is_some()) { drop(route.take()); }
                 let opened=target.ok_or_else(||if config.output.is_empty(){"Windows has no available default output.".to_string()}else{"The selected output is disconnected. Select another device or System default.".to_string()})
-                    .and_then(|(info,dev)|AudioRoute::open(dev.clone(),config.volume).map(|r|(info.name.clone(),r)));
+                    .and_then(|(info,dev)|{
+                        if let Some(want) = straight {
+                            match AudioRoute::straight(info, dev.clone(), config.volume, want) {
+                                Ok(r) => return Ok((info.name.clone(), r)),
+                                Err(why) => {
+                                    crate::trace::log("exact", format_args!("{want:?} refused: {}", why.says()));
+                                    refused = Some(Refused { want, device: info.id.clone(), why });
+                                }
+                            }
+                        }
+                        AudioRoute::open(info, dev.clone(),config.volume).map(|r|(info.name.clone(),r))
+                    });
                 let mut d = state.data.hold();
                 match opened {
                     Ok((name, mut new)) => {
@@ -2196,7 +2295,10 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                             if d.preparing && d.pending.is_none() { crate::trace::play_audible(&song.track.id, "native"); d.preparing = false; }
                         }
                         d.audio.active = name;
-                        d.audio.format = format!("{} Hz · {} channels", new._stream.config().sample_rate(), new._stream.config().channel_count());
+                        d.audio.format = match &new.way {
+                            Way::Shared(s) => format!("{} Hz · {} channels", s.config().sample_rate(), s.config().channel_count()),
+                            Way::Exact(s) => format!("{}-bit · {}", s.kind.bits().min(24), crate::audio::khz(s.want.rate)),
+                        };
                         d.audio.error.clear();
                         route = Some(new);
                     }
@@ -2227,7 +2329,9 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
                     if let Some(next) = &next { study(&state, &next.id, None, What::Head); }
                 }
             }
-            if left < 90. { leaves = plan_mix(&config, song, next.as_ref()).map(|plan| {
+            // A song that needs the output another way begins when this one is over.
+            let alike = left >= 90. || route.as_ref().is_none_or(|r| r.exact() == next.as_ref().and_then(|n| suits(&config, &refused, local_file(&state, &n.id).and_then(|p| crate::quality::of(&p)).as_ref())));
+            if left < 90. && alike { leaves = plan_mix(&config, song, next.as_ref()).map(|plan| {
                 // One that is ready needs only a moment.
                 let ready = next.is_some_and(|n| {
                     let opened = state.ready.hold().contains_key(&n.id);
@@ -2242,6 +2346,11 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
             #[cfg(windows)] let online=spotify||crate::embedded::active();
             #[cfg(not(windows))] let online=spotify;
             if let Some(r) = &route { d.audio.applied_volume = r.sink.volume(); }
+            d.audio.quality = song.as_ref().and_then(|s| s.quality.clone()).unwrap_or_default();
+            let exact = route.as_ref().and_then(|r| match &r.way { Way::Exact(s) => Some(s), Way::Shared(_) => None });
+            d.audio.straight = exact.is_some();
+            d.audio.turned = exact.map_or(1., |s| s.turned());
+            d.audio.note = refused.as_ref().filter(|r| config.exact && route.as_ref().is_some_and(|o| o.id == r.device) && song.as_ref().is_some_and(|s| needs(&config, s.quality.as_ref()) == Some(r.want))).map(|r| r.why.says().to_owned()).unwrap_or_default();
             match &song {
                 _ if spotify => {}
                 _ if online => d.waiting = false,
@@ -2292,6 +2401,75 @@ fn audio_worker(state: Arc<State>, rx: &mpsc::Receiver<Audio>) {
 }
 #[cfg(test)]
 mod tests {
+    /// Lossless songs take the sound card for themselves, and give it back.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs a virtual sound card, see .github/workflows/sound.yml"]
+    fn exact_output_comes_and_goes() {
+        use super::*;
+        use std::sync::atomic::Ordering::SeqCst;
+        let _commands = crate::embedded::test_commands();
+        init();
+        let file = |name: &str, rate: u32, secs: u32| {
+            let path = std::env::temp_dir().join(format!("skewplay-{name}.wav"));
+            let bytes = rate * secs * 6;
+            let mut wav = Vec::new();
+            wav.extend(b"RIFF"); wav.extend((36 + bytes).to_le_bytes()); wav.extend(b"WAVEfmt "); wav.extend(16u32.to_le_bytes());
+            wav.extend(1u16.to_le_bytes()); wav.extend(2u16.to_le_bytes()); wav.extend(rate.to_le_bytes()); wav.extend((rate * 6).to_le_bytes());
+            wav.extend(6u16.to_le_bytes()); wav.extend(24u16.to_le_bytes()); wav.extend(b"data"); wav.extend(bytes.to_le_bytes());
+            for i in 0..rate * secs { let v = ((i as f32 * 0.05).sin() * 2e6) as i32; for _ in 0..2 { wav.extend(&v.to_le_bytes()[..3]); } }
+            fs::write(&path, wav).unwrap();
+            path
+        };
+        let play = |path: &Path| {
+            let media = Media::File(path.into());
+            let track = Track { id: format!("file:{}", path.display()), title: "Test".into(), ..Default::default() };
+            let generation = app().play_generation.fetch_add(1, SeqCst) + 1;
+            { let mut d = app().data.hold(); d.current = Some(track.clone()); d.pending = Some(track.clone()); d.preparing = true; }
+            start_prepared(app(), track.clone(), generation, media.clone(), prepare_audio(&media).unwrap());
+            track.id
+        };
+        let until = |what: &str, is: &dyn Fn(&Snapshot) -> bool| {
+            let t = std::time::Instant::now();
+            while !is(&snapshot()) { assert!(t.elapsed() < Duration::from_secs(6), "{what}: {:?} at {}", snapshot().audio, snapshot().position); std::thread::sleep(Duration::from_millis(10)); }
+            println!("{what}: after {:?}, {} at {:.2}", t.elapsed(), snapshot().audio.format, snapshot().position);
+        };
+        let free = || takes(&crate::audio::Device { is_default: true, ..Default::default() }).is_ok();
+        let (a, b, c) = (file("a", 48_000, 12), file("b", 44_100, 12), file("c", 44_100, 2));
+        let _ = app().audio.send(Audio::Exact(false));
+        let id = play(&a);
+        until("as always", &|s| s.playing && !s.preparing && s.audio.loaded_track == id && !s.audio.straight && s.position > 0.3);
+        assert_eq!(snapshot().audio.quality.label().unwrap(), "WAV · 24-bit · 48 kHz");
+        exact(true);
+        until("switched on while it plays", &|s| s.playing && s.audio.straight);
+        let at = snapshot().position;
+        until("goes on", &|s| s.position > at + 0.5);
+        assert!(!free() && snapshot().position < at + 2.);
+        let id = play(&b);
+        until("a song of another rate", &|s| s.playing && s.audio.loaded_track == id && s.audio.straight && s.audio.format.contains("44.1") && s.position > 0.3 && s.position < 2.);
+        let _ = app().audio.send(Audio::Playing(false));
+        until("paused", &|s| !s.playing);
+        let at = snapshot().position;
+        until("given back", &|s| !s.audio.straight);
+        assert!(free() && (snapshot().position - at).abs() < 0.1);
+        let _ = app().audio.send(Audio::Playing(true));
+        until("played again", &|s| s.playing && s.audio.straight && s.position > at + 0.3);
+        assert!(snapshot().position < at + 2.);
+        let _ = app().audio.send(Audio::Seek(10.));
+        until("moved", &|s| s.position > 10.2);
+        let id = play(&c);
+        until("the last one", &|s| s.audio.loaded_track == id && s.audio.straight && s.playing);
+        until("is over", &|s| s.finished);
+        until("and the output free", &|s| !s.audio.straight);
+        assert!(free());
+        let id = play(&a);
+        until("once more", &|s| s.audio.loaded_track == id && s.audio.straight && s.playing);
+        let _ = app().audio.send(Audio::Suspend);
+        until("another player takes over", &|s| !s.audio.straight);
+        assert!(free());
+        exact(false);
+        for f in [a, b, c] { let _ = fs::remove_file(f); }
+    }
     #[cfg(windows)]
     #[test]
     #[ignore = "verifies competing playback routes with generated silent audio"]
@@ -2687,10 +2865,10 @@ mod tests {
         let chain = Chain { fx: Default::default(), control: Arc::new(crate::tempo::Control::new(Default::default())) };
         let mut song = Song::new(&Track::default(), Media::File(path.clone()), prepare_audio(&Media::File(path.clone())).unwrap());
         song.jump(2.);
-        let mut first = AudioRoute::open(devices[default].1.clone(), 0.).expect("open exact Windows default");
+        let mut first = AudioRoute::open(&devices[default].0, devices[default].1.clone(), 0.).expect("open exact Windows default");
         drop(first.play(&mut song, false, 0., &chain));
         assert!(first.sink.is_paused() && song.position() == 2.);
-        let mut next = AudioRoute::open(devices[second].1.clone(), 0.).expect("open selected output");
+        let mut next = AudioRoute::open(&devices[second].0, devices[second].1.clone(), 0.).expect("open selected output");
         drop(next.resume(&mut song, false, 0., &chain));
         assert!(next.sink.is_paused() && song.position() == 2.);
         next.sink.play();

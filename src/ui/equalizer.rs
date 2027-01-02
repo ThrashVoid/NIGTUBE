@@ -235,10 +235,36 @@ impl SkewPlay {
             #[cfg(feature = "desktop")]
             self.headphone_tile(ui, half);
         });
-        let says = if !status.error.is_empty() { format!("⚠  {}", status.error) } else if status.active.is_empty() { String::new() } else if status.format.is_empty() { format!("Playing on {}", status.active) } else { format!("Playing on {} · {}", status.active, status.format) };
+        let says = if status.error.is_empty() && status.straight { self.straight_line() } else if !status.error.is_empty() { format!("⚠  {}", status.error) } else if status.active.is_empty() { String::new() } else if status.format.is_empty() { format!("Playing on {}", status.active) } else { format!("Playing on {} · {}", status.active, status.format) };
         if !says.is_empty() {
             ui.add_space(space::S);
             ui.add(egui::Label::new(text(says, Type::Caption).color(if status.error.is_empty() { color::TEXT_3 } else { color::DANGER })).wrap());
+        }
+    }
+
+    /// What a song that goes straight to the sound card arrives as.
+    fn straight_line(&self) -> String {
+        let status = &self.snapshot.audio;
+        let mut changes = status.changes();
+        #[cfg(feature = "desktop")]
+        if self.headphones.choice().is_some_and(|c| c.on) { changes.push("your headphones’ settings"); }
+        let how = match changes.split_last() {
+            None => "Exactly as in the file".into(),
+            Some((one, [])) => format!("Changed only by {one}"),
+            Some((last, others)) => format!("Changed only by {} and {last}", others.join(", ")),
+        };
+        format!("Straight to {} · {}. {how}.", status.active, status.format)
+    }
+    /// Lossless songs past Windows' mixer.
+    pub(crate) fn exact_row(&mut self, ui: &mut egui::Ui) {
+        use super::rows::Row;
+        if !cfg!(windows) && self.preview_fixture.is_none() { return; }
+        let mut on = self.snapshot.audio.exact;
+        let note = self.snapshot.audio.note.clone();
+        let says = if on && !note.is_empty() { format!("{note} This song plays through Windows’ mixer.") } else { "Sends your FLAC, ALAC and WAV songs straight to the sound card, with up to 24 bits and at their own rate.".to_owned() };
+        if Row::new("Exact output for lossless songs", &says).more("Windows otherwise brings every sound to one rate. While such a song plays, other apps can’t be heard; two seconds after you pause, they can again. Songs from YouTube Music aren’t lossless and play as always. Spotify plays through its own player.").switch(ui, &mut on) {
+            self.snapshot.audio.exact = on;
+            #[cfg(feature = "desktop")] crate::native::exact(on);
         }
     }
 
