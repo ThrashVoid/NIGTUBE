@@ -745,6 +745,13 @@ impl SkewPlay {
         });
     }
 
+    /// Who a song is by, and how good it sounds if it is a lossless file.
+    pub(crate) fn credit(&self, track: &Track) -> String {
+        let audio = &self.snapshot.audio;
+        let quality = audio.quality.label().filter(|_| audio.quality.lossless && audio.loaded_track == track.id);
+        quality.map_or_else(|| presentation::artist(track), |q| format!("{}  ·  {q}", presentation::artist(track)))
+    }
+
     /// Where a Spotify song comes from, or what one of the person's own files holds: how good it sounds.
     pub(crate) fn spotify_line(&self, ui: &mut egui::Ui, track: &Track) {
         if !track.is_spotify() {

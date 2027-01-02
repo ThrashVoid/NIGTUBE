@@ -288,7 +288,7 @@ impl SkewPlay {
             let fresh = icons::fresh(ctx, egui::Id::new("now-title"), &title);
             let large = (side * 0.075).clamp(22., 38.);
             let named = theme::paint_title_rows(ui.painter(), Pos2::new(cover.left(), y + 10. * (1. - fresh)), egui::Align2::LEFT_TOP, &title, large, color::TEXT.gamma_multiply(fresh), side - buttons_w);
-            let sub = if self.snapshot.preparing && !self.snapshot.playing { "Preparing audio…".to_owned() } else { presentation::artist(&track) };
+            let sub = if self.snapshot.preparing && !self.snapshot.playing { "Preparing audio…".to_owned() } else { self.credit(&track) };
             theme::paint_line(ui.painter(), Pos2::new(cover.left(), named.bottom() + 4.), egui::Align2::LEFT_TOP, &sub, egui::FontId::proportional(17.), color::TEXT_2.gamma_multiply(fresh), side - buttons_w);
             let mut more = ui.new_child(egui::UiBuilder::new().id_salt("now-song").max_rect(Rect::from_min_max(Pos2::new(cover.right() - buttons_w, y), Pos2::new(cover.right() + 8., y + size::HIT_L))).layout(Layout::right_to_left(Align::Center)));
             self.song_buttons(&mut more, &track);
@@ -354,7 +354,7 @@ impl SkewPlay {
                 let (title, _) = lyrics::clean(&track);
                 let half = foot.width() * 0.42 - 64.;
                 theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y - 11.), egui::Align2::LEFT_CENTER, &title, font(Type::Subhead), ink(color::TEXT).gamma_multiply(named), half);
-                theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y + 11.), egui::Align2::LEFT_CENTER, &presentation::artist(&track), font(Type::Body), ink(color::TEXT_2).gamma_multiply(named), half);
+                theme::paint_line(ui.painter(), Pos2::new(cover.right() + space::M, foot.center().y + 11.), egui::Align2::LEFT_CENTER, &self.credit(&track), font(Type::Body), ink(color::TEXT_2).gamma_multiply(named), half);
             }
             // What the line means, or what is sung next. The lists show both themselves.
             if !self.lyrics_style.moves() { return; }
